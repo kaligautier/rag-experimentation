@@ -26,9 +26,12 @@ async def merge_parent_contexts(
         changed = False
         for parent_id, children in groups.items():
             parent = parents.get(parent_id)
-            if parent is None or parent_id in promoted or parent.is_leaf:
+            if parent is None or parent_id in promoted:
                 continue
             info = parent.hierarchy
+            # Same test as ``parent.is_leaf``, written so the hierarchy narrows.
+            if info is None or not info.child_ids:
+                continue
             if not 0 < info.token_count <= max_parent_tokens:
                 continue
             if any(links.get(child.chunk_id) != parent_id for child in children):
@@ -89,23 +92,26 @@ async def _load_ancestors(
         } - attempted
         if missing:
             parents.update(
-                {node.id: node for node in await repository.get_chunks(missing)}
+                {node.id: node for node in await repository.get_chunks(list(missing))}
             )
             attempted.update(missing)
-        following = {}
+        following: dict[UUID, tuple[UUID, ChunkHierarchy]] = {}
         for child_id, (document_id, info) in frontier.items():
             parent = parents.get(info.parent_id)
+            parent_info = parent.hierarchy if parent is not None else None
+            # ``parent_info`` without children is the ``parent.is_leaf`` case.
             if (
                 parent is None
-                or parent.is_leaf
+                or parent_info is None
+                or not parent_info.child_ids
                 or parent.document_id != document_id
-                or child_id not in parent.hierarchy.child_ids
-                or info.level != parent.hierarchy.level + 1
+                or child_id not in parent_info.child_ids
+                or info.level != parent_info.level + 1
             ):
                 continue
             links[child_id] = parent.id
             if parent.id not in links:
-                following[parent.id] = (parent.document_id, parent.hierarchy)
+                following[parent.id] = (parent.document_id, parent_info)
         frontier = following
     return parents, links
 

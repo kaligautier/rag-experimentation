@@ -43,6 +43,11 @@ sort-imports: _check-uv
 lint: _check-uv
     cd {{ source_directory() }} && uv run ruff check src/
 
+# Type-check the application with ty
+[group('quality')]
+typecheck: _check-uv
+    cd {{ source_directory() }} && uv run ty check
+
 # Run full test suite with coverage
 [group('quality')]
 test *args: _check-uv
@@ -53,9 +58,9 @@ test *args: _check-uv
 test-integration *args: _check-uv
     cd {{ source_directory() }}/src && RAG_TEST_DB_URL="${RAG_TEST_DB_URL:-${RAG_DB_URL}}" uv run pytest test/integration -q {{ args }}
 
-# Run all quality checks (format + lint + test) - required before commit
+# Run all quality checks (format + lint + typecheck + test) - required before commit
 [group('quality')]
-pre-commit: format lint test
+pre-commit: format lint typecheck test
 
 # Build Docker image
 [group('docker')]

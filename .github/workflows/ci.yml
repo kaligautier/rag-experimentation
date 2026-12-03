@@ -36,6 +36,8 @@ jobs:
         run: |
           uv run --no-sync ruff check src/ eval/
           uv run --no-sync ruff format --check src/ eval/
+      - name: Type-check the application
+        run: uv run --no-sync ty check
       - name: Start disposable pgvector database
         run: |
           password=$(openssl rand -hex 24)

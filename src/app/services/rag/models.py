@@ -1,11 +1,19 @@
 """Domain models for RAG (Retrieval-Augmented Generation)."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal, Optional
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def naive_utcnow() -> datetime:
+    """Return the current UTC time without tzinfo, as ``datetime.utcnow`` did.
+
+    Stored timestamps are naive (``TIMESTAMP WITHOUT TIME ZONE``); keep them so.
+    """
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class DocumentStatus(str, Enum):
@@ -59,7 +67,7 @@ class Chunk(BaseModel):
     chunk_index: int = Field(description="Sequence position in document")
     metadata: dict = Field(default_factory=dict, description="Custom metadata")
     hierarchy: ChunkHierarchy | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=naive_utcnow)
 
     @property
     def is_leaf(self) -> bool:
@@ -77,8 +85,8 @@ class Document(BaseModel):
     metadata: dict = Field(default_factory=dict, description="Custom metadata")
     status: DocumentStatus = Field(default=DocumentStatus.PENDING)
     chunk_count: int = Field(default=0, description="Number of chunks created")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=naive_utcnow)
+    updated_at: datetime = Field(default_factory=naive_utcnow)
     chunks: list[Chunk] = Field(
         default_factory=list, description="Nested chunks (optional)"
     )
