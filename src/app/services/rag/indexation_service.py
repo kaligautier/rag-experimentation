@@ -4,8 +4,10 @@ import asyncio
 import hashlib
 import logging
 import time
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, BinaryIO
+from datetime import datetime
+from typing import BinaryIO, TypedDict
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +28,12 @@ from app.utils.error import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _PreservedFields(TypedDict, total=False):
+    """Document fields a forced reindex keeps from the stored document."""
+
+    created_at: datetime
 
 
 class IndexationService:
@@ -79,7 +87,7 @@ class IndexationService:
         mime_type: str = "application/octet-stream",
         filename: str = "",
         force: bool = False,
-    ) -> AsyncIterator[IndexationResult]:
+    ) -> AsyncGenerator[IndexationResult]:
         """Index and compensate source changes if the caller's commit fails.
 
         Commit inside this block; rollback remains the caller's responsibility.
@@ -184,7 +192,10 @@ class IndexationService:
         embedding_time_ms = (time.time() - embeddings_start) * 1000
         logger.info(f"Embeddings completed in {embedding_time_ms:.0f}ms")
 
-        # Create domain models
+        # Create domain models; a new document takes the model's default timestamp.
+        preserved: _PreservedFields = (
+            {"created_at": existing.created_at} if existing is not None else {}
+        )
         document = Document(
             id=doc_id,
             title=title,
@@ -201,7 +212,7 @@ class IndexationService:
                 "leaf_count": len(leaves),
                 "storage_key": storage_key,
             },
-            **({"created_at": existing.created_at} if existing is not None else {}),
+            **preserved,
         )
 
         chunks = [
@@ -247,7 +258,7 @@ class IndexationService:
         return await self.repository.list_documents(limit, offset)
 
     @asynccontextmanager
-    async def deleting_document(self, document_id: UUID) -> AsyncIterator[None]:
+    async def deleting_document(self, document_id: UUID) -> AsyncGenerator[None]:
         """Remove rows and source; the caller must commit inside this block.
 
         Failure/cancellation restores the source while caller rollback restores
@@ -300,7 +311,7 @@ class IndexationService:
     @asynccontextmanager
     async def _changing_source(
         self, key: str, content: bytes | None
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None]:
         """Compensate one bounded source change, including caller cancellation."""
         try:
             original = await self.storage.get(

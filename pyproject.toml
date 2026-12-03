@@ -26,6 +26,14 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/app"]
 
+[tool.ty.src]
+# The application only: the tests are not type-checked yet.
+include = ["src/app"]
+
+[tool.ty.terminal]
+# A warning fails the check, as an error does.
+error-on-warning = true
+
 [tool.ruff]
 target-version = "py312"
 line-length = 88
@@ -74,4 +82,5 @@ dev = [
     "pytest-cov>=7.0.0",
     "pytest-env>=1.2.0",
     "ruff>=0.14.7",
+    "ty==1.1.0",
 ]

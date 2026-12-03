@@ -18,6 +18,7 @@ just install      # Install dependencies
 just api          # Run API server
 just format       # Format code
 just lint         # Lint code
+just typecheck    # Type-check src/app with ty
 just test         # Run tests
 just pre-commit   # All quality checks
 just build        # Build Docker image
@@ -71,7 +72,8 @@ just test   # Run all tests with coverage
 ```bash
 just format      # Format code with ruff
 just lint        # Lint code with ruff
-just pre-commit  # All quality checks (format + lint + test)
+just typecheck   # Type-check src/app with ty
+just pre-commit  # All quality checks (format + lint + typecheck + test)
 
 ### Docker
 ```bash
