@@ -60,7 +60,9 @@ async def unexpected_error_handler(request: Request, error: Exception) -> JSONRe
 
 def register_error_handlers(app: FastAPI) -> None:
     """Apply to all app routes, including ADK: typed status or a generic 500."""
-    app.add_exception_handler(AppError, app_error_handler)
+    # Starlette types handlers as taking ``Exception``; it only calls this one
+    # with the registered ``AppError`` subclass.
+    app.add_exception_handler(AppError, app_error_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(Exception, unexpected_error_handler)
 
 

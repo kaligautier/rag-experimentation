@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 class TimeClient:
     """Time client for time-related operations."""
 
-    def get_current_time_info(self, timezone_name: str = None) -> dict:
+    def get_current_time_info(self, timezone_name: str | None = None) -> dict:
         """
         Get current time information.
 

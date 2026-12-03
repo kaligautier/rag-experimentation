@@ -16,7 +16,7 @@ class InstructionsManager:
     _env = None
 
     @classmethod
-    def _get_env(cls, templates_dir: str = None):
+    def _get_env(cls, templates_dir: str | None = None):
         """Get or create Jinja2 environment."""
         if templates_dir is None:
             # Import here to avoid circular dependency
