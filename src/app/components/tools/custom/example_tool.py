@@ -63,7 +63,7 @@ def calculate(
 
 def get_current_time(
     timezone: Optional[str] = None,
-    tool_context: ToolContext = None,
+    tool_context: ToolContext | None = None,
 ) -> dict:
     """
     ADK tool wrapper for time service.

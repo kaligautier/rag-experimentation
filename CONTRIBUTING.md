@@ -44,8 +44,9 @@ just install      # Install dependencies
 just api          # Run API server (development mode)
 just format       # Format code with ruff
 just lint         # Lint code with ruff
+just typecheck    # Type-check src/app with ty
 just test         # Run tests with coverage
-just pre-commit   # Run all quality checks (format + lint + test)
+just pre-commit   # Run all quality checks (format + lint + typecheck + test)
 just build        # Build Docker image
 just run          # Run Docker container
 ```

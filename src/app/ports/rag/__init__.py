@@ -105,6 +105,12 @@ class ObjectStoragePort(ABC):
         """Delete file from storage."""
         pass
 
+    @staticmethod
+    @abstractmethod
+    def generate_key(document_id: str, content_hash: str, filename: str = "") -> str:
+        """Build the storage key of a document source."""
+        pass
+
 
 class TextExtractorPort(ABC):
     """Port for text extraction from documents."""
