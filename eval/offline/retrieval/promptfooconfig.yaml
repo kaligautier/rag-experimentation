@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# Retrieval alone, following the Promptfoo RAG guide: one provider per configuration.
+# The pass rate per provider is hit@k; read k=1/3/5 as a curve against the random baseline.
+# Vector providers embed each query with Vertex: run nightly or by hand, not in PR checks.
+description: RAG offline - retrieval (hit@k on gold sections)
+prompts:
+- '{{query}}'
+providers:
+- id: file://retrieve.py
+  label: random-k5
+  config: {mode: random, top_k: 5}
+- id: file://retrieve.py
+  label: vector-k1
+  config: {mode: vector, top_k: 1, hierarchical: false}
+- id: file://retrieve.py
+  label: vector-k3
+  config: {mode: vector, top_k: 3, hierarchical: false}
+- id: file://retrieve.py
+  label: vector-k5
+  config: {mode: vector, top_k: 5, hierarchical: false}
+- id: file://retrieve.py
+  label: vector-k5-hierarchical
+  config: {mode: vector, top_k: 5, hierarchical: true}
+sharing: false
+evaluateOptions:
+  maxConcurrency: 1
+defaultTest:
+  options:
+    # expected_sections is a list: keep one test per case instead of one per section.
+    disableVarExpansion: true
+  assert:
+  # expected_sections is a list; Promptfoo renders it comma-joined and splits it back,
+  # which is why labels must not contain commas (checked by the dataset unit test).
+  - type: contains-any
+    metric: hit_at_k
+    value: '{{expected_sections}}'
+tests: file://../datasets/golden.yaml

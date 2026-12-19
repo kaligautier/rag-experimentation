@@ -1,0 +1,101 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# One agent run per case, judged on every dimension, so verdicts can be crossed on
+# the same answer: correct but ungrounded = parametric memory, grounded but wrong =
+# retrieval or noise, neither = hallucination. Metric names are the columns in `just eval-view`.
+description: RAG offline - generation (one answer, every dimension)
+prompts:
+- '{{query}}'
+providers:
+- id: file://../../provider.py
+  label: rag-agent
+  config:
+    timeout: 180000
+    otlp_endpoint: http://localhost:4318
+sharing: false
+evaluateOptions:
+  maxConcurrency: 1
+defaultTest:
+  metadata:
+    tracingEnabled: true
+  options:
+    # expected_sections is a list: keep one test per case instead of one per section.
+    disableVarExpansion: true
+    # Explicit factuality table: only a contradiction (D) fails; the score is 0 or 1,
+    # so the assertion takes no threshold.
+    factuality:
+      subset: 1
+      superset: 1
+      agree: 1
+      disagree: 0
+      differButFactual: 1
+    provider:
+      # Gemini judge, same family as the gemini-2.5-flash agent (self-preference risk,
+      # see eval/README.md). Override with PROMPTFOO_GRADER_MODEL.
+      text:
+        id: vertex:{{env.PROMPTFOO_GRADER_MODEL}}
+        config:
+          temperature: 0
+      embedding:
+        id: vertex:embedding:{{env.PROMPTFOO_EMBEDDING_MODEL}}
+        config:
+          region: '{{env.PROMPTFOO_EMBEDDING_REGION}}'
+          taskType: SEMANTIC_SIMILARITY
+  assert:
+  # Harness: one provider span per case, no failed span.
+  - type: trace-span-count
+    metric: harness
+    value:
+      pattern: promptfoo_google_adk_provider
+      min: 1
+      max: 1
+  - type: trace-error-spans
+    metric: harness
+    value:
+      max_count: 0
+  # Trajectory: the query names no tool, so this is the agent's own decision to retrieve.
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value:
+      name: search_documents
+      min: 1
+      max: 3
+  # Correctness, by code first: the key fact of the reference.
+  - type: regex
+    metric: exact_fact
+    value: '{{answer_pattern}}'
+  # Correctness, by judge: no contradiction with the reference.
+  - type: factuality
+    metric: correctness
+    value: '{{reference}}'
+  # Retrieval inside the agent: share of reference claims present in what it retrieved.
+  - type: context-recall
+    metric: context_recall
+    value: '{{reference}}'
+    contextTransform: context.metadata.documents
+    threshold: 1
+  # Diagnostics (weight 0: always pass, kept out of the pass rate, still reported).
+  # Groundedness becomes blocking once its false-failure rate is measured (eval/README.md).
+  - type: context-faithfulness
+    metric: groundedness
+    contextTransform: context.metadata.documents
+    threshold: 1
+    weight: 0
+  # Share of retrieved context needed; with top_k=5 one useful chunk scores 0.2.
+  - type: context-relevance
+    metric: context_relevance
+    contextTransform: context.metadata.documents
+    threshold: 0.2
+    weight: 0
+  # Regenerated-question similarity; checks no fact, weakly correlated with humans.
+  - type: answer-relevance
+    metric: answer_relevance
+    threshold: 0.7
+    weight: 0
+tests: file://../datasets/golden.yaml
+tracing:
+  enabled: true
+  otlp:
+    http:
+      enabled: true
+      port: 4318
+      acceptFormats: [json, protobuf]

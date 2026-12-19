@@ -7,9 +7,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterator
 
+from google.adk.agents.run_config import RunConfig
 from google.adk.apps import App
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.adk.telemetry import ContentCapturingMode, TelemetryConfig
 from google.genai import types
 from opentelemetry import context as otel_context
 from opentelemetry import trace
@@ -22,10 +24,16 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from app.adapters.persistence.database import close_db, init_db
 from app.components.agents.root.agent import root_agent
+from eval.sections import covered_section_labels
 
 APP_NAME = "root"
 DEFAULT_USER_ID = "promptfoo-user"
 DEFAULT_OTLP_ENDPOINT = "http://localhost:4318"
+# Tool arguments and results must be on spans for the context assertions; set
+# per run so the evaluation does not depend on the caller's environment.
+RUN_CONFIG = RunConfig(
+    telemetry=TelemetryConfig(capture_message_content=ContentCapturingMode.SPAN_ONLY)
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -43,6 +51,11 @@ _tracer_provider_state = _TracerProviderState()
 def _otlp_endpoint(options: dict[str, Any]) -> str:
     config = options.get("config", {})
     return str(config.get("otlp_endpoint") or DEFAULT_OTLP_ENDPOINT)
+
+
+def _require_search(options: dict[str, Any]) -> bool:
+    """Answerable suites fail without a search; abstention cases may skip it."""
+    return options.get("config", {}).get("require_search", True) is not False
 
 
 def _ensure_tracer_provider(otlp_endpoint: str) -> TracerProvider:
@@ -164,9 +177,9 @@ def _extract_token_usage(events: list[Any]) -> dict[str, int]:
     }
 
 
-def _capture_documents(spans, trace_id: int) -> dict:
+def _capture_documents(spans, trace_id: int, *, require_search: bool = True) -> dict:
     """Extract real search results from ended ADK tool spans in this trace."""
-    searches, documents, call_ids = [], [], set()
+    searches, documents, sections, call_ids = [], [], [], set()
     for span in sorted(spans, key=lambda span: span.start_time):
         attributes = span.attributes or {}
         if (
@@ -207,11 +220,18 @@ def _capture_documents(spans, trace_id: int) -> dict:
             ):
                 raise ValueError("Invalid passage")
         documents.extend(hit["content"] for hit in results)
+        for hit in results:
+            metadata = hit.get("metadata")
+            for label in covered_section_labels(
+                hit["content"], metadata if isinstance(metadata, dict) else {}
+            ):
+                if label not in sections:
+                    sections.append(label)
         searches.append({"call_id": call_id, "query": query})
         call_ids.add(call_id)
-    if not searches:
+    if require_search and not searches:
         raise ValueError("Missing completed search span")
-    return {"documents": documents, "searches": searches}
+    return {"documents": documents, "searches": searches, "sections": sections}
 
 
 async def _run_workflow_provider(prompt, options, context):
@@ -234,6 +254,7 @@ async def _run_workflow_provider(prompt, options, context):
                 user_id=DEFAULT_USER_ID,
                 session_id=session_id,
                 new_message=types.Content(role="user", parts=[types.Part(text=prompt)]),
+                run_config=RUN_CONFIG,
             ):
                 events.append(event)
         return {
@@ -242,6 +263,7 @@ async def _run_workflow_provider(prompt, options, context):
                 **_capture_documents(
                     _tracer_provider_state.spans.get_finished_spans(),
                     trace.get_current_span().get_span_context().trace_id,
+                    require_search=_require_search(options),
                 ),
                 "event_count": len(events),
             },

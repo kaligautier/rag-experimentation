@@ -76,38 +76,54 @@ run:
         -e GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION}" \
         adk-agent-template:latest local
 
-# Direct ADK evaluation; each YAML contains one native RAG rubric.
+# Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.
+# Run `just eval-index` first. Every suite calls Vertex models and incurs costs.
 [group('eval')]
 eval:
     #!/usr/bin/env bash
     set -uo pipefail
     status=0
-    for metric in correctness relevance groundedness retrieval_relevance; do
-        just _eval-suite "$metric" || status=$?
+    for suite in generation abstention retrieval; do
+        just _eval-suite "$suite" || status=$?
     done
     exit "$status"
 
+# One agent run per case, judged on correctness, recall, groundedness and relevance
 [group('eval')]
-eval-rag: eval
+eval-generation: (_eval-suite "generation")
 
+# Refusals, false premises and questions for other tools
 [group('eval')]
-eval-correctness: (_eval-suite "correctness")
+eval-abstention: (_eval-suite "abstention")
 
+# hit@k for top_k 1/3/5 and hierarchical search against a random baseline
 [group('eval')]
-eval-relevance: (_eval-suite "relevance")
+eval-retrieval: (_eval-suite "retrieval")
 
+# Recreate the rag_eval database, migrate it and index the evaluation corpus (calls Vertex embeddings)
 [group('eval')]
-eval-groundedness: (_eval-suite "groundedness")
+eval-index: _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ source_directory() }}
+    docker compose up -d --wait postgres
+    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U rag_user -d rag_db \
+        -c "DROP DATABASE IF EXISTS rag_eval WITH (FORCE)" -c "CREATE DATABASE rag_eval"
+    docker compose run --rm liquibase \
+        --url=jdbc:postgresql://postgres:5432/rag_eval --username=rag_user --password=secret \
+        --changelog-file=db.changelog-master.yaml update \
+        "-Drag.embedding.dimensions=${RAG_EMBEDDING_DIMENSIONS:-3072}"
+    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
+    export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
 
-[group('eval')]
-eval-retrieval-relevance: (_eval-suite "retrieval_relevance")
-
+# Validate every Promptfoo configuration without calling a model
 [group('eval')]
 eval-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    for metric in correctness relevance groundedness retrieval_relevance; do
-        just _promptfoo validate config -c "eval/online/promptfooconfig.$metric.yaml"
+    for suite in generation abstention retrieval; do
+        just _promptfoo validate config -c "eval/offline/$suite/promptfooconfig.yaml"
     done
 
 [group('eval')]
@@ -122,23 +138,25 @@ _promptfoo +args: _check-uv
     export PROMPTFOO_CONFIG_DIR="$PWD/eval/.promptfoo"
     export PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1
     export PROMPTFOO_ENABLE_OTEL=false
-    export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT="${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-SPAN_ONLY}"
-    export ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS="${ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS:-true}"
+    # Datasets carry list vars (expected_sections): never expand them into extra tests.
+    export PROMPTFOO_DISABLE_VAR_EXPANSION=true
     export PROMPTFOO_PYTHON="$PWD/.venv/bin/python"
     export PYTHONPATH="$PWD/src:$PWD"
+    # Suites read the dedicated evaluation database, never the development one.
+    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
     export VERTEX_PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-}"
     export VERTEX_REGION="${GOOGLE_CLOUD_LOCATION:-global}"
     export PROMPTFOO_GRADER_MODEL="${PROMPTFOO_GRADER_MODEL:-gemini-3.8-flash}"
     export PROMPTFOO_EMBEDDING_MODEL="${PROMPTFOO_EMBEDDING_MODEL:-gemini-embedding-001}"
     export PROMPTFOO_EMBEDDING_REGION="${PROMPTFOO_EMBEDDING_REGION:-europe-west1}"
     export LOG_LEVEL=info
-    uv run --project "$PWD" --frozen npx --yes promptfoo@0.125.1 {{ args }}
+    uv run --project "$PWD" --frozen npx --yes promptfoo@0.128.0 {{ args }}
 
-_eval-suite metric:
+_eval-suite suite:
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ source_directory() }}
-    case "{{ metric }}" in correctness|relevance|groundedness|retrieval_relevance) ;; *) exit 2 ;; esac
+    case "{{ suite }}" in generation|abstention|retrieval) ;; *) exit 2 ;; esac
     # Delete only this campaign's generated report, so stale results cannot mask failure.
-    rm -f "eval/.promptfoo/results/{{ metric }}.json"
-    just _promptfoo eval -c eval/online/promptfooconfig.{{ metric }}.yaml --no-cache --max-concurrency 1 -o eval/.promptfoo/results/{{ metric }}.json
+    rm -f "eval/.promptfoo/results/{{ suite }}.json"
+    just _promptfoo eval -c eval/offline/{{ suite }}/promptfooconfig.yaml --no-cache --max-concurrency 1 -o eval/.promptfoo/results/{{ suite }}.json

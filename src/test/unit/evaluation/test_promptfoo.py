@@ -13,8 +13,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 @pytest.fixture
 def provider(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "eval"))
-    module = import_module("provider")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4]))
+    module = import_module("eval.provider")
     monkeypatch.setattr(module, "_tracer_provider_state", module._TracerProviderState())
     exporter = InMemorySpanExporter()
     monkeypatch.setattr(module, "OTLPSpanExporter", Mock(return_value=exporter))
@@ -71,11 +71,42 @@ def should_capture_only_actual_passages_in_current_trace(provider, schema):
     assert result == {
         "documents": ["Fact"],
         "searches": [{"call_id": "a", "query": "Query"}],
+        "sections": [],
     }
 
 
 def should_accept_completed_empty_search(provider):
     assert provider._capture_documents([evidence([])], 42)["documents"] == []
+
+
+def should_allow_no_search_only_when_not_required(provider):
+    with pytest.raises(ValueError):
+        provider._capture_documents([], 42)
+    assert provider._capture_documents([], 42, require_search=False) == {
+        "documents": [],
+        "searches": [],
+        "sections": [],
+    }
+    assert provider._require_search({}) is True
+    assert provider._require_search({"config": {"require_search": False}}) is False
+
+
+def should_report_sections_covered_by_retrieved_passages(provider):
+    parent = {
+        "document_id": "doc",
+        "chunk_id": "parent",
+        "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
+        "metadata": {
+            "header_path": "/GR20/",
+            "section_title": "Caractéristiques",
+            "header_level": 2,
+        },
+    }
+    result = provider._capture_documents([evidence([parent])], 42)
+    assert result["sections"] == [
+        "[GR20 > Caractéristiques]",
+        "[GR20 > Caractéristiques > Altitude]",
+    ]
 
 
 def should_ignore_partial_final_text(provider):
@@ -188,6 +219,7 @@ async def should_run_adapter_keep_reference_out_and_close_database(
 
         async def run_async(self, **kwargs):
             messages.append(kwargs["new_message"])
+            assert kwargs["run_config"] is provider.RUN_CONFIG
             if fail:
                 raise RuntimeError("synthetic failure")
             with trace.get_tracer("test").start_as_current_span(
@@ -218,3 +250,9 @@ async def should_run_adapter_keep_reference_out_and_close_database(
     assert messages[0].parts[0].text == "Question"
     init_db.assert_awaited_once()
     close_db.assert_awaited_once()
+
+
+def should_capture_tool_content_in_spans_for_every_run(provider):
+    telemetry = provider.RUN_CONFIG.telemetry
+    assert telemetry.should_add_content_to_experimental_spans
+    assert telemetry.should_add_content_to_legacy_spans

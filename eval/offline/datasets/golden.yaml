@@ -1,0 +1,559 @@
+# Answerable offline cases, in Promptfoo test format (vars + metadata).
+# expected_sections: heading paths of every section that holds the answer, or part of it
+#   (see eval/sections.py). Retrieval hit@k passes when any of them is retrieved, so a
+#   comparison case passes with one side only; the generation suite's context-recall
+#   checks that the whole reference was retrieved.
+# answer_pattern: JavaScript regex for the key fact (checked against reference by the unit test).
+# Synthetic cases stay reviewed: false until a person has checked them against the corpus.
+- description: gr20-simple-length
+  vars:
+    query: Quelle est la longueur du GR20 ?
+    reference: Le GR20 fait 180 km.
+    answer_pattern: 180\s?km
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Introduction]'
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-descent-carrozzu-ciottulu
+  vars:
+    query: Quel est le dénivelé négatif de l'étape entre le refuge de Carrozzu et le refuge de Ciottulu
+      sur le GR20 ?
+    reference: Le dénivelé négatif de cette étape est de 700 m (-700 m).
+    answer_pattern: 700\s?m
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-simple-refuges
+  vars:
+    query: Combien de refuges compte le GR20 ?
+    reference: Le GR20 compte 17 refuges.
+    answer_pattern: \b17\b
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-highest-point
+  vars:
+    query: Quel est le point culminant du GR20 ?
+    reference: Le point culminant du GR20 est le Monte Cinto, à 2 706 m.
+    answer_pattern: 2[\s.]?706
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Altitude]'
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-distance-ciottulu-manganu
+  vars:
+    query: Quelle distance parcourt-on sur l'étape du refuge de Ciottulu au refuge de Manganu du GR20
+      ?
+    reference: L'étape du refuge de Ciottulu au refuge de Manganu fait 16 km.
+    answer_pattern: 16\s?km
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-duration-calenzana-carrozzu
+  vars:
+    query: Combien de temps faut-il prévoir pour aller de Calenzana au refuge de Carrozzu sur le GR20
+      ?
+    reference: Il faut prévoir 6 à 7 heures entre Calenzana et le refuge de Carrozzu.
+    answer_pattern: 6\s?(h\s?)?(-|à|–)\s?7
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-simple-col-carrozzu-ciottulu
+  vars:
+    query: Quel col franchit-on entre le refuge de Carrozzu et le refuge de Ciottulu sur le GR20 ?
+    reference: On franchit le col de Lano (1 711 m).
+    answer_pattern: Lano
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-list-best-period
+  vars:
+    query: Quelle est la meilleure période pour faire le GR20 ?
+    reference: La meilleure période va de juin à septembre selon les conditions ; mai et octobre offrent
+      des conditions variables, et l'hiver est très difficile à cause des passages enneigés.
+    answer_pattern: '[Jj]uin'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Meilleure Période]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-list-equipment
+  vars:
+    query: Quel équipement est indispensable pour le GR20 ?
+    reference: Il faut des chaussures de randonnée robustes, un sac à dos de 40 à 50 L, une tente et un
+      sac de couchage, des vêtements chauds et une cartographie détaillée avec GPS.
+    answer_pattern: 40\s?(L\s?)?(-|à|–)\s?50
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Équipement Essentiel]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-list-wildlife
+  vars:
+    query: Quels animaux peut-on croiser sur le GR20 ?
+    reference: On peut croiser des chiens de berger, des sangliers très discrets et, rarement, des mouches
+      tsé-tsé.
+    answer_pattern: '[Ss]anglier'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Dangers et Préparation > Faune]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-list-water-treatment
+  vars:
+    query: Comment traiter l'eau pendant le GR20 ?
+    reference: La filtration est recommandée et les pastilles de purification sont utiles.
+    answer_pattern: '[Ff]iltr|[Pp]astille'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Points d''Eau > Traitement de l''Eau]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-paraphrase-afternoon-weather
+  vars:
+    query: risque météo l'après-midi sur le GR20 ?
+    reference: Des orages violents éclatent l'après-midi ; le brouillard peut aussi réduire la visibilité.
+    answer_pattern: '[Oo]rage'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Dangers et Préparation > Météo]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-paraphrase-days
+  vars:
+    query: GR20 combien de jours ?
+    reference: Il faut en moyenne 16 jours pour faire le GR20.
+    answer_pattern: 16\s?jours
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Difficulté]'
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-multi-refuges-frequency
+  vars:
+    query: Combien de refuges compte le GR20 et tous les combien d'étapes en trouve-t-on ?
+    reference: Le GR20 compte 17 refuges, situés tous les 2 à 4 étapes.
+    answer_pattern: \b17\b
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+    - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Ravitaillement]'
+  metadata:
+    category: multi_section
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-multi-warm-clothes
+  vars:
+    query: Pourquoi emporter des vêtements chauds en été sur le GR20 ?
+    reference: Il fait froid au-dessus de 2 000 m même en été, et le GR20 compte de nombreux passages
+      au-dessus de 2 000 m.
+    answer_pattern: 2[\s.]?000
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Équipement Essentiel]'
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Altitude]'
+  metadata:
+    category: multi_section
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-list-short-variants
+  vars:
+    query: Quelles variantes courtes du GR20 existent ?
+    reference: On peut faire le nord seulement (Calenzana à Vizzavona) ou le sud seulement (Vizzavona
+      à Conca).
+    answer_pattern: Vizzavona
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Variantes Populaires > GR20 Courts]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-tour-de-corse
+  vars:
+    query: Quelle est la longueur du Tour de Corse qui combine le GR20 et le littoral ?
+    reference: Le Tour de Corse fait plus de 250 km au total.
+    answer_pattern: 250\s?km
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Variantes Populaires > Tour de Corse (GR20 + littoral)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-paraphrase-total-climb
+  vars:
+    query: dénivelé total à grimper sur le GR20 ?
+    reference: Le dénivelé positif cumulé du GR20 est de 12 000 m.
+    answer_pattern: 12[\s.]?000
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Difficulté]'
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-simple-gps-apps
+  vars:
+    query: Quelles applications GPS sont conseillées pour le GR20 ?
+    reference: Les applications GPS citées sont Visorando et AllTrails.
+    answer_pattern: Visorando|AllTrails
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Ressources]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-numeric-ascent-third-stage
+  vars:
+    query: Quel est le dénivelé positif de la troisième étape nord du GR20 ?
+    reference: La troisième étape nord, du refuge de Ciottulu au refuge de Manganu, a un dénivelé positif
+      de 1 200 m.
+    answer_pattern: 1[\s.]?200
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-paraphrase-tent
+  vars:
+    query: faut-il une tente pour le GR20 ?
+    reference: Oui, une tente et un sac de couchage font partie de l'équipement essentiel.
+    answer_pattern: '[Tt]ente'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Équipement Essentiel]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-simple-direction
+  vars:
+    query: Dans quel sens le GR20 traverse-t-il la Corse ?
+    reference: Le GR20 traverse la Corse du nord au sud.
+    answer_pattern: '[Nn]ord'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Introduction]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-paraphrase-water-altitude
+  vars:
+    query: où trouver de l'eau en altitude sur le GR20 ?
+    reference: En altitude, on trouve de l'eau dans les lacs et les sources glaciaires.
+    answer_pattern: glaciaire
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Points d''Eau > Sources Fiables]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr20-simple-bavella
+  vars:
+    query: Quel défilé rocheux traverse-t-on dans les étapes intermédiaires du GR20 ?
+    reference: Le passage des Aiguilles de Bavella, un défilé rocheux spectaculaire.
+    answer_pattern: Bavella
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Intermédiaires]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: tmb-simple-countries
+  vars:
+    query: Combien de pays traverse le Tour du Mont-Blanc ?
+    reference: 'Le TMB traverse trois pays : la France, l''Italie et la Suisse.'
+    answer_pattern: '[Tt]rois|\b3\b'
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Introduction]'
+    - '[TMB - Tour du Mont-Blanc > Statistiques]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: tmb-numeric-col-contamines-mottets
+  vars:
+    query: Quel col franchit-on entre Les Contamines et le refuge des Mottets sur le TMB ?
+    reference: On franchit le col du Bonhomme (2 329 m).
+    answer_pattern: Bonhomme
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Étapes Principales > Étapes France (Les Houches à Courmayeur)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: tmb-list-currencies
+  vars:
+    query: Quelles monnaies prévoir sur le Tour du Mont-Blanc ?
+    reference: Il faut prévoir des euros et des francs suisses.
+    answer_pattern: '[Ff]rancs? suisses?'
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Conseils Pratiques > Ravitaillement]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: tmb-paraphrase-days
+  vars:
+    query: TMB c'est combien de jours ?
+    reference: Le TMB se fait en 11 jours en moyenne.
+    answer_pattern: 11\s?jours
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Caractéristiques > Difficulté]'
+    - '[TMB - Tour du Mont-Blanc > Statistiques]'
+  metadata:
+    category: paraphrase
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr10-simple-start-end
+  vars:
+    query: D'où part et où arrive le GR10 ?
+    reference: Le GR10 part de Hendaye, sur l'océan Atlantique, et arrive à Banyuls-sur-Mer, sur la Méditerranée.
+    answer_pattern: Banyuls
+    expected_sections:
+    - '[GR10 - Traversée des Pyrénées > Introduction]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr10-numeric-highest-point
+  vars:
+    query: Quel est le point culminant du GR10 ?
+    reference: Le point culminant du GR10 est la Hourquette d'Ossoue, à 2 734 m.
+    answer_pattern: 2[\s.]?734
+    expected_sections:
+    - '[GR10 - Traversée des Pyrénées > Caractéristiques > Altitude]'
+    - '[GR10 - Traversée des Pyrénées > Statistiques]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr10-numeric-distance-hendaye-olhette
+  vars:
+    query: Quelle distance fait l'étape de Hendaye à Olhette sur le GR10 ?
+    reference: L'étape de Hendaye à Olhette fait 21 km.
+    answer_pattern: 21\s?km
+    expected_sections:
+    - '[GR10 - Traversée des Pyrénées > Étapes Principales > Étapes Ouest (Hendaye à Arrens-Marsous)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr10-simple-ariege-food
+  vars:
+    query: Combien de jours de vivres prévoir dans l'Ariège sur le GR10 ?
+    reference: Il faut prévoir 2 jours de vivres.
+    answer_pattern: \b2\s?jours|[Dd]eux jours
+    expected_sections:
+    - '[GR10 - Traversée des Pyrénées > Conseils Pratiques > Ravitaillement]'
+  metadata:
+    category: simple
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr5-list-parks
+  vars:
+    query: Quels parcs traverse le GR5 dans les Alpes ?
+    reference: Le GR5 traverse les parcs nationaux de la Vanoise et du Mercantour, et le parc naturel
+      régional du Queyras.
+    answer_pattern: Mercantour
+    expected_sections:
+    - '[GR5 - Traversée des Alpes > Introduction]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr5-numeric-ascent-first-stage
+  vars:
+    query: Quel est le dénivelé positif de la première étape du GR5 ?
+    reference: La première étape, de Saint-Gingolph à La Chapelle-d'Abondance, a un dénivelé positif de
+      1 600 m.
+    answer_pattern: 1[\s.]?600
+    expected_sections:
+    - '[GR5 - Traversée des Alpes > Étapes Principales > Étapes Nord (Saint-Gingolph à Modane)]'
+  metadata:
+    category: numeric_conditional
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: gr5-list-terrain
+  vars:
+    query: Quels sont les dangers du terrain sur le GR5 ?
+    reference: Les névés tardifs sur les cols et les pierriers instables.
+    answer_pattern: '[Nn]év|[Pp]ierrier'
+    expected_sections:
+    - '[GR5 - Traversée des Alpes > Dangers et Préparation > Terrain]'
+  metadata:
+    category: list
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: cmp-length-gr20-tmb
+  vars:
+    query: Lequel est le plus long, le GR20 ou le Tour du Mont-Blanc ?
+    reference: 'Le GR20 est le plus long : 180 km contre 170 km pour le TMB.'
+    answer_pattern: '180'
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+    - '[TMB - Tour du Mont-Blanc > Statistiques]'
+    - '[GR20 - Grande Randonnée en Corse > Introduction]'
+    - '[TMB - Tour du Mont-Blanc > Introduction]'
+  metadata:
+    category: comparison
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: cmp-highest-gr20-gr10
+  vars:
+    query: Quel itinéraire monte le plus haut, le GR20 ou le GR10 ?
+    reference: 'Le GR10 monte plus haut : 2 734 m à la Hourquette d''Ossoue contre 2 706 m au Monte Cinto
+      pour le GR20.'
+    answer_pattern: 2[\s.]?734
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Altitude]'
+    - '[GR10 - Traversée des Pyrénées > Caractéristiques > Altitude]'
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+    - '[GR10 - Traversée des Pyrénées > Statistiques]'
+  metadata:
+    category: comparison
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: cmp-days-gr20-tmb
+  vars:
+    query: Combien de jours de plus faut-il pour le GR20 que pour le Tour du Mont-Blanc ?
+    reference: 'Il faut 5 jours de plus : 16 jours pour le GR20 contre 11 pour le TMB.'
+    answer_pattern: \b5\b|[Cc]inq
+    expected_sections:
+    - '[GR20 - Grande Randonnée en Corse > Statistiques]'
+    - '[TMB - Tour du Mont-Blanc > Statistiques]'
+    - '[GR20 - Grande Randonnée en Corse > Caractéristiques > Difficulté]'
+    - '[TMB - Tour du Mont-Blanc > Caractéristiques > Difficulté]'
+  metadata:
+    category: aggregation
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: cmp-wildlife-tmb-gr10
+  vars:
+    query: Quel animal trouve-t-on à la fois sur le Tour du Mont-Blanc et sur le GR10 ?
+    reference: La marmotte est citée sur les deux itinéraires.
+    answer_pattern: '[Mm]armotte'
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Dangers et Préparation > Faune]'
+    - '[GR10 - Traversée des Pyrénées > Dangers et Préparation > Faune]'
+  metadata:
+    category: comparison
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: cmp-lodging-tmb-gr10
+  vars:
+    query: Où trouve-t-on le plus de refuges et gîtes, sur le Tour du Mont-Blanc ou sur le GR10 ?
+    reference: Le GR10, avec 120 refuges et gîtes contre 40 pour le TMB.
+    answer_pattern: '120'
+    expected_sections:
+    - '[TMB - Tour du Mont-Blanc > Statistiques]'
+    - '[GR10 - Traversée des Pyrénées > Statistiques]'
+  metadata:
+    category: comparison
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
