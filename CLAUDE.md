@@ -201,7 +201,7 @@ GOOGLE_CLOUD_LOCATION=global
 ```bash
 APP_NAME="ADK Agent Template"
 AGENT_NAME=template_agent
-MODEL=gemini-2.5-flash
+MODEL=gemini-4-hydrogen
 LOG_LEVEL=INFO
 DEBUG=false
 ```
@@ -235,7 +235,7 @@ for evaluation prerequisites and commands.
   on `127.0.0.1:15433` (avoids the local Homebrew PostgreSQL instance).
 - Embeddings: `gemini-embedding-001` through Vertex AI and Google Application
   Default Credentials, 3072 dimensions by default. The ADK language model is
-  `gemini-2.5-flash` by default and is configured separately by
+  `gemini-4-hydrogen` by default and is configured separately by
   `MODEL`.
 - `RAG_EMBEDDING_LOCATION` optionally overrides `GOOGLE_CLOUD_LOCATION`.
 - `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.

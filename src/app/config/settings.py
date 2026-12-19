@@ -176,7 +176,7 @@ class Settings(BaseSettings):
         description="Primary agent name",
     )
     MODEL: str = Field(
-        default="gemini-2.5-flash",
+        default="gemini-4-hydrogen",
         description="AI model to use for the agent",
     )
     EVAL_MODEL: str = Field(
