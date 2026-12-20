@@ -12,13 +12,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
 from app.adapters.parsing.chunker import get_chunker
 from app.adapters.parsing.extractors import get_extractor
 from app.adapters.persistence.database import require_embedding_schema
 from app.adapters.storage.object_storage import get_storage, validate_storage_filename
 from app.config.settings import settings
-from app.ports.rag import RagRepositoryPort
+from app.ports.rag import EmbeddingsServicePort, RagRepositoryPort
 from app.services.rag.models import Chunk, Document, DocumentStatus, IndexationResult
 from app.utils.error import (
     ConfigurationError,
@@ -41,7 +40,7 @@ class IndexationService:
 
     def __init__(
         self,
-        embeddings_client: EmbeddingsClient,
+        embeddings_client: EmbeddingsServicePort,
         repository: RagRepositoryPort,
         session: AsyncSession,
     ):

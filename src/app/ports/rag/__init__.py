@@ -86,6 +86,11 @@ class EmbeddingsServicePort(ABC):
         """Embed a query."""
         pass
 
+    @abstractmethod
+    async def close(self) -> None:
+        """Release the provider's network resources."""
+        pass
+
 
 class ObjectStoragePort(ABC):
     """Port for object storage."""

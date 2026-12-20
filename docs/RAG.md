@@ -10,7 +10,9 @@ PostgreSQL and pgvector storing the document chunks and embeddings.
 2. The local storage adapter validates the filename and stores the source file.
 3. The Markdown adapter splits the document into linked parent and child chunks.
 4. Vertex AI creates embeddings for the chunks. The default model is
-   `gemini-embedding-001`, with 3072 dimensions.
+   `gemini-embedding-001`, with 3072 dimensions. `RAG_EMBEDDING_PROVIDER=local`
+   uses a local model instead (EmbeddingGemma 2, 768 dimensions), in a database
+   of its own: see the README.
 5. The indexing service persists document metadata, chunks and vectors in
    PostgreSQL. Re-indexing identical content reuses the existing document;
    forced indexing keeps its ID while regenerating its chunks.

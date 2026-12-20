@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from dotenv import find_dotenv, load_dotenv
 from pydantic import Field, ValidationError
@@ -33,9 +34,26 @@ class RagSettings(BaseSettings):
         description="Maximum overflow connections beyond pool size",
     )
 
+    EMBEDDING_PROVIDER: Literal["vertex", "local"] = Field(
+        default="vertex",
+        description="'vertex' for Gemini on Vertex AI, 'local' for an "
+        "OpenAI-compatible embedding server such as llama-server",
+    )
     EMBEDDING_MODEL: str = Field(
         default="gemini-embedding-001",
-        description="Gemini embedding model served by Vertex AI",
+        description="Embedding model name sent to the provider and stored with chunks",
+    )
+    EMBEDDING_API_BASE: str = Field(
+        default="http://127.0.0.1:8090/v1",
+        description="Base URL of the local embedding server (EMBEDDING_PROVIDER=local)",
+    )
+    EMBEDDING_QUERY_PREFIX: str = Field(
+        default="task: search result | query: ",
+        description="Text put before a question for the local model (EmbeddingGemma)",
+    )
+    EMBEDDING_DOCUMENT_PREFIX: str = Field(
+        default="title: none | text: ",
+        description="Text put before a chunk for the local model (EmbeddingGemma)",
     )
     EMBEDDING_DIMENSIONS: int = Field(
         default=3072,
@@ -178,6 +196,16 @@ class Settings(BaseSettings):
     MODEL: str = Field(
         default="gemini-4-hydrogen",
         description="AI model to use for the agent",
+    )
+    LITELLM_MODEL: str = Field(
+        default="",
+        description="LiteLLM model id for the agent (e.g. openai/local); "
+        "empty keeps MODEL on ADK's Gemini connector",
+    )
+    LITELLM_API_BASE: str = Field(
+        default="",
+        description="Base URL of an OpenAI-compatible server for LITELLM_MODEL "
+        "(e.g. http://127.0.0.1:8081/v1); empty lets LiteLLM route by provider",
     )
     EVAL_MODEL: str = Field(
         default="gemini-3.1-pro-preview",

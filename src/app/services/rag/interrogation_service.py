@@ -4,10 +4,10 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
 from app.adapters.persistence.database import require_embedding_schema
 from app.adapters.persistence.rag_repository import RagRepository
 from app.config.settings import settings
+from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
 from app.services.rag.models import SearchHit, SearchParameters
 from app.utils.error import InvalidInputError
@@ -20,7 +20,7 @@ class InterrogationService:
 
     def __init__(
         self,
-        embeddings_client: EmbeddingsClient,
+        embeddings_client: EmbeddingsServicePort,
         repository: RagRepository,
         session: AsyncSession,
     ):

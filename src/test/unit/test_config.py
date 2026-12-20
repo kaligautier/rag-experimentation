@@ -45,6 +45,15 @@ def should_default_to_current_gemini_models():
     assert RagSettings.model_fields["EMBEDDING_DIMENSIONS"].default == 3072
 
 
+def should_keep_vertex_and_gemini_unless_local_models_are_configured():
+    """Local models are opt-in: the defaults still call Google Cloud."""
+    from app.config.settings import RagSettings, Settings
+
+    assert RagSettings.model_fields["EMBEDDING_PROVIDER"].default == "vertex"
+    assert Settings.model_fields["LITELLM_MODEL"].default == ""
+    assert Settings.model_fields["LITELLM_API_BASE"].default == ""
+
+
 def test_agent_dir_property():
     """Test that AGENT_DIR property returns correct path."""
     from pathlib import Path

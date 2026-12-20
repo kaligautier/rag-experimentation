@@ -25,6 +25,43 @@ and settings are defined in `src/app/services/rag/models.py`, `src/app/ports/rag
 lockfile are updated together. The optional local PostgreSQL container uses
 127.0.0.1:15433 (`docker compose up -d postgres`).
 
+## Gemma 4 and local models
+
+By default the agent uses Gemini and the embeddings use `gemini-embedding-001`,
+both on Vertex AI. Two independent settings replace them.
+
+**Agent model through LiteLLM.** `just install-local` adds the `litellm` extra.
+Then set `LITELLM_MODEL`; `MODEL` is ignored while it is set.
+
+| Target | Settings |
+| --- | --- |
+| Local server (llama.cpp, Ollama, vLLM) | `LITELLM_MODEL=openai/local`, `LITELLM_API_BASE=http://127.0.0.1:8081/v1` |
+| Gemma 4 on Vertex AI | `LITELLM_MODEL=vertex_ai/google/gemma-4-26b-a4b-it-maas` (uses `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Google ADC) |
+
+The local route was exercised with Gemma 4 12B (Q4_0) on llama.cpp, tool calls
+included. The Vertex route is configured as LiteLLM documents it and has not been
+called from this repository.
+
+**Local embeddings.** `RAG_EMBEDDING_PROVIDER=local` sends one text per request to
+an OpenAI-compatible `/embeddings` endpoint (`RAG_EMBEDDING_API_BASE`). The
+defaults fit EmbeddingGemma 2: 768 dimensions, the query prefix
+`task: search result | query: ` and the document prefix `title: none | text: `
+(`RAG_EMBEDDING_QUERY_PREFIX`, `RAG_EMBEDDING_DOCUMENT_PREFIX`). A search with
+fewer dimensions keeps the start of the vector and normalizes it again, which is
+only valid for models trained with Matryoshka Representation Learning.
+
+Vectors from two models are not comparable, and the column width differs (768
+instead of 3072). Follow the rule in Persistence: provision a separate database,
+migrate it with `RAG_EMBEDDING_DIMENSIONS=768`, point `RAG_DB_URL` to it and
+index the source files again.
+
+```bash
+just install-local
+LOCAL_LLM_GGUF=/path/to/gemma-4-12B-it-Q4_0.gguf just local-llm            # port 8081
+LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  # port 8090
+just api-local 8000   # sets the settings above, 768 dimensions
+```
+
 ## Document adapters
 
 Storage validates filenames and atomically publishes files below a local root;
