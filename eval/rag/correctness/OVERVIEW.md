@@ -20,7 +20,7 @@ Test question
 
 | Role | Default model | Responsibility |
 | --- | --- | --- |
-| RAG agent | `MODEL=gemini-2.5-flash` | Calls tools and writes the answer. |
+| RAG agent | `MODEL=gemini-4-hydrogen` | Calls tools and writes the answer. |
 | Evaluation judge | `EVAL_MODEL=gemini-3.1-pro-preview` | Compares the actual answer with the reference. |
 | Embeddings | `RAG_EMBEDDING_MODEL=gemini-embedding-001` | Converts the search query into a vector. |
 
