@@ -69,8 +69,16 @@ the key in a secret store: `just api-lab` reads it from the macOS keychain
 the agent (`openai/actif`) and the embeddings (`embeddinggemma-2`) to
 `http://127.0.0.1:4000/v1`.
 
+`just api-lab` also stores the data in the proxy's PostgreSQL (pgvector), in a
+database of its own at 768 dimensions, and keeps source files under
+`~/.local/share/rag-experimentation/lab-storage`. The database password comes
+from the keychain item `llm-lab-pg-password`.
+
 ```bash
-just api-lab 8000
+just install-local
+just lab-db          # once: creates the rag_local database and migrates it at 768 dimensions
+just api-lab 8000    # agent on openai/actif, embeddings on embeddinggemma-2
+just lab-check 8000  # in another terminal: indexes docs/fixtures/gr20.md and searches it
 ```
 
 **Gemma 4 on Vertex AI with local embeddings.** The agent model stays in the
@@ -199,17 +207,18 @@ checks. The audit policy and any reviewed exceptions are recorded in
 
 ## Evaluation and examples
 
-The [Postman collection](docs/postman/RAG-GR20.postman_collection.json) contains
-10 requests covering the six HTTP operations, including four searches at
-variable, 768, 1536 and 3072 dimensions and forced reindexing. These examples
-assume the default 3072-dimensional database. Import its
-[environment](docs/postman/RAG-GR20.postman_environment.json).
+The [Bruno collection](docs/bruno) exercises the local setup (`just api-lab`):
+health, indexing of `docs/fixtures/gr20.md`, browsing, three searches at 768,
+256 and 128 dimensions, and one question to the agent, each with assertions.
+Open the folder in Bruno and pick the `local` environment (port 8000), or run
+it from `docs/bruno`:
 
-On a fresh migrated database, upload `docs/fixtures/gr20.md` using the command
-above or the collection's indexing request before browsing its chunks or
-searching. Successful indexing updates `document_id`; its prefilled value refers
-to a previous local run. DELETE uses the separate `delete_document_id` variable,
-which must be supplied explicitly. Search assertions require nonempty results.
+```bash
+bru run 1-flux --env local
+```
+
+The searches assume a 768-dimensional database. `2-nettoyage` deletes the
+indexed document and is run separately.
 
 For answer-quality evaluation, see the [evaluation overview](eval/rag/correctness/OVERVIEW.md)
 and [run instructions](eval/rag/correctness/RUN.md). A passing reference-answer

@@ -1,0 +1,33 @@
+meta {
+  name: 06 Chercher l'équipement (MRL, 256 dimensions)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "Quel équipement emporter ?",
+    "top_k": 3,
+    "embedding_dimensions": 256
+  }
+}
+
+tests {
+  test("répond 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le premier résultat contient la réponse", function () {
+    const results = res.getBody().results;
+    expect(results.length).to.be.above(0);
+    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/chaussures/i);
+  });
+  test("recherche en 256 dimensions", function () {
+    expect(res.getBody().embedding_dimensions).to.equal(256);
+  });
+}

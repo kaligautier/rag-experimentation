@@ -1,0 +1,21 @@
+meta {
+  name: 03 Lister les documents
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/rag/documents?limit=20&offset=0
+  body: none
+  auth: none
+}
+
+tests {
+  test("répond 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le document indexé est dans la liste", function () {
+    const ids = res.getBody().documents.map((d) => d.id);
+    expect(ids).to.include(bru.getVar("documentId"));
+  });
+}

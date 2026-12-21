@@ -1,0 +1,17 @@
+meta {
+  name: Supprimer le document
+  type: http
+  seq: 1
+}
+
+delete {
+  url: {{baseUrl}}/rag/documents/{{documentId}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("répond 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}

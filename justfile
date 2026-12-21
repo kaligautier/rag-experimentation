@@ -65,9 +65,36 @@ api-local port="8000" llm_port="8081" embeddings_port="8090": _check-uv
     export RAG_EMBEDDING_API_BASE="http://127.0.0.1:{{ embeddings_port }}/v1"
     export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
-    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+    cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
-# Launch the API behind a LiteLLM proxy (model alias and embeddings); the key comes from the macOS keychain
+# Create the lab database in the lab's PostgreSQL and migrate it at 768 dimensions (safe to run again)
+[group('local')]
+lab-db:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    container="${LAB_PG_CONTAINER:-llm-lab-postgres-1}"
+    db="${LAB_RAG_DB:-rag_local}"
+    docker inspect "$container" >/dev/null 2>&1 || { echo "ERROR: $container is not running: start the lab first (just start)"; exit 1; }
+    docker exec "$container" psql -U litellm -d litellm -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+        || docker exec "$container" createdb -U litellm "$db"
+    # The password goes from the keychain to Liquibase through the environment, never on a command line.
+    LIQUIBASE_COMMAND_PASSWORD="$(security find-generic-password -a "$USER" -s "${LAB_PG_KEYCHAIN_ITEM:-llm-lab-pg-password}" -w)" \
+    docker run --rm --network "${LAB_PG_NETWORK:-llm-lab_default}" -e LIQUIBASE_COMMAND_PASSWORD \
+        -v "{{ source_directory() }}/src/liquibase:/liquibase/changelog:ro" -w /liquibase/changelog \
+        liquibase/liquibase:4.33 --url="jdbc:postgresql://postgres:5432/$db" --username=litellm \
+        --changelog-file=db.changelog-master.yaml update -Drag.embedding.dimensions=768
+
+# Index the GR20 fixture and search it through a running api-lab
+[group('local')]
+lab-check port="8000":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ source_directory() }}
+    curl -sS -m 300 -F 'file=@docs/fixtures/gr20.md;type=text/markdown' -F 'title=GR20' http://127.0.0.1:{{ port }}/rag/index
+    echo
+    curl -sS -m 60 -H 'Content-Type: application/json' -d '{"query": "Combien de jours faut-il pour le GR20 ?"}' http://127.0.0.1:{{ port }}/rag/search
+
+# Launch the API on the LLM lab: agent and embeddings through its LiteLLM proxy, data in its PostgreSQL (run lab-db once)
 [group('local')]
 api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
     #!/usr/bin/env bash
@@ -75,6 +102,12 @@ api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
     # Never written to a file or printed: read from the keychain at start.
     key="$(security find-generic-password -a "$USER" -s "${LITELLM_KEYCHAIN_ITEM:-llm-lab-litellm-master-key}" -w)"
     export LITELLM_API_KEY="$key" RAG_EMBEDDING_API_KEY="$key"
+    pg_password="$(security find-generic-password -a "$USER" -s "${LAB_PG_KEYCHAIN_ITEM:-llm-lab-pg-password}" -w)"
+    export RAG_DB_URL="postgresql+asyncpg://litellm:${pg_password}@127.0.0.1:${LAB_PG_PORT:-5433}/${LAB_RAG_DB:-rag_local}"
+    # Source files are kept for reindexing: not under /tmp, which a reboot clears.
+    export RAG_STORAGE_PATH="${RAG_STORAGE_PATH:-$HOME/.local/share/rag-experimentation/lab-storage}"
+    # Local models have no price list to download.
+    export LITELLM_LOCAL_MODEL_COST_MAP=True
     export GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI:-true}"
     export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-local}"
     export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
@@ -84,7 +117,7 @@ api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
     export RAG_EMBEDDING_API_BASE="{{ proxy }}"
     export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
-    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+    cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
 # Launch the API on Gemma 4 served by Vertex AI, with local embeddings; needs a database migrated at 768 dimensions
 [group('local')]
@@ -98,7 +131,7 @@ api-vertex-gemma port="8000" embeddings_port="8090": _check-uv
     export RAG_EMBEDDING_API_BASE="http://127.0.0.1:{{ embeddings_port }}/v1"
     export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
-    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+    cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
 # Format code with ruff
 [group('quality')]

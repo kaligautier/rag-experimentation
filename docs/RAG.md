@@ -35,8 +35,8 @@ fit the configured vector width.
 - Liquibase manages the PostgreSQL schema. Run `just migrate` before the API.
 - Markdown chunk sizes use the LlamaIndex tiktoken tokenizer and do not guarantee
   that an embedding input fits Gemini's token limit.
-- The [Postman collection](postman/RAG-GR20.postman_collection.json) illustrates
-  indexing, browsing, searching, forced reindexing and deletion.
+- The [Bruno collection](bruno) exercises indexing, browsing, searching at
+  several dimensions, the agent and deletion against a local setup.
 - The existing [answer-quality evaluation](../eval/rag/correctness/OVERVIEW.md)
   compares generated answers against references; a passing score alone does not
   establish that retrieval occurred.

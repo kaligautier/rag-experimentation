@@ -1,0 +1,40 @@
+meta {
+  name: 09 Agent : question sur les documents
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/run
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "app_name": "root",
+    "user_id": "bruno",
+    "session_id": "{{sessionId}}",
+    "new_message": {
+      "role": "user",
+      "parts": [
+        { "text": "D'après les documents indexés, combien de jours faut-il pour faire le GR20 ?" }
+      ]
+    }
+  }
+}
+
+tests {
+  test("répond 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  const parts = res.getBody().flatMap((event) => (event.content && event.content.parts) || []);
+  test("l'agent appelle search_documents", function () {
+    const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall.name);
+    expect(calls).to.include("search_documents");
+  });
+  test("la réponse cite 16 jours", function () {
+    const texts = parts.filter((p) => p.text && !p.thought).map((p) => p.text);
+    expect(texts[texts.length - 1]).to.match(/16/);
+  });
+}

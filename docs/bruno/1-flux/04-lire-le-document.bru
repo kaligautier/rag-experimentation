@@ -1,0 +1,21 @@
+meta {
+  name: 04 Lire le document
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/rag/documents/{{documentId}}
+  body: none
+  auth: none
+}
+
+vars:pre-request {
+  documentId: 118cca3e-8a7b-47ae-bcb7-189f985f78c5
+}
+
+tests {
+  test("répond 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
