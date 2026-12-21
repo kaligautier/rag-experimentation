@@ -35,23 +35,10 @@ migrate-external:
     # The three values reach Liquibase through the environment, never on a command line.
     docker run --rm -e LIQUIBASE_COMMAND_URL -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD         -v "{{ source_directory() }}/src/liquibase:/liquibase/changelog:ro" -w /liquibase/changelog         liquibase/liquibase:4.33 --changelog-file=db.changelog-master.yaml update         -Drag.embedding.dimensions="${RAG_EMBEDDING_DIMENSIONS:-3072}"
 
-# Install dependencies plus LiteLLM, for an agent model served outside Gemini
-[group('setup')]
-install-litellm: _check-uv
-    cd {{ source_directory() }} && uv sync --extra litellm
-
 # Launch agent as API server
 [group('run')]
 api port="8000": _check-uv
     cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
-
-# Launch the API with its agent model on LiteLLM, configured only by the settings (LITELLM_*, RAG_*)
-[group('run')]
-api-litellm port="8000": _check-uv
-    #!/usr/bin/env bash
-    set -euo pipefail
-    : "${LITELLM_MODEL:?Set LITELLM_MODEL, e.g. openai/<model on the proxy> with LITELLM_API_BASE, or vertex_ai/<model>}"
-    cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
 # Format code with ruff
 [group('quality')]

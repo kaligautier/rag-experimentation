@@ -238,15 +238,15 @@ for evaluation prerequisites and commands.
   `gemini-4-hydrogen` by default and is configured separately by
   `MODEL`.
 - `RAG_EMBEDDING_LOCATION` optionally overrides `GOOGLE_CLOUD_LOCATION`.
-- `RAG_EMBEDDING_PROVIDER=litellm` (the agent's proxy) or `local` (another server)
-  selects `LocalEmbeddingsClient` (OpenAI-compatible `/embeddings`, EmbeddingGemma
-  prefixes) instead of Vertex. Get the client with `get_embeddings_client()` from
+- `RAG_EMBEDDING_PROVIDER=litellm` selects `LiteLLMEmbeddingsClient` instead of
+  Vertex: it posts to the `/embeddings` endpoint of the LiteLLM proxy at
+  `LITELLM_API_BASE`, with the model's prefixes (`RAG_EMBEDDING_QUERY_PREFIX`,
+  `RAG_EMBEDDING_DOCUMENT_PREFIX`), and maps the proxy's failures to typed errors
+  (503, 504, 502, 500). Get the client with `get_embeddings_client()` from
   `app.adapters.llm`, never by class.
-- `LITELLM_MODEL` (with the `litellm` extra, `just install-litellm`) replaces `MODEL`
-  with a LiteLLM model: a proxy or server (`LITELLM_API_BASE`, `LITELLM_API_KEY`) or
-  a Vertex open model such as Gemma 4. `just api-litellm` starts the API from these
-  settings. This repository starts no model. See README, "LiteLLM, Gemma 4 and
-  other models".
+- `LITELLM_MODEL` replaces `MODEL` with a LiteLLM model: on a proxy or server
+  (`LITELLM_API_BASE`, `LITELLM_API_KEY`) or a Vertex open model such as Gemma 4.
+  This repository starts no model. See README, "LiteLLM, Gemma 4 and other models".
 - `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.
   One text per request, bounded concurrency, no silent truncation or local fallback.
 - Run `just migrate` before startup. Liquibase owns the schema and applies the
@@ -319,9 +319,11 @@ EMPTY_DOCUMENT = 1007         # 400
 DOCUMENT_NOT_FOUND = 1008     # 404
 DOCUMENT_NOT_INDEXED = 1009   # 409
 
-# 3xxx: External dependency errors (502)
-TOOL_EXECUTION_ERROR = 3001
-EMBEDDING_ERROR = 3002
+# 3xxx: External dependency errors
+TOOL_EXECUTION_ERROR = 3001   # 502
+EMBEDDING_ERROR = 3002        # 502
+EMBEDDING_UNAVAILABLE = 3003  # 503
+EMBEDDING_TIMEOUT = 3004      # 504
 
 # 5xxx: Storage errors
 EMBEDDING_SCHEMA_MISMATCH = 5001  # 503

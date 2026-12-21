@@ -2,13 +2,24 @@
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 from dotenv import find_dotenv, load_dotenv
-from pydantic import Field, SecretStr, ValidationError
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.utils.error import ConfigurationError
+
+LITELLM_API_BASE_SCHEME_MESSAGE = "LITELLM_API_BASE must start with http:// or https://"
+LITELLM_EMBEDDINGS_PROXY_MESSAGE = (
+    "RAG_EMBEDDING_PROVIDER=litellm needs LITELLM_API_BASE"
+)
 
 
 class RagSettings(BaseSettings):
@@ -18,6 +29,8 @@ class RagSettings(BaseSettings):
         env_prefix="RAG_",
         case_sensitive=True,
         extra="ignore",
+        # A value can be a secret: validation errors never echo it.
+        hide_input_in_errors=True,
     )
 
     # Database configuration
@@ -34,32 +47,24 @@ class RagSettings(BaseSettings):
         description="Maximum overflow connections beyond pool size",
     )
 
-    EMBEDDING_PROVIDER: Literal["vertex", "local", "litellm"] = Field(
+    EMBEDDING_PROVIDER: Literal["vertex", "litellm"] = Field(
         default="vertex",
-        description="'vertex' for Gemini on Vertex AI, 'local' for an "
-        "OpenAI-compatible embedding server such as llama-server, 'litellm' for "
-        "the proxy of LITELLM_API_BASE (same address and key as the agent)",
+        description="'vertex' for Gemini on Vertex AI, 'litellm' for a model served "
+        "by the LiteLLM proxy at LITELLM_API_BASE",
     )
     EMBEDDING_MODEL: str = Field(
         default="gemini-embedding-001",
         description="Embedding model name sent to the provider and stored with chunks",
     )
-    EMBEDDING_API_BASE: str = Field(
-        default="http://127.0.0.1:8090/v1",
-        description="Base URL of the local embedding server (EMBEDDING_PROVIDER=local)",
-    )
-    EMBEDDING_API_KEY: SecretStr | None = Field(
-        default=None,
-        description="Key sent to the local embedding server when it sits behind a "
-        "proxy that asks for one; read it from a secret store, never from a file",
-    )
     EMBEDDING_QUERY_PREFIX: str = Field(
-        default="task: search result | query: ",
-        description="Text put before a question for the local model (EmbeddingGemma)",
+        default="",
+        description="Text put before a question, for a LiteLLM model trained with one "
+        "(EmbeddingGemma: 'task: search result | query: ')",
     )
     EMBEDDING_DOCUMENT_PREFIX: str = Field(
-        default="title: none | text: ",
-        description="Text put before a chunk for the local model (EmbeddingGemma)",
+        default="",
+        description="Text put before a chunk, for a LiteLLM model trained with one "
+        "(EmbeddingGemma: 'title: none | text: ')",
     )
     EMBEDDING_DIMENSIONS: int = Field(
         default=3072,
@@ -75,7 +80,8 @@ class RagSettings(BaseSettings):
         default=5,
         ge=1,
         le=20,
-        description="Maximum concurrent single-text Gemini embedding requests",
+        description="Texts embedded together: concurrent single-text requests on "
+        "Vertex AI, one request on LiteLLM",
     )
 
     CHUNK_SIZE: int = Field(
@@ -150,6 +156,8 @@ class Settings(BaseSettings):
         env_file=".env",
         case_sensitive=True,
         extra="ignore",
+        # A value can be a secret: validation errors never echo it.
+        hide_input_in_errors=True,
     )
 
     # Auto-load .env file in non-Docker environments
@@ -205,18 +213,19 @@ class Settings(BaseSettings):
     )
     LITELLM_MODEL: str = Field(
         default="",
-        description="LiteLLM model id for the agent (e.g. openai/local); "
-        "empty keeps MODEL on ADK's Gemini connector",
+        description="LiteLLM model id for the agent (openai/<name> on a proxy, "
+        "vertex_ai/<name> on Vertex AI); empty keeps MODEL on ADK's Gemini connector",
     )
     LITELLM_API_BASE: str = Field(
         default="",
-        description="Base URL of an OpenAI-compatible server for LITELLM_MODEL "
-        "(e.g. http://127.0.0.1:8081/v1); empty lets LiteLLM route by provider",
+        description="Base URL of the LiteLLM proxy, or of any OpenAI-compatible "
+        "server (e.g. http://127.0.0.1:4000/v1), for LITELLM_MODEL and for "
+        "RAG_EMBEDDING_PROVIDER=litellm; empty lets LiteLLM route by provider",
     )
     LITELLM_API_KEY: SecretStr | None = Field(
         default=None,
-        description="Key for LITELLM_API_BASE when the server asks for one (a LiteLLM "
-        "proxy); read it from a secret store, never from a file",
+        description="Key for LITELLM_API_BASE when it asks for one; read it from a "
+        "secret store, never from a file",
     )
     EVAL_MODEL: str = Field(
         default="gemini-3.1-pro-preview",
@@ -258,12 +267,37 @@ class Settings(BaseSettings):
         """Get RAG-specific configuration."""
         return RagSettings()
 
+    @field_validator("LITELLM_API_BASE")
+    @classmethod
+    def normalize_litellm_api_base(cls, value: str) -> str:
+        """Refuse an address without a scheme and drop a trailing slash."""
+        if value and not value.startswith(("http://", "https://")):
+            raise ValueError(LITELLM_API_BASE_SCHEME_MESSAGE)
+        return value.rstrip("/")
 
-# Singleton settings instance with error handling
-try:
-    settings = Settings()
-except ValidationError as e:
-    raise ConfigurationError(
-        message="Configuration validation failed",
-        details={"pydantic_errors": e.errors()},
-    ) from e
+    @model_validator(mode="after")
+    def require_proxy_for_litellm_embeddings(self) -> Self:
+        """Fail at start-up, not on the first embedding, when the proxy is missing."""
+        if self.rag.EMBEDDING_PROVIDER == "litellm" and not self.LITELLM_API_BASE:
+            raise ValueError(LITELLM_EMBEDDINGS_PROXY_MESSAGE)
+        return self
+
+
+def load_settings() -> Settings:
+    """Build the settings; an invalid one is reported without echoing any value."""
+    try:
+        return Settings()
+    except ValidationError as error:
+        raise ConfigurationError(
+            message="Configuration validation failed",
+            # A value can be a secret: say which setting is wrong, never what it holds.
+            details={
+                "pydantic_errors": error.errors(
+                    include_input=False, include_context=False, include_url=False
+                )
+            },
+        ) from error
+
+
+# Singleton settings instance
+settings = load_settings()

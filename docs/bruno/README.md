@@ -1,6 +1,6 @@
 # Bruno collection: the RAG on a local setup
 
-Exercises the API started by `just api-litellm` (agent and embeddings served by a LiteLLM proxy).
+Exercises the API started by `just api` with the LiteLLM settings (agent and embeddings served by a LiteLLM proxy).
 
 - In Bruno: *Open Collection*, pick this folder, then the `local` environment (port 8000) or `lab-8012`.
 - From the command line, in this folder: `bru run 1-rag --env local`, then `bru run 2-agent --env local`.

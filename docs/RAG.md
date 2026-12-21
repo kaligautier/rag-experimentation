@@ -11,9 +11,8 @@ PostgreSQL and pgvector storing the document chunks and embeddings.
 3. The Markdown adapter splits the document into linked parent and child chunks.
 4. Vertex AI creates embeddings for the chunks. The default model is
    `gemini-embedding-001`, with 3072 dimensions. `RAG_EMBEDDING_PROVIDER=litellm`
-   (the agent's proxy) or `local` (another server) uses another model instead,
-   for example EmbeddingGemma 2 at 768 dimensions, in a database of its own: see
-   the README.
+   asks a LiteLLM proxy for another model instead, for example EmbeddingGemma 2
+   at 768 dimensions, in a database of its own: see the README.
 5. The indexing service persists document metadata, chunks and vectors in
    PostgreSQL. Re-indexing identical content reuses the existing document;
    forced indexing keeps its ID while regenerating its chunks.

@@ -29,10 +29,9 @@ lockfile are updated together. The optional local PostgreSQL container uses
 
 By default the agent uses Gemini and the embeddings use `gemini-embedding-001`,
 both on Vertex AI. This repository does not start any model: it is a client.
-Settings point it to a LiteLLM proxy, local or remote, or to another provider.
+Settings point it to a LiteLLM proxy, local or remote.
 
-**Agent model through LiteLLM.** `just install-litellm` adds the `litellm`
-extra. Then set `LITELLM_MODEL`; `MODEL` is ignored while it is set.
+**Agent model.** Set `LITELLM_MODEL`; `MODEL` is ignored while it is set.
 
 | Target | Settings |
 | --- | --- |
@@ -43,21 +42,33 @@ The proxy route was exercised with Gemma 4 12B behind a local LiteLLM proxy, too
 calls included. The Vertex route is configured as LiteLLM documents it and has
 not been called from this repository.
 
-**Embeddings.** `RAG_EMBEDDING_PROVIDER` selects where they come from:
+**Embeddings.** `RAG_EMBEDDING_PROVIDER=litellm` asks the same proxy
+(`LITELLM_API_BASE`, `LITELLM_API_KEY`) instead of Vertex AI. The application
+refuses to start when `LITELLM_API_BASE` is missing or is not an `http(s)://`
+address. Four settings describe the model, shown here for EmbeddingGemma 2:
 
-| Value | Server | Address and key |
+| Setting | EmbeddingGemma 2 |
+| --- | --- |
+| `RAG_EMBEDDING_MODEL` | its name on the proxy, e.g. `embeddinggemma-2` |
+| `RAG_EMBEDDING_DIMENSIONS` | `768` |
+| `RAG_EMBEDDING_QUERY_PREFIX` | `task: search result \| query: ` |
+| `RAG_EMBEDDING_DOCUMENT_PREFIX` | `title: none \| text: ` |
+
+The prefixes are empty by default, for models trained without one; those of
+EmbeddingGemma end with a space. Chunks are sent `RAG_EMBEDDING_BATCH_SIZE` per
+request. A search with fewer dimensions keeps the start of the vector and
+normalizes it again, which is only valid for models trained with Matryoshka
+Representation Learning.
+
+A failure of the proxy is reported with the status a gateway owes its callers
+(RFC 9110). Neither the response nor the logs quote the embedded texts.
+
+| At the proxy | Status | `error_code` |
 | --- | --- | --- |
-| `vertex` (default) | Gemini on Vertex AI | Google ADC |
-| `litellm` | the proxy of the agent | `LITELLM_API_BASE`, `LITELLM_API_KEY` |
-| `local` | another OpenAI-compatible `/embeddings` server | `RAG_EMBEDDING_API_BASE`, `RAG_EMBEDDING_API_KEY` |
-
-`litellm` and `local` send one text per request. Their defaults fit
-EmbeddingGemma 2: the query prefix `task: search result | query: ` and the
-document prefix `title: none | text: ` (`RAG_EMBEDDING_QUERY_PREFIX`,
-`RAG_EMBEDDING_DOCUMENT_PREFIX`); set `RAG_EMBEDDING_MODEL` and
-`RAG_EMBEDDING_DIMENSIONS` (768 for EmbeddingGemma 2). A search with fewer
-dimensions keeps the start of the vector and normalizes it again, which is only
-valid for models trained with Matryoshka Representation Learning.
+| Unreachable, or answers 429 or 503 | 503 | `EMBEDDING_UNAVAILABLE` |
+| No answer within 60 seconds, or answers 408 or 504 | 504 | `EMBEDDING_TIMEOUT` |
+| Another 5xx, or an answer that is not one valid embedding per text | 502 | `EMBEDDING_ERROR` |
+| Refuses the key (401, 403) or the request (another 4xx), or the model returns fewer dimensions than `RAG_EMBEDDING_DIMENSIONS` | 500 | `CONFIGURATION_ERROR` |
 
 Vectors from two models are not comparable, and the column width differs (768
 instead of 3072). Follow the rule in Persistence: provision a separate database,
@@ -70,18 +81,17 @@ files again. `just migrate-external` migrates any PostgreSQL from
 secret store when starting, never write them in a file.
 
 ```bash
-just install-litellm
 export LITELLM_API_BASE=http://127.0.0.1:4000/v1 LITELLM_MODEL=openai/active
 export RAG_EMBEDDING_PROVIDER=litellm RAG_EMBEDDING_MODEL=embeddinggemma-2 RAG_EMBEDDING_DIMENSIONS=768
+export RAG_EMBEDDING_QUERY_PREFIX='task: search result | query: ' RAG_EMBEDDING_DOCUMENT_PREFIX='title: none | text: '
 export LITELLM_API_KEY="$(<command that prints the key from your secret store>)"
-just api-litellm 8000
+just api
 ```
 
 Whatever serves the models owns their start-up, the proxy and its secrets. The
-[llm-quantization](https://github.com/kaligautier/llm-quantization) lab does it
+[ml-experimentation](https://github.com/kaligautier/ml-experimentation) lab does it
 for a Mac: its `just app-setup rag` creates and migrates a database for this
-application, and its `just app rag 8000` runs `just api-litellm` with the
-settings above.
+application, and its `just app rag 8000` runs `just api` with the settings above.
 
 ## Document adapters
 
@@ -183,8 +193,9 @@ and headers; it rejects larger bodies even without `Content-Length`. Other
 routes, including ADK SSE, do not use this upload-specific buffer.
 Errors return stable `error_code`, `message` and `details` fields: 400 for invalid
 documents, 404 for unknown IDs, 409 for unindexed duplicates, 413 for document
-limits, 502 for invalid embedding responses, 503 for incompatible vector schema
-and a generic 500 for unexpected errors. ADK tools return the same error codes.
+limits, 502 for invalid embedding responses, 503 for an unavailable embedding
+provider or an incompatible vector schema, 504 for an embedding provider that
+does not answer in time and a generic 500 for unexpected errors. ADK tools return the same error codes.
 Existing framework validation errors retain their normal response.
 
 ## Continuous integration
@@ -198,7 +209,7 @@ checks. The audit policy and any reviewed exceptions are recorded in
 
 ## Evaluation and examples
 
-The [Bruno collection](docs/bruno) exercises a local setup (`just api-litellm` on a local proxy),
+The [Bruno collection](docs/bruno) exercises a local setup (`just api` on a local LiteLLM proxy),
 each request with assertions. `1-rag` covers the RAG API alone: health,
 indexing of `docs/fixtures/gr20.md`, browsing and three searches at 768, 256
 and 128 dimensions. `2-agent` opens a session and asks the agent a question it

@@ -12,18 +12,14 @@ dependencies = [
     "gunicorn>=23.0.0",
     "httpx>=0.28.0",
     "jinja2>=3.1.6",
+    # The agent on a model behind LiteLLM: a proxy, or Vertex open models.
+    "litellm>=1.75.0",
     "llama-index-core>=0.14.0",
     "pgvector>=0.3.0",
     "pydantic>=2.11.4",
     "pydantic-settings>=2.10.0",
     "python-frontmatter>=1.1.0",
     "sqlalchemy[asyncio]>=2.0.0",
-]
-
-[project.optional-dependencies]
-# The agent on a model served outside Gemini: a local server or Vertex open models.
-litellm = [
-    "litellm>=1.75.0",
 ]
 
 [build-system]
@@ -79,6 +75,8 @@ env = [
     "D:GOOGLE_CLOUD_LOCATION=us-central1",
     "D:LOG_LEVEL=ERROR",
     "D:DEBUG=true",
+    # LiteLLM uses its bundled price map instead of downloading one on import.
+    "D:LITELLM_LOCAL_MODEL_COST_MAP=True",
 ]
 
 [dependency-groups]
