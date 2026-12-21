@@ -67,6 +67,20 @@ api-local port="8000" llm_port="8081" embeddings_port="8090": _check-uv
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
     cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
+# Launch the API on Gemma 4 served by Vertex AI, with local embeddings; needs a database migrated at 768 dimensions
+[group('local')]
+api-vertex-gemma port="8000" embeddings_port="8090": _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GOOGLE_CLOUD_PROJECT:?Set GOOGLE_CLOUD_PROJECT to the project that serves Gemma 4}"
+    export LITELLM_MODEL="${LITELLM_MODEL:-vertex_ai/google/gemma-4-26b-a4b-it-maas}"
+    export LITELLM_API_BASE=""
+    export RAG_EMBEDDING_PROVIDER=local
+    export RAG_EMBEDDING_API_BASE="http://127.0.0.1:{{ embeddings_port }}/v1"
+    export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
+    export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
+    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+
 # Format code with ruff
 [group('quality')]
 format: _check-uv

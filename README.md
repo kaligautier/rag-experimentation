@@ -62,6 +62,17 @@ LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  
 just api-local 8000   # sets the settings above, 768 dimensions
 ```
 
+**Gemma 4 on Vertex AI with local embeddings.** The agent model stays in the
+cloud while documents and questions are embedded on the machine; only the
+embedding server runs locally. `GOOGLE_CLOUD_PROJECT` and
+`GOOGLE_CLOUD_LOCATION` must name a project and a region where the Gemma 4
+model is enabled.
+
+```bash
+LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  # port 8090
+just api-vertex-gemma 8000   # LITELLM_MODEL defaults to vertex_ai/google/gemma-4-26b-a4b-it-maas
+```
+
 ## Document adapters
 
 Storage validates filenames and atomically publishes files below a local root;
