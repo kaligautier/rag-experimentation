@@ -1,5 +1,5 @@
 meta {
-  name: 03 Lister les documents
+  name: 03 List documents
   type: http
   seq: 3
 }
@@ -11,10 +11,10 @@ get {
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("le document indexé est dans la liste", function () {
+  test("the indexed document is listed", function () {
     const ids = res.getBody().documents.map((d) => d.id);
     expect(ids).to.include(bru.getVar("documentId"));
   });

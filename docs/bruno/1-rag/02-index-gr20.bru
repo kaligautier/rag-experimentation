@@ -1,5 +1,5 @@
 meta {
-  name: 02 Indexer gr20.md
+  name: 02 Index gr20.md
   type: http
   seq: 2
 }
@@ -20,10 +20,10 @@ script:post-response {
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("le document a des passages", function () {
+  test("the document has chunks", function () {
     expect(res.getBody().chunk_count).to.be.above(0);
   });
 }

@@ -72,7 +72,7 @@ def should_send_the_configured_key_to_a_proxy(monkeypatch):
         "settings",
         SimpleNamespace(
             MODEL="gemini-test",
-            LITELLM_MODEL="openai/actif",
+            LITELLM_MODEL="openai/active",
             LITELLM_API_BASE="http://127.0.0.1:4000/v1",
             LITELLM_API_KEY=SecretStr("test-key"),
         ),
@@ -114,5 +114,5 @@ def should_explain_how_to_install_litellm_when_it_is_missing(monkeypatch):
         SimpleNamespace(MODEL="gemini-test", LITELLM_MODEL="openai/local"),
     )
 
-    with pytest.raises(ConfigurationError, match="just install-local"):
+    with pytest.raises(ConfigurationError, match="just install-litellm"):
         agent_model.create_agent_model()

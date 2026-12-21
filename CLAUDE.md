@@ -238,13 +238,15 @@ for evaluation prerequisites and commands.
   `gemini-4-hydrogen` by default and is configured separately by
   `MODEL`.
 - `RAG_EMBEDDING_LOCATION` optionally overrides `GOOGLE_CLOUD_LOCATION`.
-- `RAG_EMBEDDING_PROVIDER=local` selects `LocalEmbeddingsClient` (OpenAI-compatible
-  `/embeddings`, EmbeddingGemma prefixes, 768 dimensions) instead of Vertex. Get the
-  client with `get_embeddings_client()` from `app.adapters.llm`, never by class.
-- `LITELLM_MODEL` (with the `litellm` extra, `just install-local`) replaces `MODEL`
-  with a LiteLLM model: a local server (`LITELLM_API_BASE`) or a Vertex open model
-  such as Gemma 4. `just local-llm`, `just local-embeddings` and `just api-local`
-  run the local setup. See README, "Gemma 4 and local models".
+- `RAG_EMBEDDING_PROVIDER=litellm` (the agent's proxy) or `local` (another server)
+  selects `LocalEmbeddingsClient` (OpenAI-compatible `/embeddings`, EmbeddingGemma
+  prefixes) instead of Vertex. Get the client with `get_embeddings_client()` from
+  `app.adapters.llm`, never by class.
+- `LITELLM_MODEL` (with the `litellm` extra, `just install-litellm`) replaces `MODEL`
+  with a LiteLLM model: a proxy or server (`LITELLM_API_BASE`, `LITELLM_API_KEY`) or
+  a Vertex open model such as Gemma 4. `just api-litellm` starts the API from these
+  settings. This repository starts no model. See README, "LiteLLM, Gemma 4 and
+  other models".
 - `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.
   One text per request, bounded concurrency, no silent truncation or local fallback.
 - Run `just migrate` before startup. Liquibase owns the schema and applies the

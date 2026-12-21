@@ -1,5 +1,5 @@
 meta {
-  name: 02 Question sur les documents
+  name: 02 Ask about the documents
   type: http
   seq: 2
 }
@@ -18,22 +18,22 @@ body:json {
     "new_message": {
       "role": "user",
       "parts": [
-        { "text": "D'après les documents indexés, combien de jours faut-il pour faire le GR20 ?" }
+        { "text": "According to the indexed documents, how many days does it take to complete the GR20?" }
       ]
     }
   }
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
   const parts = res.getBody().flatMap((event) => (event.content && event.content.parts) || []);
-  test("l'agent appelle search_documents", function () {
+  test("the agent calls search_documents", function () {
     const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall.name);
     expect(calls).to.include("search_documents");
   });
-  test("la réponse cite 16 jours", function () {
+  test("the answer says 16 days", function () {
     const texts = parts.filter((p) => p.text && !p.thought).map((p) => p.text);
     expect(texts[texts.length - 1]).to.match(/16/);
   });

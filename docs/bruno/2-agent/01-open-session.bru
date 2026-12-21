@@ -1,5 +1,5 @@
 meta {
-  name: 01 Ouvrir une session
+  name: 01 Open a session
   type: http
   seq: 1
 }
@@ -19,7 +19,7 @@ script:pre-request {
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
 }

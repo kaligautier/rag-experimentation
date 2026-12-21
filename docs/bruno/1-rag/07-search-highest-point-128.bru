@@ -1,5 +1,5 @@
 meta {
-  name: 07 Chercher la période (MRL, 128 dimensions)
+  name: 07 Search the highest point (MRL, 128 dimensions)
   type: http
   seq: 7
 }
@@ -12,22 +12,22 @@ post {
 
 body:json {
   {
-    "query": "Quelle est la meilleure période pour partir ?",
+    "query": "What is the highest point of the trail?",
     "top_k": 3,
     "embedding_dimensions": 128
   }
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("le premier résultat contient la réponse", function () {
+  test("one of the first two results holds the answer", function () {
     const results = res.getBody().results;
     expect(results.length).to.be.above(0);
-    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/juin/i);
+    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/Monte Cinto/);
   });
-  test("recherche en 128 dimensions", function () {
+  test("search ran at 128 dimensions", function () {
     expect(res.getBody().embedding_dimensions).to.equal(128);
   });
 }

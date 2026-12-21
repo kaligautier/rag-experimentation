@@ -1,5 +1,5 @@
 meta {
-  name: 05 Chercher la durée (768 dimensions)
+  name: 05 Search the duration (768 dimensions)
   type: http
   seq: 5
 }
@@ -12,22 +12,22 @@ post {
 
 body:json {
   {
-    "query": "Combien de jours faut-il pour le GR20 ?",
+    "query": "How many days does it take to complete the GR20?",
     "top_k": 3,
     "embedding_dimensions": 768
   }
 }
 
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("le premier résultat contient la réponse", function () {
+  test("one of the first two results holds the answer", function () {
     const results = res.getBody().results;
     expect(results.length).to.be.above(0);
-    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/16 jours/i);
+    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/\b16\b/);
   });
-  test("recherche en 768 dimensions", function () {
+  test("search ran at 768 dimensions", function () {
     expect(res.getBody().embedding_dimensions).to.equal(768);
   });
 }

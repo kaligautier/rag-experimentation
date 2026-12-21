@@ -1,14 +1,15 @@
-# Collection Bruno : RAG en local
+# Bruno collection: the RAG on a local setup
 
-Teste l'API lancée par `just api-lab` ou `just api-litellm` (agent et embeddings servis par un proxy LiteLLM).
+Exercises the API started by `just api-litellm` (agent and embeddings served by a LiteLLM proxy).
 
-- Dans Bruno : *Open Collection*, choisir ce dossier, puis l'environnement `local` (port 8000) ou `lab-8012`.
-- En ligne de commande, depuis ce dossier : `bru run 1-rag --env local`, puis `bru run 2-agent --env local`.
+- In Bruno: *Open Collection*, pick this folder, then the `local` environment (port 8000) or `lab-8012`.
+- From the command line, in this folder: `bru run 1-rag --env local`, then `bru run 2-agent --env local`.
 
-| Dossier | Contenu |
+| Folder | Content |
 | --- | --- |
-| `1-rag` | l'API RAG seule : santé, indexation de `docs/fixtures/gr20.md`, lecture, trois recherches (768, 256 et 128 dimensions). N'appelle que le modèle d'embedding. |
-| `2-agent` | l'agent ADK : ouverture d'une session, puis une question à laquelle il répond en cherchant dans les documents. Appelle le modèle de chat ; suppose que `1-rag` a indexé le document. |
-| `3-nettoyage` | supprime le document indexé. À lancer à part. |
+| `1-rag` | The RAG API alone: health, indexing of `docs/fixtures/gr20.md`, browsing, three searches (768, 256 and 128 dimensions). Calls the embedding model only. |
+| `2-agent` | The ADK agent: opens a session, then asks a question it answers by searching the documents. Calls the chat model; expects `1-rag` to have indexed the document. |
+| `3-cleanup` | Deletes the indexed document. Run it separately. |
 
-Aucune clé n'est nécessaire : l'API locale n'en demande pas, et c'est elle qui parle au proxy LiteLLM.
+The questions are in English and the fixture is in French: the embedding model is multilingual.
+No key is needed: the local API asks for none, and it is the API that talks to the LiteLLM proxy.

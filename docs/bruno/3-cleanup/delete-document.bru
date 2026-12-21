@@ -1,21 +1,17 @@
 meta {
-  name: 04 Lire le document
+  name: Delete the document
   type: http
-  seq: 4
+  seq: 1
 }
 
-get {
+delete {
   url: {{baseUrl}}/rag/documents/{{documentId}}
   body: none
   auth: none
 }
 
-vars:pre-request {
-  documentId: 118cca3e-8a7b-47ae-bcb7-189f985f78c5
-}
-
 tests {
-  test("répond 200", function () {
+  test("responds 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
 }

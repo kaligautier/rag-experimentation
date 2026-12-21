@@ -18,7 +18,7 @@ def create_agent_model() -> str | BaseLlm:
         from google.adk.models.lite_llm import LiteLlm
     except ImportError as error:
         raise ConfigurationError(
-            "LITELLM_MODEL needs the 'litellm' extra: run 'just install-local'"
+            "LITELLM_MODEL needs the 'litellm' extra: run 'just install-litellm'"
         ) from error
     if settings.LITELLM_API_BASE:
         return LiteLlm(

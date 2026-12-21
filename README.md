@@ -25,87 +25,63 @@ and settings are defined in `src/app/services/rag/models.py`, `src/app/ports/rag
 lockfile are updated together. The optional local PostgreSQL container uses
 127.0.0.1:15433 (`docker compose up -d postgres`).
 
-## Gemma 4 and local models
+## LiteLLM, Gemma 4 and other models
 
 By default the agent uses Gemini and the embeddings use `gemini-embedding-001`,
-both on Vertex AI. Two independent settings replace them.
+both on Vertex AI. This repository does not start any model: it is a client.
+Settings point it to a LiteLLM proxy, local or remote, or to another provider.
 
-**Agent model through LiteLLM.** `just install-local` adds the `litellm` extra.
-Then set `LITELLM_MODEL`; `MODEL` is ignored while it is set.
+**Agent model through LiteLLM.** `just install-litellm` adds the `litellm`
+extra. Then set `LITELLM_MODEL`; `MODEL` is ignored while it is set.
 
 | Target | Settings |
 | --- | --- |
-| Local server (llama.cpp, Ollama, vLLM) | `LITELLM_MODEL=openai/local`, `LITELLM_API_BASE=http://127.0.0.1:8081/v1` |
-| Gemma 4 on Vertex AI | `LITELLM_MODEL=vertex_ai/google/gemma-4-26b-a4b-it-maas` (uses `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Google ADC) |
+| LiteLLM proxy, or any OpenAI-compatible server | `LITELLM_MODEL=openai/<model name>`, `LITELLM_API_BASE=http://127.0.0.1:4000/v1`, `LITELLM_API_KEY` when the server asks for one |
+| Gemma 4 on Vertex AI, without a proxy | `LITELLM_MODEL=vertex_ai/google/gemma-4-26b-a4b-it-maas` (uses `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Google ADC) |
 
-The local route was exercised with Gemma 4 12B (Q4_0) on llama.cpp, tool calls
-included. The Vertex route is configured as LiteLLM documents it and has not been
-called from this repository.
+The proxy route was exercised with Gemma 4 12B behind a local LiteLLM proxy, tool
+calls included. The Vertex route is configured as LiteLLM documents it and has
+not been called from this repository.
 
-**Local embeddings.** `RAG_EMBEDDING_PROVIDER=local` sends one text per request to
-an OpenAI-compatible `/embeddings` endpoint (`RAG_EMBEDDING_API_BASE`). The
-defaults fit EmbeddingGemma 2: 768 dimensions, the query prefix
-`task: search result | query: ` and the document prefix `title: none | text: `
-(`RAG_EMBEDDING_QUERY_PREFIX`, `RAG_EMBEDDING_DOCUMENT_PREFIX`). A search with
-fewer dimensions keeps the start of the vector and normalizes it again, which is
-only valid for models trained with Matryoshka Representation Learning.
+**Embeddings.** `RAG_EMBEDDING_PROVIDER` selects where they come from:
+
+| Value | Server | Address and key |
+| --- | --- | --- |
+| `vertex` (default) | Gemini on Vertex AI | Google ADC |
+| `litellm` | the proxy of the agent | `LITELLM_API_BASE`, `LITELLM_API_KEY` |
+| `local` | another OpenAI-compatible `/embeddings` server | `RAG_EMBEDDING_API_BASE`, `RAG_EMBEDDING_API_KEY` |
+
+`litellm` and `local` send one text per request. Their defaults fit
+EmbeddingGemma 2: the query prefix `task: search result | query: ` and the
+document prefix `title: none | text: ` (`RAG_EMBEDDING_QUERY_PREFIX`,
+`RAG_EMBEDDING_DOCUMENT_PREFIX`); set `RAG_EMBEDDING_MODEL` and
+`RAG_EMBEDDING_DIMENSIONS` (768 for EmbeddingGemma 2). A search with fewer
+dimensions keeps the start of the vector and normalizes it again, which is only
+valid for models trained with Matryoshka Representation Learning.
 
 Vectors from two models are not comparable, and the column width differs (768
 instead of 3072). Follow the rule in Persistence: provision a separate database,
-migrate it with `RAG_EMBEDDING_DIMENSIONS=768`, point `RAG_DB_URL` to it and
-index the source files again.
+migrate it at the model's width, point `RAG_DB_URL` to it and index the source
+files again. `just migrate-external` migrates any PostgreSQL from
+`LIQUIBASE_COMMAND_URL`, `LIQUIBASE_COMMAND_USERNAME`,
+`LIQUIBASE_COMMAND_PASSWORD` and `RAG_EMBEDDING_DIMENSIONS`.
+
+**Starting on a proxy.** Keys and passwords are secrets: export them from a
+secret store when starting, never write them in a file.
 
 ```bash
-just install-local
-LOCAL_LLM_GGUF=/path/to/gemma-4-12B-it-Q4_0.gguf just local-llm            # port 8081
-LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  # port 8090
-just api-local 8000   # sets the settings above, 768 dimensions
+just install-litellm
+export LITELLM_API_BASE=http://127.0.0.1:4000/v1 LITELLM_MODEL=openai/active
+export RAG_EMBEDDING_PROVIDER=litellm RAG_EMBEDDING_MODEL=embeddinggemma-2 RAG_EMBEDDING_DIMENSIONS=768
+export LITELLM_API_KEY="$(<command that prints the key from your secret store>)"
+just api-litellm 8000
 ```
 
-**Behind a LiteLLM proxy, local or remote.** One proxy can serve both the agent
-and the embeddings. Four settings select it, wherever it runs:
-
-| Setting | Local lab | Remote proxy |
-| --- | --- | --- |
-| `LITELLM_API_BASE` | `http://127.0.0.1:4000/v1` | `https://<your-proxy>/v1` |
-| `LITELLM_MODEL` | `openai/actif` | `openai/<model name on the proxy>` |
-| `RAG_EMBEDDING_PROVIDER` | `litellm` | `litellm` |
-| `RAG_EMBEDDING_MODEL`, `RAG_EMBEDDING_DIMENSIONS` | `embeddinggemma-2`, `768` | the proxy's embedding model and its width |
-
-`RAG_EMBEDDING_PROVIDER=litellm` sends the embeddings to `LITELLM_API_BASE` with
-`LITELLM_API_KEY`, so the address and the key are set once. `LITELLM_API_KEY` is
-a secret: export it from a secret store when starting the API, never write it
-in a file. `RAG_DB_URL` must point to a database migrated at the same width.
-With these settings in the environment, start the API with:
-
-```bash
-LITELLM_API_KEY="$(<command that prints the key from your secret store>)" just api-litellm 8000
-```
-
-`just api-lab` is the same thing prewired for the local lab: it reads the proxy
-key from the macOS keychain (item `llm-lab-litellm-master-key`, or
-`LITELLM_KEYCHAIN_ITEM`), stores the data in the lab's PostgreSQL (pgvector), in
-a database of its own at 768 dimensions, and keeps source files under
-`~/.local/share/rag-experimentation/lab-storage`. The database password comes
-from the keychain item `llm-lab-pg-password`.
-
-```bash
-just install-local
-just lab-db          # once: creates the rag_local database and migrates it at 768 dimensions
-just api-lab 8000    # agent on openai/actif, embeddings on embeddinggemma-2
-just lab-check 8000  # in another terminal: indexes docs/fixtures/gr20.md and searches it
-```
-
-**Gemma 4 on Vertex AI with local embeddings.** The agent model stays in the
-cloud while documents and questions are embedded on the machine; only the
-embedding server runs locally. `GOOGLE_CLOUD_PROJECT` and
-`GOOGLE_CLOUD_LOCATION` must name a project and a region where the Gemma 4
-model is enabled.
-
-```bash
-LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  # port 8090
-just api-vertex-gemma 8000   # LITELLM_MODEL defaults to vertex_ai/google/gemma-4-26b-a4b-it-maas
-```
+Whatever serves the models owns their start-up, the proxy and its secrets. The
+[llm-quantization](https://github.com/kaligautier/llm-quantization) lab does it
+for a Mac: its `just app-setup rag` creates and migrates a database for this
+application, and its `just app rag 8000` runs `just api-litellm` with the
+settings above.
 
 ## Document adapters
 
@@ -178,9 +154,9 @@ The local API and ADK interface are at <http://127.0.0.1:8000>; OpenAPI is at
 
 ```bash
 curl -F 'file=@docs/fixtures/gr20.md;type=text/markdown' \
-  -F 'title=GR20 Randonnée' http://127.0.0.1:8000/rag/index
+  -F 'title=GR20 hike' http://127.0.0.1:8000/rag/index
 curl -H 'Content-Type: application/json' \
-  -d '{"query":"étapes principales GR20","embedding_dimensions":768}' \
+  -d '{"query":"main stages of the GR20","embedding_dimensions":768}' \
   http://127.0.0.1:8000/rag/search
 ```
 
@@ -222,7 +198,7 @@ checks. The audit policy and any reviewed exceptions are recorded in
 
 ## Evaluation and examples
 
-The [Bruno collection](docs/bruno) exercises the local setup (`just api-lab`),
+The [Bruno collection](docs/bruno) exercises a local setup (`just api-litellm` on a local proxy),
 each request with assertions. `1-rag` covers the RAG API alone: health,
 indexing of `docs/fixtures/gr20.md`, browsing and three searches at 768, 256
 and 128 dimensions. `2-agent` opens a session and asks the agent a question it
@@ -234,7 +210,7 @@ bru run 1-rag --env local
 bru run 2-agent --env local
 ```
 
-The searches assume a 768-dimensional database. `3-nettoyage` deletes the
+The searches assume a 768-dimensional database. `3-cleanup` deletes the
 indexed document and is run separately.
 
 For answer-quality evaluation, see the [evaluation overview](eval/rag/correctness/OVERVIEW.md)
