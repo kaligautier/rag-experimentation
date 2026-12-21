@@ -5,7 +5,7 @@ from google.adk.models import BaseLlm
 from app.config.settings import settings
 from app.utils.error import ConfigurationError
 
-# OpenAI-compatible local servers ignore the key, but the client requires one.
+# A bare local server ignores the key, but the client requires one.
 LOCAL_API_KEY_PLACEHOLDER = "not-needed"
 VERTEX_PREFIX = "vertex_ai/"
 
@@ -24,7 +24,11 @@ def create_agent_model() -> str | BaseLlm:
         return LiteLlm(
             model=settings.LITELLM_MODEL,
             api_base=settings.LITELLM_API_BASE.rstrip("/"),
-            api_key=LOCAL_API_KEY_PLACEHOLDER,
+            api_key=(
+                settings.LITELLM_API_KEY.get_secret_value()
+                if settings.LITELLM_API_KEY
+                else LOCAL_API_KEY_PLACEHOLDER
+            ),
         )
     if settings.LITELLM_MODEL.startswith(VERTEX_PREFIX):
         # Open models on Vertex AI (Gemma 4) use the project's Google ADC.

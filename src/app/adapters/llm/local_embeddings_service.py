@@ -28,9 +28,13 @@ class LocalEmbeddingsClient(EmbeddingsServicePort):
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
+            key = settings.rag.EMBEDDING_API_KEY
             self._client = httpx.AsyncClient(
                 base_url=settings.rag.EMBEDDING_API_BASE.rstrip("/"),
                 timeout=REQUEST_TIMEOUT_SECONDS,
+                headers=(
+                    {"Authorization": f"Bearer {key.get_secret_value()}"} if key else {}
+                ),
             )
         return self._client
 

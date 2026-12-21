@@ -62,6 +62,17 @@ LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  
 just api-local 8000   # sets the settings above, 768 dimensions
 ```
 
+**Behind a LiteLLM proxy.** When the local models sit behind a LiteLLM proxy that
+asks for a key, `LITELLM_API_KEY` and `RAG_EMBEDDING_API_KEY` carry it. Keep
+the key in a secret store: `just api-lab` reads it from the macOS keychain
+(item `llm-lab-litellm-master-key`, or `LITELLM_KEYCHAIN_ITEM`) and points both
+the agent (`openai/actif`) and the embeddings (`embeddinggemma-2`) to
+`http://127.0.0.1:4000/v1`.
+
+```bash
+just api-lab 8000
+```
+
 **Gemma 4 on Vertex AI with local embeddings.** The agent model stays in the
 cloud while documents and questions are embedded on the machine; only the
 embedding server runs locally. `GOOGLE_CLOUD_PROJECT` and

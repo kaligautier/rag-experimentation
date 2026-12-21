@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.adapters.llm import local_embeddings_service
 from app.utils.error import ConfigurationError, EmbeddingError
@@ -50,6 +51,7 @@ def local_server(monkeypatch):
                 EMBEDDING_DIMENSIONS=MODEL_DIMENSIONS,
                 EMBEDDING_BATCH_SIZE=2,
                 EMBEDDING_API_BASE="http://embedding.test/v1/",
+                EMBEDDING_API_KEY=None,
                 EMBEDDING_QUERY_PREFIX="query: ",
                 EMBEDDING_DOCUMENT_PREFIX="document: ",
             ),
@@ -66,6 +68,19 @@ async def should_create_http_client_lazily_and_reuse_it(local_server):
     await client.embed_query("Second question")
     assert len(local_server.creations) == 1
     assert local_server.creations[0]["base_url"] == "http://embedding.test/v1"
+    assert local_server.creations[0]["headers"] == {}
+
+
+async def should_send_the_proxy_key_as_a_bearer_header(local_server, monkeypatch):
+    monkeypatch.setattr(
+        local_embeddings_service.settings.rag,
+        "EMBEDDING_API_KEY",
+        SecretStr("test-key"),
+    )
+
+    await local_embeddings_service.LocalEmbeddingsClient().embed_query("Question")
+
+    assert local_server.creations[0]["headers"] == {"Authorization": "Bearer test-key"}
 
 
 async def should_post_the_prefixed_question_to_the_embeddings_endpoint(local_server):

@@ -67,6 +67,25 @@ api-local port="8000" llm_port="8081" embeddings_port="8090": _check-uv
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
     cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
+# Launch the API behind a LiteLLM proxy (model alias and embeddings); the key comes from the macOS keychain
+[group('local')]
+api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Never written to a file or printed: read from the keychain at start.
+    key="$(security find-generic-password -a "$USER" -s "${LITELLM_KEYCHAIN_ITEM:-llm-lab-litellm-master-key}" -w)"
+    export LITELLM_API_KEY="$key" RAG_EMBEDDING_API_KEY="$key"
+    export GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI:-true}"
+    export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-local}"
+    export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
+    export LITELLM_MODEL="${LITELLM_MODEL:-openai/actif}"
+    export LITELLM_API_BASE="{{ proxy }}"
+    export RAG_EMBEDDING_PROVIDER=local
+    export RAG_EMBEDDING_API_BASE="{{ proxy }}"
+    export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
+    export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
+    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+
 # Launch the API on Gemma 4 served by Vertex AI, with local embeddings; needs a database migrated at 768 dimensions
 [group('local')]
 api-vertex-gemma port="8000" embeddings_port="8090": _check-uv

@@ -4,6 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from pydantic import SecretStr
 
 from app.adapters import llm
 from app.adapters.llm import agent_model
@@ -47,6 +48,7 @@ def should_route_a_local_server_through_litellm(monkeypatch):
             MODEL="gemini-test",
             LITELLM_MODEL="openai/local",
             LITELLM_API_BASE="http://127.0.0.1:8081/v1/",
+            LITELLM_API_KEY=None,
         ),
     )
 
@@ -55,6 +57,26 @@ def should_route_a_local_server_through_litellm(monkeypatch):
     assert isinstance(model, LiteLlm)
     assert model.model == "openai/local"
     assert model._additional_args["api_base"] == "http://127.0.0.1:8081/v1"
+    assert model._additional_args["api_key"] == "not-needed"
+
+
+def should_send_the_configured_key_to_a_proxy(monkeypatch):
+    pytest.importorskip("litellm")
+
+    monkeypatch.setattr(
+        agent_model,
+        "settings",
+        SimpleNamespace(
+            MODEL="gemini-test",
+            LITELLM_MODEL="openai/actif",
+            LITELLM_API_BASE="http://127.0.0.1:4000/v1",
+            LITELLM_API_KEY=SecretStr("test-key"),
+        ),
+    )
+
+    model = agent_model.create_agent_model()
+
+    assert model._additional_args["api_key"] == "test-key"
 
 
 def should_route_vertex_open_models_with_the_configured_project(monkeypatch):

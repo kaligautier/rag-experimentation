@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import find_dotenv, load_dotenv
-from pydantic import Field, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.utils.error import ConfigurationError
@@ -46,6 +46,11 @@ class RagSettings(BaseSettings):
     EMBEDDING_API_BASE: str = Field(
         default="http://127.0.0.1:8090/v1",
         description="Base URL of the local embedding server (EMBEDDING_PROVIDER=local)",
+    )
+    EMBEDDING_API_KEY: SecretStr | None = Field(
+        default=None,
+        description="Key sent to the local embedding server when it sits behind a "
+        "proxy that asks for one; read it from a secret store, never from a file",
     )
     EMBEDDING_QUERY_PREFIX: str = Field(
         default="task: search result | query: ",
@@ -206,6 +211,11 @@ class Settings(BaseSettings):
         default="",
         description="Base URL of an OpenAI-compatible server for LITELLM_MODEL "
         "(e.g. http://127.0.0.1:8081/v1); empty lets LiteLLM route by provider",
+    )
+    LITELLM_API_KEY: SecretStr | None = Field(
+        default=None,
+        description="Key for LITELLM_API_BASE when the server asks for one (a LiteLLM "
+        "proxy); read it from a secret store, never from a file",
     )
     EVAL_MODEL: str = Field(
         default="gemini-3.1-pro-preview",
