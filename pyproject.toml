@@ -29,6 +29,16 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/app"]
 
+[tool.uv]
+# Patched versions of indirect dependencies: see docs/dependency-security.md.
+constraint-dependencies = [
+    "httpcore2>=2.10.0",
+    "httpx2>=2.12.0",
+    # Required by the patched httpx2; without it the resolver keeps the locked
+    # idna and falls back to an older huggingface-hub instead.
+    "idna>=3.18",
+]
+
 [tool.ty.src]
 # The application only: the tests are not type-checked yet.
 include = ["src/app"]
