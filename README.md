@@ -62,15 +62,30 @@ LOCAL_EMBEDDING_GGUF=/path/to/embeddinggemma-2-Q8_0.gguf just local-embeddings  
 just api-local 8000   # sets the settings above, 768 dimensions
 ```
 
-**Behind a LiteLLM proxy.** When the local models sit behind a LiteLLM proxy that
-asks for a key, `LITELLM_API_KEY` and `RAG_EMBEDDING_API_KEY` carry it. Keep
-the key in a secret store: `just api-lab` reads it from the macOS keychain
-(item `llm-lab-litellm-master-key`, or `LITELLM_KEYCHAIN_ITEM`) and points both
-the agent (`openai/actif`) and the embeddings (`embeddinggemma-2`) to
-`http://127.0.0.1:4000/v1`.
+**Behind a LiteLLM proxy, local or remote.** One proxy can serve both the agent
+and the embeddings. Four settings select it, wherever it runs:
 
-`just api-lab` also stores the data in the proxy's PostgreSQL (pgvector), in a
-database of its own at 768 dimensions, and keeps source files under
+| Setting | Local lab | Remote proxy |
+| --- | --- | --- |
+| `LITELLM_API_BASE` | `http://127.0.0.1:4000/v1` | `https://<your-proxy>/v1` |
+| `LITELLM_MODEL` | `openai/actif` | `openai/<model name on the proxy>` |
+| `RAG_EMBEDDING_PROVIDER` | `litellm` | `litellm` |
+| `RAG_EMBEDDING_MODEL`, `RAG_EMBEDDING_DIMENSIONS` | `embeddinggemma-2`, `768` | the proxy's embedding model and its width |
+
+`RAG_EMBEDDING_PROVIDER=litellm` sends the embeddings to `LITELLM_API_BASE` with
+`LITELLM_API_KEY`, so the address and the key are set once. `LITELLM_API_KEY` is
+a secret: export it from a secret store when starting the API, never write it
+in a file. `RAG_DB_URL` must point to a database migrated at the same width.
+With these settings in the environment, start the API with:
+
+```bash
+LITELLM_API_KEY="$(<command that prints the key from your secret store>)" just api-litellm 8000
+```
+
+`just api-lab` is the same thing prewired for the local lab: it reads the proxy
+key from the macOS keychain (item `llm-lab-litellm-master-key`, or
+`LITELLM_KEYCHAIN_ITEM`), stores the data in the lab's PostgreSQL (pgvector), in
+a database of its own at 768 dimensions, and keeps source files under
 `~/.local/share/rag-experimentation/lab-storage`. The database password comes
 from the keychain item `llm-lab-pg-password`.
 
@@ -207,17 +222,19 @@ checks. The audit policy and any reviewed exceptions are recorded in
 
 ## Evaluation and examples
 
-The [Bruno collection](docs/bruno) exercises the local setup (`just api-lab`):
-health, indexing of `docs/fixtures/gr20.md`, browsing, three searches at 768,
-256 and 128 dimensions, and one question to the agent, each with assertions.
-Open the folder in Bruno and pick the `local` environment (port 8000), or run
-it from `docs/bruno`:
+The [Bruno collection](docs/bruno) exercises the local setup (`just api-lab`),
+each request with assertions. `1-rag` covers the RAG API alone: health,
+indexing of `docs/fixtures/gr20.md`, browsing and three searches at 768, 256
+and 128 dimensions. `2-agent` opens a session and asks the agent a question it
+answers from the indexed document. Open the folder in Bruno and pick the
+`local` environment (port 8000), or run it from `docs/bruno`:
 
 ```bash
-bru run 1-flux --env local
+bru run 1-rag --env local
+bru run 2-agent --env local
 ```
 
-The searches assume a 768-dimensional database. `2-nettoyage` deletes the
+The searches assume a 768-dimensional database. `3-nettoyage` deletes the
 indexed document and is run separately.
 
 For answer-quality evaluation, see the [evaluation overview](eval/rag/correctness/OVERVIEW.md)

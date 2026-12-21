@@ -6,7 +6,7 @@ from app.ports.rag import EmbeddingsServicePort
 
 def get_embeddings_client() -> EmbeddingsServicePort:
     """The embedding provider selected by RAG_EMBEDDING_PROVIDER."""
-    if settings.rag.EMBEDDING_PROVIDER == "local":
+    if settings.rag.EMBEDDING_PROVIDER in ("local", "litellm"):
         from app.adapters.llm.local_embeddings_service import LocalEmbeddingsClient
 
         return LocalEmbeddingsClient()

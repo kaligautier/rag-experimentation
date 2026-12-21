@@ -46,7 +46,10 @@ def local_server(monkeypatch):
         local_embeddings_service,
         "settings",
         SimpleNamespace(
+            LITELLM_API_BASE="",
+            LITELLM_API_KEY=None,
             rag=SimpleNamespace(
+                EMBEDDING_PROVIDER="local",
                 EMBEDDING_MODEL="embeddinggemma-2",
                 EMBEDDING_DIMENSIONS=MODEL_DIMENSIONS,
                 EMBEDDING_BATCH_SIZE=2,
@@ -69,6 +72,31 @@ async def should_create_http_client_lazily_and_reuse_it(local_server):
     assert len(local_server.creations) == 1
     assert local_server.creations[0]["base_url"] == "http://embedding.test/v1"
     assert local_server.creations[0]["headers"] == {}
+
+
+async def should_reuse_the_agent_proxy_when_the_provider_is_litellm(
+    local_server, monkeypatch
+):
+    fake = local_embeddings_service.settings
+    monkeypatch.setattr(fake.rag, "EMBEDDING_PROVIDER", "litellm")
+    monkeypatch.setattr(fake, "LITELLM_API_BASE", "https://proxy.test/v1/")
+    monkeypatch.setattr(fake, "LITELLM_API_KEY", SecretStr("proxy-key"))
+
+    await local_embeddings_service.LocalEmbeddingsClient().embed_query("Question")
+
+    assert local_server.creations[0]["base_url"] == "https://proxy.test/v1"
+    assert local_server.creations[0]["headers"] == {"Authorization": "Bearer proxy-key"}
+
+
+async def should_require_the_proxy_address_when_the_provider_is_litellm(
+    local_server, monkeypatch
+):
+    monkeypatch.setattr(
+        local_embeddings_service.settings.rag, "EMBEDDING_PROVIDER", "litellm"
+    )
+
+    with pytest.raises(ConfigurationError, match="LITELLM_API_BASE"):
+        await local_embeddings_service.LocalEmbeddingsClient().embed_query("Question")
 
 
 async def should_send_the_proxy_key_as_a_bearer_header(local_server, monkeypatch):

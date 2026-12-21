@@ -15,7 +15,11 @@ from app.utils.error import ConfigurationError
 
 @pytest.mark.parametrize(
     ("provider", "expected"),
-    [("vertex", EmbeddingsClient), ("local", LocalEmbeddingsClient)],
+    [
+        ("vertex", EmbeddingsClient),
+        ("local", LocalEmbeddingsClient),
+        ("litellm", LocalEmbeddingsClient),
+    ],
 )
 def should_select_the_embedding_provider_from_settings(monkeypatch, provider, expected):
     monkeypatch.setattr(

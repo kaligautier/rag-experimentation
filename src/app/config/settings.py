@@ -34,10 +34,11 @@ class RagSettings(BaseSettings):
         description="Maximum overflow connections beyond pool size",
     )
 
-    EMBEDDING_PROVIDER: Literal["vertex", "local"] = Field(
+    EMBEDDING_PROVIDER: Literal["vertex", "local", "litellm"] = Field(
         default="vertex",
         description="'vertex' for Gemini on Vertex AI, 'local' for an "
-        "OpenAI-compatible embedding server such as llama-server",
+        "OpenAI-compatible embedding server such as llama-server, 'litellm' for "
+        "the proxy of LITELLM_API_BASE (same address and key as the agent)",
     )
     EMBEDDING_MODEL: str = Field(
         default="gemini-embedding-001",

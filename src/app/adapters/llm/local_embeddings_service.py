@@ -1,10 +1,11 @@
-"""Asynchronous embeddings from a local OpenAI-compatible server (llama-server)."""
+"""Asynchronous embeddings from an OpenAI-compatible server or a LiteLLM proxy."""
 
 import asyncio
 import math
 from typing import Sequence
 
 import httpx
+from pydantic import SecretStr
 
 from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
@@ -26,11 +27,22 @@ class LocalEmbeddingsClient(EmbeddingsServicePort):
             cls._instance = super().__new__(cls)
         return cls._instance
 
+    @staticmethod
+    def _endpoint() -> tuple[str, SecretStr | None]:
+        """The embedding server, or the LiteLLM proxy shared with the agent."""
+        if settings.rag.EMBEDDING_PROVIDER == "litellm":
+            if not settings.LITELLM_API_BASE:
+                raise ConfigurationError(
+                    "RAG_EMBEDDING_PROVIDER=litellm needs LITELLM_API_BASE"
+                )
+            return settings.LITELLM_API_BASE, settings.LITELLM_API_KEY
+        return settings.rag.EMBEDDING_API_BASE, settings.rag.EMBEDDING_API_KEY
+
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            key = settings.rag.EMBEDDING_API_KEY
+            base, key = self._endpoint()
             self._client = httpx.AsyncClient(
-                base_url=settings.rag.EMBEDDING_API_BASE.rstrip("/"),
+                base_url=base.rstrip("/"),
                 timeout=REQUEST_TIMEOUT_SECONDS,
                 headers=(
                     {"Authorization": f"Bearer {key.get_secret_value()}"} if key else {}

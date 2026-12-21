@@ -67,6 +67,15 @@ api-local port="8000" llm_port="8081" embeddings_port="8090": _check-uv
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
     cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
+# Launch the API on a LiteLLM proxy, local or remote, configured only by the settings (LITELLM_*, RAG_*)
+[group('run')]
+api-litellm port="8000": _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${LITELLM_API_BASE:?Set LITELLM_API_BASE to the proxy address, e.g. http://127.0.0.1:4000/v1}"
+    : "${LITELLM_MODEL:?Set LITELLM_MODEL, e.g. openai/actif}"
+    cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+
 # Create the lab database in the lab's PostgreSQL and migrate it at 768 dimensions (safe to run again)
 [group('local')]
 lab-db:
@@ -101,7 +110,7 @@ api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
     set -euo pipefail
     # Never written to a file or printed: read from the keychain at start.
     key="$(security find-generic-password -a "$USER" -s "${LITELLM_KEYCHAIN_ITEM:-llm-lab-litellm-master-key}" -w)"
-    export LITELLM_API_KEY="$key" RAG_EMBEDDING_API_KEY="$key"
+    export LITELLM_API_KEY="$key"
     pg_password="$(security find-generic-password -a "$USER" -s "${LAB_PG_KEYCHAIN_ITEM:-llm-lab-pg-password}" -w)"
     export RAG_DB_URL="postgresql+asyncpg://litellm:${pg_password}@127.0.0.1:${LAB_PG_PORT:-5433}/${LAB_RAG_DB:-rag_local}"
     # Source files are kept for reindexing: not under /tmp, which a reboot clears.
@@ -113,8 +122,7 @@ api-lab port="8000" proxy="http://127.0.0.1:4000/v1": _check-uv
     export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
     export LITELLM_MODEL="${LITELLM_MODEL:-openai/actif}"
     export LITELLM_API_BASE="{{ proxy }}"
-    export RAG_EMBEDDING_PROVIDER=local
-    export RAG_EMBEDDING_API_BASE="{{ proxy }}"
+    export RAG_EMBEDDING_PROVIDER=litellm
     export RAG_EMBEDDING_MODEL="${RAG_EMBEDDING_MODEL_LOCAL:-embeddinggemma-2}"
     export RAG_EMBEDDING_DIMENSIONS="${RAG_EMBEDDING_DIMENSIONS_LOCAL:-768}"
     cd {{ source_directory() }}/src && uv run --extra litellm uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
