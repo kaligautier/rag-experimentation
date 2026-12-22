@@ -1,7 +1,7 @@
 databaseChangeLog:
   - property:
       name: rag.embedding.dimensions
-      value: "3072"
+      value: "768"
   - include:
       file: changelog/001-create-rag-tables.yaml
       relativeToChangelogFile: true

@@ -7,9 +7,9 @@ an ADK score.
 
 ```text
 Test question
-  -> Gemini Flash agent
+  -> Gemma 4 agent
   -> search_documents
-  -> Gemini embedding + PostgreSQL pgvector
+  -> EmbeddingGemma 2 + PostgreSQL pgvector
   -> document chunks
   -> agent answer
   -> Gemini 3.1 Pro judge
@@ -20,12 +20,12 @@ Test question
 
 | Role | Default model | Responsibility |
 | --- | --- | --- |
-| RAG agent | `MODEL=gemini-4-hydrogen` | Calls tools and writes the answer. |
+| RAG agent | `LITELLM_MODEL=openai/gemma-4-12b` | Calls tools and writes the answer. |
 | Evaluation judge | `EVAL_MODEL=gemini-3.1-pro-preview` | Compares the actual answer with the reference. |
-| Embeddings | `RAG_EMBEDDING_MODEL=gemini-embedding-001` | Converts the search query into a vector. |
+| Embeddings | `RAG_EMBEDDING_MODEL=embeddinggemma-2` | Converts the search query into a vector. |
 
-The agent and judge are separate: an independent Pro model scores the answer
-produced by Flash.
+The agent and the judge are separate: Gemini, on Vertex AI, scores the answer that
+the local Gemma 4 produced. The judge is the only model outside your machine.
 
 ## Files
 
@@ -55,10 +55,10 @@ during judging.
 ## Case execution
 
 1. ADK sends the question to `root_agent`.
-2. Flash may rephrase the search before calling `search_documents`.
+2. The agent may rephrase the search before calling `search_documents`.
 3. `search_documents` encodes the query with the embedding model.
 4. pgvector finds the nearest chunks in PostgreSQL.
-5. Flash receives the chunks and generates its final answer.
+5. The agent receives the chunks and generates its final answer.
 6. The Pro judge receives the question, reference, and final answer.
 7. The judge returns this JSON:
 
@@ -153,6 +153,6 @@ Additional metrics to consider:
 - **Groundedness**: is each claim supported by the context?
 - **Latency and cost**: does the system remain practical at scale?
 
-Each live case typically involves Flash calls, an embedding call, and a Pro call.
-Useful, versioned, reviewed datasets help control costs and support reliable
+Each live case typically involves agent calls, an embedding call, and a billable judge
+call. Useful, versioned, reviewed datasets help control costs and support reliable
 comparisons.

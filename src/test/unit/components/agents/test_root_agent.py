@@ -32,7 +32,7 @@ class TestRootAgent:
         from app.components.agents.root.agent import assistant_agent
         from app.config.settings import settings
 
-        assert assistant_agent.model == settings.MODEL
+        assert assistant_agent.model.model == settings.LITELLM_MODEL
 
     def should_use_single_turn_mode(self):
         """Test workflow leaves use deterministic single-turn execution."""

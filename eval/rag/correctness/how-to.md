@@ -14,10 +14,9 @@ with a reference answer using Gemini on Vertex AI.
 - References must be reviewed and annotated by a human; the judge does not
   generate them during evaluation.
 
-The judge uses the same Vertex variables as the application:
-`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
-and local ADC. The agent runs with `MODEL`; the independent evaluation judge
-uses `EVAL_MODEL` (default: `gemini-3.1-pro-preview`).
+The agent runs on the local LiteLLM proxy (`LITELLM_MODEL`). The judge runs on
+Vertex AI: it uses `EVAL_MODEL` (default: `gemini-3.1-pro-preview`),
+`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (default: `global`) and local ADC.
 
 ## Run the Vertex smoke test
 
@@ -40,7 +39,7 @@ Start PostgreSQL (`docker compose up -d postgres`) and ensure `RAG_DB_URL` point
 to that initialized database. The ADK evaluation invokes the tools and database
 directly, so the HTTP API does not need to run during evaluation. For a fresh
 database, first initialize it and index the fixture using the
-[local setup commands](../../../README.md#setup-and-checks). Then run:
+[setup commands](../../../docs/SETUP.md). Then run:
 
 ```bash
 PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \

@@ -136,16 +136,11 @@ def should_never_edit_changesets_applied_on_shared_databases():
     assert applied == APPLIED_CHANGELOG_SHA256, "Add a new changeset instead"
 
 
-async def should_create_nullable_3072_vectors_and_apply_changesets_once(
-    migration_db,
-):
+async def should_create_nullable_vectors_and_apply_changesets_once(migration_db):
     connection, migrate, _ = migration_db
-    # The fourth changeset creates rag_chunks: dimensions must already be right.
-    result = await migrate("update-count", "--count=4")
-    assert result.returncode == 0, result.stderr
-    assert await embedding_type(connection) == "vector(3072)"
     result = await migrate("update")
     assert result.returncode == 0, result.stderr
+    assert await embedding_type(connection) == "vector(768)"
     assert not await connection.fetchval(
         "SELECT attnotnull FROM pg_attribute "
         "WHERE attrelid = 'rag_chunks'::regclass AND attname = 'embedding'"
@@ -218,7 +213,7 @@ async def should_migrate_to_the_schema_repository_tests_build(migration_db):
         )
 
 
-@pytest.mark.parametrize("dimensions", [128, 768, 3072])
+@pytest.mark.parametrize("dimensions", [128, 768])
 async def should_provision_configured_vectors_and_preserve_them_on_repeat(
     migration_db, dimensions
 ):
@@ -275,7 +270,7 @@ async def should_refuse_to_resize_existing_vectors_without_losing_data(migration
         vector,
     )
 
-    result = await migrate("update", "-Drag.embedding.dimensions=768")
+    result = await migrate("update")
 
     assert result.returncode != 0
     assert await embedding_type(connection) == "vector(3072)"
@@ -327,17 +322,15 @@ async def migrate_schema(monkeypatch):
         await connection.close()
 
 
-async def should_keep_the_vectors_of_two_models_in_one_database(
-    migrate_schema, monkeypatch
-):
+async def should_keep_the_vectors_of_two_schemas_apart(migrate_schema, monkeypatch):
     suffix = uuid4().hex
-    models = {f"gemini_{suffix}": 3072, f"embeddinggemma_{suffix}": 768}
+    schemas = {f"rag_a_{suffix}": 768, f"rag_b_{suffix}": 256}
     # The second round proves that migrating again changes nothing.
-    for schema, dimensions in [*models.items(), *models.items()]:
+    for schema, dimensions in [*schemas.items(), *schemas.items()]:
         result = await migrate_schema(schema, dimensions)
         assert result.returncode == 0, result.stderr
 
-    for schema, dimensions in models.items():
+    for schema, dimensions in schemas.items():
         monkeypatch.setenv("RAG_DB_SCHEMA", schema)
         monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", str(dimensions))
         engine = database._get_async_engine()

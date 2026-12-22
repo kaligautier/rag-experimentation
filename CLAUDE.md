@@ -57,7 +57,7 @@ All other commands require explicit user approval, including:
 ```bash
 just install     # Install dependencies with uv
 cp .env.example .env
-# Edit .env with your GCP project details
+# docs/SETUP.md says when to change its values
 ```
 
 ### Running the Agent
@@ -190,18 +190,13 @@ async def calculate(operation: str, a: float, b: float, tool_context: ToolContex
 
 ### Environment-Driven with Pydantic
 
-**Required Environment Variables**:
+No variable is required: the defaults suit a LiteLLM proxy on this machine and the
+Docker database. The main ones:
 ```bash
-GOOGLE_GENAI_USE_VERTEXAI=true
-GOOGLE_CLOUD_PROJECT=your-gcp-project
-GOOGLE_CLOUD_LOCATION=global
-```
-
-**Optional (with defaults)**:
-```bash
-APP_NAME="ADK Agent Template"
-AGENT_NAME=template_agent
-MODEL=gemini-4-hydrogen
+LITELLM_API_BASE=http://127.0.0.1:4000/v1
+LITELLM_MODEL=openai/gemma-4-12b
+RAG_EMBEDDING_MODEL=embeddinggemma-2
+RAG_DB_URL=postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_db
 LOG_LEVEL=INFO
 DEBUG=false
 ```
@@ -219,7 +214,7 @@ from app.config.settings import settings
 # Access settings anywhere
 agent = LlmAgent(
     name=settings.AGENT_NAME,
-    model=create_agent_model(),  # MODEL, or LITELLM_MODEL when it is set
+    model=create_agent_model(),  # LITELLM_MODEL on the LiteLLM proxy
 )
 ```
 
@@ -227,40 +222,28 @@ agent = LlmAgent(
 
 ## RAG (Retrieval-Augmented Generation) System
 
-The RAG experiment indexes UTF-8 Markdown and searches PostgreSQL/pgvector.
-See `README.md` for runnable commands and `eval/rag/correctness/RUN.md`
-for evaluation prerequisites and commands.
+The RAG indexes UTF-8 Markdown and searches PostgreSQL/pgvector. It runs on two local
+models only: Gemma 4 for the agent, EmbeddingGemma 2 for the vectors. `docs/SETUP.md`
+gives the commands, `docs/RAG.md` explains the behaviour, and
+`eval/rag/correctness/RUN.md` runs the evaluation.
 
 ### Runtime
 - API: `just api` on `127.0.0.1:8000`; PostgreSQL: `docker compose up -d postgres`
   on `127.0.0.1:15433` (avoids the local Homebrew PostgreSQL instance).
-- Embeddings: `gemini-embedding-001` through Vertex AI and Google Application
-  Default Credentials, 3072 dimensions by default. The ADK language model is
-  `gemini-4-hydrogen` by default and is configured separately by
-  `MODEL`.
-- `RAG_EMBEDDING_LOCATION` optionally overrides `GOOGLE_CLOUD_LOCATION`.
-- `RAG_EMBEDDING_PROVIDER=litellm` selects `LiteLLMEmbeddingsClient` instead of
-  Vertex: it posts to the `/embeddings` endpoint of the LiteLLM proxy at
-  `LITELLM_API_BASE`, with the model's prefixes (`RAG_EMBEDDING_QUERY_PREFIX`,
-  `RAG_EMBEDDING_DOCUMENT_PREFIX`), and maps the proxy's failures to typed errors
-  (503, 504, 502, 500). Get the client with `get_embeddings_client()` from
-  `app.adapters.llm`, never by class.
-- `LITELLM_MODEL` replaces `MODEL` with a LiteLLM model: on a proxy or server
-  (`LITELLM_API_BASE`, `LITELLM_API_KEY`) or a Vertex open model such as Gemma 4.
-  Agents take their model from `create_agent_model()`, never from `settings.MODEL`.
-  This repository starts no model. See README, "LiteLLM, Gemma 4 and other models".
-- Vertex: `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.
-  One text per request, bounded concurrency, truncation refused.
-- LiteLLM: `RAG_EMBEDDING_BATCH_SIZE` texts per request, prefixes instead of task
-  types. Indexing is refused when the server silently truncates: see README.
-- Neither provider falls back to another one.
-- Run `just migrate` before startup. Liquibase owns the schema and applies the
-  configured `RAG_EMBEDDING_DIMENSIONS`; the ADK/FastAPI lifespan only checks it.
-  A missing schema stops startup. An incompatible vector width blocks embeddings
-  while document browsing remains available. See README for migration constraints.
-- `RAG_DB_SCHEMA` (empty by default) selects the PostgreSQL schema of the tables, one
-  per embedding model in a shared database. `just migrate-external` creates and
-  migrates it; the engine puts it first in the search path.
+- Both models are behind one LiteLLM proxy (`LITELLM_API_BASE`, `LITELLM_API_KEY`).
+  This repository starts no model, and the application calls no other provider.
+- Agents take their model from `create_agent_model()`; everything else takes the
+  embeddings client from `get_embeddings_client()`. Both are in `app.adapters.llm`.
+- `LiteLLMEmbeddingsClient` sends `RAG_EMBEDDING_BATCH_SIZE` texts per request with
+  EmbeddingGemma's prefixes, maps the proxy's failures to typed errors (500, 502, 503,
+  504), and refuses to index when the server silently truncates.
+- Vectors have 768 values. Liquibase owns the schema: run `just migrate` before
+  startup. A missing schema stops startup; an incompatible width blocks embeddings
+  while document browsing remains available.
+- `RAG_DB_SCHEMA` (empty by default) selects the PostgreSQL schema of the tables in a
+  shared database. `just migrate-external` creates and migrates it; the engine puts it
+  first in the search path.
+- Gemini is only the judge of the evaluation (`EVAL_MODEL`, `GOOGLE_CLOUD_*`).
 
 ### Data flow
 - `MarkdownExtractor` decodes UTF-8 `.md` / `.markdown` files.
@@ -268,10 +251,10 @@ for evaluation prerequisites and commands.
   Heading-only nodes are omitted; ancestors are retained in `metadata.header_path`.
 - `IndexationService` embeds the ancestor context plus source content, then stores
   the unmodified section content, heading metadata and vector.
-- Successive identical uploads are deduplicated by hash, unless the embedding
-  provider, model or document prefix changed (`embedding_space.py`). A search is
-  refused (503) while a document records another model. `force=true` on the REST
-  upload regenerates chunks while keeping the document ID.
+- Successive identical uploads are deduplicated by hash, unless the embedding model or
+  document prefix changed (`embedding_space.py`). A search is refused (503) while a
+  document records another model. `force=true` on the REST upload regenerates chunks
+  while keeping the document ID.
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
   `top_k`, an optional positive threshold, and document metadata `country_code`.
 - FastAPI sessions use a yield dependency. Agent tools use session context

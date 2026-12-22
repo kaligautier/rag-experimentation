@@ -1,46 +1,85 @@
-# RAG implementation
+# How the RAG works
 
-This project indexes Markdown documents and retrieves relevant passages for
-questions. The HTTP API and Google ADK tools share the same services, with
-PostgreSQL and pgvector storing the document chunks and embeddings.
+The HTTP API and the agent's tools share the same services. [Setup](SETUP.md) gives
+the commands; this page explains what they do.
 
 ## Indexing
 
-1. A document is supplied through the HTTP API or the ADK `index_document` tool.
-2. The local storage adapter validates the filename and stores the source file.
-3. The Markdown adapter splits the document into linked parent and child chunks.
-4. Vertex AI creates embeddings for the chunks. The default model is
-   `gemini-embedding-001`, with 3072 dimensions. `RAG_EMBEDDING_PROVIDER=litellm`
-   asks a LiteLLM proxy for another model instead, for example EmbeddingGemma 2
-   at 768 dimensions, in a `RAG_DB_SCHEMA` or a database of its own: see the
-   [local guide](LOCAL_MODELS.md).
-5. The indexing service persists document metadata, chunks and vectors in
-   PostgreSQL. Re-indexing identical content reuses the existing document;
-   forced indexing keeps its ID while regenerating its chunks.
+1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
+   file and stores it under `RAG_STORAGE_PATH`.
+2. The file is split by headings. A section longer than `RAG_CHUNK_SIZE` tokens is cut
+   into smaller chunks, linked to their parent section.
+3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
+4. The document, its chunks and their vectors are saved in one transaction.
 
-The storage and database operations are coordinated with compensation for
-failures, but they are not a distributed transaction. See the
-[README](../README.md#rag-services) for the associated limitations.
+Uploading the same content again changes nothing, unless the embedding model or its
+prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
 
-## Retrieval
+## Search
 
-The HTTP `/rag/search` endpoint and the ADK `search_documents` tool use the
-interrogation service. It embeds the query, searches the stored vectors by
-cosine similarity, and merges linked parent context for the results. Search can
-use fewer embedding dimensions than those stored; the requested dimension must
-fit the configured vector width.
+1. EmbeddingGemma 2 turns the question into a vector.
+2. pgvector ranks the chunks by cosine similarity and keeps the best `RAG_TOP_K`.
+3. When most chunks of a section match, the whole section replaces them.
 
-## Boundaries and operation
+`embedding_dimensions`, from 128 to 768, compares only the start of the vectors.
+EmbeddingGemma is trained for this (Matryoshka Representation Learning).
 
-- The current source-file storage backend is local; GCS is not implemented.
-- Liquibase manages the PostgreSQL schema. Run `just migrate` before the API, or
-  `just migrate-external` for another database or a `RAG_DB_SCHEMA`.
-- Markdown chunk sizes use the LlamaIndex tiktoken tokenizer and do not guarantee
-  that an embedding input fits Gemini's token limit.
-- The [Bruno collection](bruno) exercises indexing, browsing, searching at
-  several dimensions, the agent and deletion against a local setup.
-- The existing [answer-quality evaluation](../eval/rag/correctness/OVERVIEW.md)
-  compares generated answers against references; a passing score alone does not
-  establish that retrieval occurred.
+The agent calls `search_documents` before it answers a question about facts, uses only
+the passages it receives, names the document, and says so when the documents do not
+hold the answer. Its instruction is
+[`agent_instruction.j2`](../src/app/instructions/templates/agent_instruction.j2).
 
-See the [README](../README.md) for setup, API routes, configuration and tests.
+## Embeddings
+
+EmbeddingGemma expects a prefix before each text. The defaults are the right ones:
+
+| Text | Setting | Prefix |
+| --- | --- | --- |
+| Question | `RAG_EMBEDDING_QUERY_PREFIX` | `task: search result \| query: ` |
+| Chunk | `RAG_EMBEDDING_DOCUMENT_PREFIX` | `title: none \| text: ` |
+
+Chunks are sent `RAG_EMBEDDING_BATCH_SIZE` per request. A 429 or a 503 is retried up
+to five times while indexing.
+
+Some servers cut a long text without saying so, and the end of the chunk is then never
+found. Before its first document, the application embeds two texts of about
+`RAG_CHUNK_SIZE` tokens that differ only at the end, and refuses to index when their
+vectors are the same.
+
+## Database
+
+- Liquibase owns the tables; the application only checks them at start-up.
+- The vector column holds `RAG_EMBEDDING_DIMENSIONS` values: 768, the size
+  EmbeddingGemma 2 returns. A migration never resizes stored vectors: it fails and
+  changes nothing.
+- `RAG_DB_SCHEMA` puts the tables and their migration history in a PostgreSQL schema of
+  their own. pgvector itself stays in `public`, where every schema finds it.
+- Each document records the model that embedded it. A search is refused while a
+  document records another one, because vectors of two models are not comparable.
+
+## Errors
+
+Every error is `{error_code, message, details}`. The agent's tools return the same codes.
+
+| Status | `error_code` | Meaning |
+| --- | --- | --- |
+| 400 | `UNSUPPORTED_DOCUMENT`, `UNSAFE_FILENAME`, `EMPTY_DOCUMENT` | The file cannot be indexed |
+| 404 | `DOCUMENT_NOT_FOUND` | Unknown document ID |
+| 409 | `DOCUMENT_NOT_INDEXED` | An earlier upload of this content did not finish: send `force=true` |
+| 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000) |
+| 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
+| 502 | `EMBEDDING_ERROR` | The proxy failed, or its answer is not one valid vector per text |
+| 503 | `EMBEDDING_UNAVAILABLE` | The proxy is unreachable or overloaded |
+| 503 | `EMBEDDING_SCHEMA_MISMATCH` | The tables hold vectors of another width or model |
+| 504 | `EMBEDDING_TIMEOUT` | No answer from the proxy within 60 seconds |
+
+Neither the errors nor the logs quote the embedded texts or the key.
+
+## Limits
+
+- Markdown only, and source files on the local disk only.
+- Chunk sizes are counted with LlamaIndex's tokenizer, not Gemma's, and leave out the
+  titles added to each chunk.
+- The database and the source files are not one transaction. A failed request restores
+  both, but a crash in the middle can leave them different.
+- One API process serves one embedding model and one `RAG_DB_SCHEMA`.

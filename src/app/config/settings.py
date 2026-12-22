@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Literal, Self
+from typing import Self
 
 from dotenv import find_dotenv, load_dotenv
 from pydantic import (
@@ -19,19 +19,6 @@ from app.utils.error import ConfigurationError
 
 LITELLM_API_BASE_MESSAGE = "LITELLM_API_BASE must be a valid http:// or https:// URL"
 LITELLM_API_KEY_MESSAGE = "LITELLM_API_KEY must hold printable ASCII characters only"
-LITELLM_MODEL_ADDRESS_MESSAGE = (
-    "LITELLM_MODEL needs LITELLM_API_BASE for an openai/ model or with "
-    "LITELLM_API_KEY; to call OpenAI itself, set it to https://api.openai.com/v1"
-)
-# LiteLLM serves these from `global` whatever the location it is given.
-VERTEX_GLOBAL_ONLY_MODELS = frozenset({"vertex_ai/google/gemma-4-26b-a4b-it-maas"})
-VERTEX_GLOBAL_ONLY_MESSAGE = (
-    "This LITELLM_MODEL is only served from GOOGLE_CLOUD_LOCATION=global; keep the "
-    "embeddings in a region with RAG_EMBEDDING_LOCATION"
-)
-LITELLM_EMBEDDINGS_PROXY_MESSAGE = (
-    "RAG_EMBEDDING_PROVIDER=litellm needs LITELLM_API_BASE"
-)
 
 
 class RagSettings(BaseSettings):
@@ -61,45 +48,34 @@ class RagSettings(BaseSettings):
     DB_SCHEMA: str = Field(
         default="",
         pattern=r"^([a-z_][a-z0-9_]{0,62})?$",
-        description="PostgreSQL schema of the RAG tables, one per embedding model when "
-        "several share a database; empty keeps the search path of the connection",
+        description="PostgreSQL schema of the RAG tables, for a shared database; "
+        "empty keeps the search path of the connection",
     )
 
-    EMBEDDING_PROVIDER: Literal["vertex", "litellm"] = Field(
-        default="vertex",
-        description="'vertex' for Gemini on Vertex AI, 'litellm' for a model served "
-        "by the LiteLLM proxy at LITELLM_API_BASE",
-    )
+    # Embeddings: EmbeddingGemma 2, served by the LiteLLM proxy
     EMBEDDING_MODEL: str = Field(
-        default="gemini-embedding-001",
-        description="Embedding model name sent to the provider and stored with chunks",
+        default="embeddinggemma-2",
+        description="Name of the embedding model on the proxy, stored with documents",
     )
     EMBEDDING_QUERY_PREFIX: str = Field(
-        default="",
-        description="Text put before a question, for a LiteLLM model trained with one "
-        "(EmbeddingGemma: 'task: search result | query: ')",
+        default="task: search result | query: ",
+        description="Text EmbeddingGemma expects before a question",
     )
     EMBEDDING_DOCUMENT_PREFIX: str = Field(
-        default="",
-        description="Text put before a chunk, for a LiteLLM model trained with one "
-        "(EmbeddingGemma: 'title: none | text: ')",
+        default="title: none | text: ",
+        description="Text EmbeddingGemma expects before a chunk",
     )
     EMBEDDING_DIMENSIONS: int = Field(
-        default=3072,
+        default=768,
         ge=128,
-        le=3072,
-        description="Output dimension; re-embed all documents when changing it",
-    )
-    EMBEDDING_LOCATION: str = Field(
-        default="",
-        description="Vertex AI region; defaults to GOOGLE_CLOUD_LOCATION",
+        le=768,
+        description="Values per vector returned by the model, and width of the column",
     )
     EMBEDDING_BATCH_SIZE: int = Field(
         default=5,
         ge=1,
         le=20,
-        description="Texts embedded together: concurrent single-text requests on "
-        "Vertex AI, one request on LiteLLM",
+        description="Chunks embedded per request",
     )
 
     CHUNK_SIZE: int = Field(
@@ -225,30 +201,33 @@ class Settings(BaseSettings):
         default="template_agent",
         description="Primary agent name",
     )
-    MODEL: str = Field(
-        default="gemini-4-hydrogen",
-        description="AI model to use for the agent",
-    )
-    LITELLM_MODEL: str = Field(
-        default="",
-        description="LiteLLM model id for the agent (openai/<name> on a proxy, "
-        "vertex_ai/<name> on Vertex AI); empty keeps MODEL on ADK's Gemini connector",
-    )
     LITELLM_API_BASE: str = Field(
-        default="",
-        description="Base URL of the LiteLLM proxy, or of any OpenAI-compatible "
-        "server (e.g. http://127.0.0.1:4000/v1), for LITELLM_MODEL and for "
-        "RAG_EMBEDDING_PROVIDER=litellm; vertex_ai/ models never use it, openai/ "
-        "models require it",
+        default="http://127.0.0.1:4000/v1",
+        description="Base URL of the LiteLLM proxy that serves both models",
     )
     LITELLM_API_KEY: SecretStr | None = Field(
         default=None,
-        description="Key for LITELLM_API_BASE when it asks for one; read it from a "
-        "secret store, never from a file",
+        description="Key of the proxy when it asks for one; read it from a secret "
+        "store, never from a file",
     )
+    LITELLM_MODEL: str = Field(
+        default="openai/gemma-4-12b",
+        pattern=r"^openai/.+",
+        description="Agent model: openai/ followed by its name on the proxy",
+    )
+
+    # Gemini judge of eval/rag/correctness; the application never calls it
     EVAL_MODEL: str = Field(
         default="gemini-3.1-pro-preview",
-        description="Independent Vertex AI judge for RAG correctness evaluation",
+        description="Vertex AI model that grades the agent's answers",
+    )
+    GOOGLE_CLOUD_PROJECT: str = Field(
+        default="",
+        description="GCP project of the judge",
+    )
+    GOOGLE_CLOUD_LOCATION: str = Field(
+        default="global",
+        description="GCP location of the judge",
     )
 
     # Agent directory (computed from project structure)
@@ -262,17 +241,6 @@ class Settings(BaseSettings):
     def INSTRUCTIONS_DIR(self) -> str:  # noqa: N802
         """Get the absolute path to the instructions templates directory."""
         return str(Path(__file__).parent.parent / "instructions" / "templates")
-
-    # Google Cloud Platform configuration (required for Vertex AI)
-    GOOGLE_GENAI_USE_VERTEXAI: bool = Field(
-        description="Enable Vertex AI for Google Generative AI (required)",
-    )
-    GOOGLE_CLOUD_PROJECT: str = Field(
-        description="GCP project ID (required)",
-    )
-    GOOGLE_CLOUD_LOCATION: str = Field(
-        description="GCP region (e.g., us-central1, europe-west1)",
-    )
 
     # Session management
     USER_ID: str = Field(
@@ -290,8 +258,6 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_litellm_api_base(cls, value: str) -> str:
         """Refuse an address no client can call and drop a trailing slash."""
-        if not value:
-            return value
         try:
             return str(HttpUrl(value)).rstrip("/")
         except ValidationError:
@@ -313,31 +279,9 @@ class Settings(BaseSettings):
         return SecretStr(key)
 
     @model_validator(mode="after")
-    def require_proxy_for_litellm_embeddings(self) -> Self:
-        """Fail at start-up, not on the first embedding, when the proxy is missing."""
-        if self.rag.EMBEDDING_PROVIDER == "litellm" and not self.LITELLM_API_BASE:
-            raise ValueError(LITELLM_EMBEDDINGS_PROXY_MESSAGE)
-        return self
-
-    @model_validator(mode="after")
-    def refuse_a_region_litellm_would_ignore(self) -> Self:
-        """Never send data to `global` when the settings name a region."""
-        if (
-            self.LITELLM_MODEL in VERTEX_GLOBAL_ONLY_MODELS
-            and self.GOOGLE_CLOUD_LOCATION != "global"
-        ):
-            raise ValueError(VERTEX_GLOBAL_ONLY_MESSAGE)
-        return self
-
-    @model_validator(mode="after")
-    def require_address_for_litellm_model(self) -> Self:
-        """Never fall back to api.openai.com because the address is missing."""
-        if self.LITELLM_API_BASE or self.LITELLM_MODEL.startswith("vertex_ai/"):
-            return self
-        if self.LITELLM_MODEL.startswith("openai/") or (
-            self.LITELLM_MODEL and self.LITELLM_API_KEY
-        ):
-            raise ValueError(LITELLM_MODEL_ADDRESS_MESSAGE)
+    def validate_rag_settings(self) -> Self:
+        """Report a wrong RAG_ setting at start-up, not on the first request."""
+        _ = self.rag
         return self
 
 

@@ -6,9 +6,9 @@
 # Environment:
 #   LIQUIBASE_COMMAND_URL, _USERNAME, _PASSWORD  the database; they reach Liquibase
 #                             through the environment, never on a command line
-#   RAG_DB_SCHEMA             optional: the PostgreSQL schema to create and migrate,
-#                             so that one database holds one schema per embedding model
-#   RAG_EMBEDDING_DIMENSIONS  vector width, 3072 by default
+#   RAG_DB_SCHEMA             optional: the PostgreSQL schema to create and migrate, so
+#                             that a shared database keeps its other tables untouched
+#   RAG_EMBEDDING_DIMENSIONS  vector width, 768 by default
 set -euo pipefail
 
 network="${1:-bridge}"
@@ -46,4 +46,4 @@ fi
 # The expansion of an empty array fails with `set -u` in the bash 3.2 of macOS.
 liquibase --changelog-file=db.changelog-master.yaml \
     ${schema_options[@]+"${schema_options[@]}"} \
-    update -Drag.embedding.dimensions="${RAG_EMBEDDING_DIMENSIONS:-3072}"
+    update -Drag.embedding.dimensions="${RAG_EMBEDDING_DIMENSIONS:-768}"

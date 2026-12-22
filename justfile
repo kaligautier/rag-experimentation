@@ -72,11 +72,10 @@ pre-commit: format lint typecheck test
 build:
     cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
 
-# Run Docker container with environment variables from .env
+# Run the Docker container with the settings of .env. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
 run:
     cd {{ source_directory() }} && docker run -p 8000:8000 \
-        -e GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI}" \
-        -e GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT}" \
-        -e GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION}" \
+        -e LITELLM_API_BASE -e LITELLM_API_KEY -e LITELLM_MODEL \
+        -e RAG_DB_URL -e RAG_DB_SCHEMA \
         adk-agent-template:latest local

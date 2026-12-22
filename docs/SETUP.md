@@ -1,0 +1,121 @@
+# Setup
+
+From nothing to a first answer, with Gemma 4 and EmbeddingGemma 2 on your machine.
+
+## 1. Serve the models
+
+This repository starts no model. It calls one LiteLLM proxy that serves both:
+
+| Role | Name on the proxy | Setting |
+| --- | --- | --- |
+| Agent | `gemma-4-12b` | `LITELLM_MODEL=openai/gemma-4-12b` |
+| Embeddings | `embeddinggemma-2` | `RAG_EMBEDDING_MODEL=embeddinggemma-2` |
+
+With llama.cpp, start the embedding server with `--batch-size 2048 --ubatch-size 2048`:
+by default it refuses texts of more than 512 tokens.
+
+Check both before going further. The second command must print `768`:
+
+```bash
+export LITELLM_API_BASE=http://127.0.0.1:4000/v1
+export LITELLM_API_KEY="$(<command that prints the key from your secret store>)"
+curl -s "$LITELLM_API_BASE/models" -H "Authorization: Bearer $LITELLM_API_KEY"
+curl -s "$LITELLM_API_BASE/embeddings" -H "Authorization: Bearer $LITELLM_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"embeddinggemma-2","input":["test"]}' \
+  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["data"][0]["embedding"]))'
+```
+
+On macOS, the Keychain can be the secret store:
+`security find-generic-password -a "$USER" -s <item name> -w`.
+
+## 2. Configure the application
+
+```bash
+just install
+cp .env.example .env
+```
+
+The defaults suit the names above and the Docker database. Change only what differs:
+
+| Setting | Default | Change it when |
+| --- | --- | --- |
+| `LITELLM_API_BASE` | `http://127.0.0.1:4000/v1` | The proxy is elsewhere |
+| `LITELLM_MODEL` | `openai/gemma-4-12b` | The proxy gives the agent model another name; keep `openai/` |
+| `RAG_EMBEDDING_MODEL` | `embeddinggemma-2` | The proxy gives the embedding model another name |
+| `RAG_DB_URL` | The Docker database | You use another PostgreSQL |
+| `RAG_DB_SCHEMA` | Empty | The database is shared: see step 3 |
+| `RAG_CHUNK_SIZE` | `1200` tokens | The embedding server refuses long texts |
+| `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
+| `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
+
+Export `LITELLM_API_KEY` and real database passwords in the shell that starts the
+API, never in `.env`. An exported variable wins over the file.
+
+## 3. Prepare the database
+
+**Docker database of this repository**, the default:
+
+```bash
+docker compose up -d postgres
+just migrate
+```
+
+**Another PostgreSQL**, managed or shared. pgvector must be available, and the role
+allowed to create a schema. `RAG_DB_SCHEMA` keeps the tables apart from everything
+else in the database:
+
+```bash
+export RAG_DB_SCHEMA=embeddinggemma_2
+export RAG_DB_URL="$(<command that prints postgresql+asyncpg://user:password@host:port/database?ssl=require>)"
+export LIQUIBASE_COMMAND_URL='jdbc:postgresql://<host>:<port>/<database>?sslmode=require'
+export LIQUIBASE_COMMAND_USERNAME=<user>
+export LIQUIBASE_COMMAND_PASSWORD="$(<command that prints the password from your secret store>)"
+just migrate-external
+```
+
+Start the API with the same `RAG_DB_SCHEMA`. If the server allows few connections, set
+`RAG_DB_POOL_SIZE=3` and `RAG_DB_MAX_OVERFLOW=2`.
+
+The migration runs in a container. For a PostgreSQL on this machine, use the host
+`host.docker.internal` with Docker Desktop, or `just migrate-external host` on Linux.
+
+Both commands can be run again: they apply only what is missing.
+
+## 4. Start, index and ask
+
+```bash
+just api          # or `just api 8012` when port 8000 is taken
+```
+
+In another terminal:
+
+```bash
+API=http://127.0.0.1:8000
+curl -F 'file=@docs/fixtures/gr20.md;type=text/markdown' -F 'title=GR20 Randonnée' "$API/rag/index"
+curl -X POST -H 'Content-Type: application/json' -d '{}' "$API/apps/root/users/me/sessions/first"
+curl -H 'Content-Type: application/json' "$API/run" -d '{
+  "app_name": "root", "user_id": "me", "session_id": "first",
+  "new_message": {"role": "user", "parts": [{"text": "Quel est le point culminant du GR20 ?"}]}
+}'
+```
+
+The answer must say Monte Cinto, 2 706 m, and the events must hold a call to
+`search_documents`. The [Bruno collection](bruno/README.md) checks the same with
+assertions, and `/dev-ui` offers a chat in the browser.
+
+Your own documents are UTF-8 Markdown files, uploaded one per request. Headings
+matter: each section becomes a passage, embedded with the titles above it.
+
+## When something fails
+
+| Symptom | Fix |
+| --- | --- |
+| The API stops at start-up and names a setting | Correct that setting; the message never shows its value |
+| The API stops at start-up: `RAG schema not found` | Run the migration of step 3, with the same `RAG_DB_SCHEMA` |
+| The migration refuses a database created for another vector width | Migrate a new `RAG_DB_SCHEMA` or a new database, then index the files again |
+| The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
+| 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
+| 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables belong to another model: migrate another `RAG_DB_SCHEMA` and index the files there |
+| 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server, or raise its text limit (step 1) |
+| 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |
+| The agent answers without searching | Look for `search_documents` in the events of `/run`. Small models skip tools more often: serve a larger one |

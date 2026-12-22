@@ -138,7 +138,7 @@ class SearchParameters(BaseModel):
     embedding_dimensions: int | None = Field(
         default=None,
         ge=128,
-        le=3072,
+        le=768,
         description=(
             "MRL prefix dimension used for this search; defaults to the full "
             "stored embedding dimension"
