@@ -78,7 +78,10 @@ sends two texts of about `RAG_CHUNK_SIZE` tokens that differ only at the end, an
 refuses to index (500) if their vectors are the same. Token counts vary between
 models, so also turn truncation off where the model is served (`truncate: false` for Ollama, `--auto-truncate false` for Text
 Embeddings Inference, `autoTruncate: false` for Vertex AI), so that the request
-fails instead.
+fails instead. A server that already refuses long texts passes this check, and only
+a document with a chunk above its limit fails. llama.cpp refuses more than 512
+tokens by default: start `llama-server` with `--batch-size 2048 --ubatch-size 2048`,
+or lower `RAG_CHUNK_SIZE`.
 
 A failure of the proxy is reported with the status a gateway owes its callers
 (RFC 9110). While indexing, a 429 or a 503 is retried up to five times, after the

@@ -54,7 +54,11 @@ INVALID_REQUEST_MESSAGE = (
     "The request to LiteLLM is not valid HTTP; check LITELLM_API_KEY and "
     "LITELLM_API_BASE"
 )
-UPSTREAM_FAILED_MESSAGE = "LiteLLM failed to embed the texts"
+# llama.cpp answers 500 to a text above its physical batch size.
+UPSTREAM_FAILED_MESSAGE = (
+    "LiteLLM failed to embed the texts; if its log says that a text is too long, lower "
+    "RAG_CHUNK_SIZE or raise the limit where the model is served"
+)
 COUNT_MISMATCH_MESSAGE = (
     "LiteLLM must return exactly one embedding per text; set "
     "RAG_EMBEDDING_BATCH_SIZE=1 if the model takes one text per request"
@@ -63,6 +67,9 @@ TRUNCATION_MESSAGE = (
     "The embedding server cuts texts of RAG_CHUNK_SIZE tokens without an error; lower "
     "the setting, or turn truncation off where the model is served"
 )
+# On a GPU, two computations of one text differ by about 1e-4 per value; two texts
+# that differ only at the end, by more than 1e-2 (EmbeddingGemma 2, 1,900 tokens).
+SAME_TEXT_TOLERANCE = 1e-3
 INVALID_NORM_MESSAGE = "LiteLLM returned an embedding without a valid norm"
 DIMENSIONS_MISMATCH_MESSAGE = (
     "The embedding model does not return RAG_EMBEDDING_DIMENSIONS values; set it to "
@@ -293,18 +300,28 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         Some servers cut a long text and answer 200: the end of the chunk is then
         never found. Two long texts that differ only at the end get the same vector
         there. Checked once per process, before the first document.
+
+        A server that refuses the long texts does not cut them: the document may
+        still have only shorter chunks, and embedding them reports any real failure.
         """
         if self._truncation_checked:
             return
         size = settings.rag.CHUNK_SIZE
         vectors: list[list[float]] = []
-        for batch in itertools.batched(
-            _truncation_probe(size), settings.rag.EMBEDDING_BATCH_SIZE
-        ):
-            vectors += await self._embed_batch(batch)
-        # The tolerance absorbs the rounding of two computations of one text.
+        try:
+            for batch in itertools.batched(
+                _truncation_probe(size), settings.rag.EMBEDDING_BATCH_SIZE
+            ):
+                vectors += await self._embed_batch(batch)
+        except (EmbeddingError, ConfigurationError) as error:
+            logger.warning(
+                "The embedding server refuses texts of RAG_CHUNK_SIZE=%d tokens: %s",
+                size,
+                error.details,
+            )
+            return
         if all(
-            math.isclose(first, second, abs_tol=1e-5)
+            math.isclose(first, second, abs_tol=SAME_TEXT_TOLERANCE)
             for first, second in zip(*vectors, strict=True)
         ):
             raise ConfigurationError(TRUNCATION_MESSAGE, details={"chunk_size": size})
