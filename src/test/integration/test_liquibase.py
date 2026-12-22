@@ -26,6 +26,15 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/001-create-rag-tables.yaml": (
         "bcbe15ff0146e63ca7f611d3494195c1c87d6c9a04c8b3dc23b101b3ff7d267d"
     ),
+    "changelog/002-align-rag-tables-with-orm.yaml": (
+        "938736c047e465746a650b455c629d9db7aea6ae805dca6675419f567e57592a"
+    ),
+    "changelog/003-configure-embedding-dimensions.yaml": (
+        "c7a42461e1aaf337a462d6bb7eff921a53ff4c4abe43e93f9eb94a8fc1c4ff20"
+    ),
+    "changelog/004-store-embeddinggemma-vectors.yaml": (
+        "80e56074129b924f9e93b8e0e3939674c2d416a7b0e49972a56e6ada1a19ff97"
+    ),
 }
 
 
@@ -132,16 +141,11 @@ def should_never_edit_changesets_applied_on_shared_databases():
     assert applied == APPLIED_CHANGELOG_SHA256, "Add a new changeset instead"
 
 
-async def should_create_nullable_3072_vectors_and_apply_changesets_once(
-    migration_db,
-):
+async def should_create_nullable_vectors_and_apply_changesets_once(migration_db):
     connection, migrate, _ = migration_db
-    # The fourth changeset creates rag_chunks: dimensions must already be right.
-    result = await migrate("update-count", "--count=4")
-    assert result.returncode == 0, result.stderr
-    assert await embedding_type(connection) == "vector(3072)"
     result = await migrate("update")
     assert result.returncode == 0, result.stderr
+    assert await embedding_type(connection) == "vector(768)"
     assert not await connection.fetchval(
         "SELECT attnotnull FROM pg_attribute "
         "WHERE attrelid = 'rag_chunks'::regclass AND attname = 'embedding'"
@@ -214,70 +218,44 @@ async def should_migrate_to_the_schema_repository_tests_build(migration_db):
         )
 
 
-@pytest.mark.parametrize("dimensions", [128, 768, 3072])
-async def should_provision_configured_vectors_and_preserve_them_on_repeat(
-    migration_db, dimensions
+@pytest.mark.parametrize(("width", "kept"), [(768, 1), (3072, 0)])
+async def should_convert_a_table_that_held_the_vectors_of_another_model(
+    migration_db, width, kept
 ):
     connection, migrate, _ = migration_db
-    parameter = f"-Drag.embedding.dimensions={dimensions}"
-    result = await migrate("update", parameter)
+    # The ten changesets applied while the width was still a parameter.
+    result = await migrate(
+        "update-count", "--count=10", f"-Drag.embedding.dimensions={width}"
+    )
     assert result.returncode == 0, result.stderr
-    assert await embedding_type(connection) == f"vector({dimensions})"
-    document_id, chunk_id = uuid4(), uuid4()
+    assert await embedding_type(connection) == f"vector({width})"
+    document_id = uuid4()
     await connection.execute(
         "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash) "
-        "VALUES ($1, 'Configured', 'configured.md', 'text/markdown', 'configured')",
+        "VALUES ($1, 'Stored', 'stored.md', 'text/markdown', 'stored')",
         document_id,
     )
-    vector = "[" + ",".join(["1"] + ["0"] * (dimensions - 1)) + "]"
-    await connection.execute(
-        "INSERT INTO rag_chunks (id, document_id, content, chunk_index, embedding) "
-        "VALUES ($1, $2, 'Configured', 0, $3::vector)",
-        chunk_id,
-        document_id,
-        vector,
-    )
-    result = await migrate("update", parameter)
-    assert result.returncode == 0, result.stderr
-    assert (
-        await connection.fetchval(
-            "SELECT vector_dims(embedding) FROM rag_chunks WHERE id = $1", chunk_id
+    vector = "[" + ",".join(["1"] + ["0"] * (width - 1)) + "]"
+    # A parent section has no vector of its own.
+    for index, embedding in enumerate([None, vector]):
+        await connection.execute(
+            "INSERT INTO rag_chunks "
+            "(id, document_id, content, chunk_index, embedding) "
+            "VALUES ($1, $2, 'Stored', $3, $4::vector)",
+            uuid4(),
+            document_id,
+            index,
+            embedding,
         )
-        == dimensions
-    )
-    assert await connection.fetchval(
-        "SELECT embedding <=> $1::vector FROM rag_chunks WHERE id = $2",
-        vector,
-        chunk_id,
-    ) == pytest.approx(0)
 
+    result = await migrate("update")
 
-async def should_refuse_to_resize_existing_vectors_without_losing_data(migration_db):
-    connection, migrate, _ = migration_db
-    result = await migrate("update-count", "--count=7")
     assert result.returncode == 0, result.stderr
-    document_id, chunk_id = uuid4(), uuid4()
-    await connection.execute(
-        "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash) "
-        "VALUES ($1, 'Retained', 'retained.md', 'text/markdown', 'retained')",
-        document_id,
-    )
-    vector = "[" + ",".join(["1"] + ["0"] * 3071) + "]"
-    await connection.execute(
-        "INSERT INTO rag_chunks (id, document_id, content, chunk_index, embedding) "
-        "VALUES ($1, $2, 'Retained', 0, $3::vector)",
-        chunk_id,
-        document_id,
-        vector,
-    )
-
-    result = await migrate("update", "-Drag.embedding.dimensions=768")
-
-    assert result.returncode != 0
-    assert await embedding_type(connection) == "vector(3072)"
-    assert (
-        await connection.fetchval(
-            "SELECT embedding::text FROM rag_chunks WHERE id = $1", chunk_id
-        )
-        == vector
-    )
+    assert await embedding_type(connection) == "vector(768)"
+    assert await connection.fetchval("SELECT count(*) FROM rag_documents") == kept
+    assert await connection.fetchval("SELECT count(*) FROM rag_chunks") == 2 * kept
+    if kept:
+        assert await connection.fetchval(
+            "SELECT embedding <=> $1::vector FROM rag_chunks WHERE chunk_index = 1",
+            vector,
+        ) == pytest.approx(0)

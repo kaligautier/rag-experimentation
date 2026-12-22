@@ -31,7 +31,6 @@ services:
       - --password=secret
       - --changelog-file=db.changelog-master.yaml
       - update
-      - -Drag.embedding.dimensions=${RAG_EMBEDDING_DIMENSIONS:-3072}
 
 volumes:
   postgres_data:

@@ -9,7 +9,8 @@ Thank you for your interest in contributing to the Google ADK Template! This doc
 - Python 3.12+
 - [UV package manager](https://github.com/astral-sh/uv)
 - [Just command runner](https://github.com/casey/just)
-- Google Cloud Project with Vertex AI enabled
+- Docker, for PostgreSQL and the migrations
+- To run the API, a LiteLLM proxy that serves Gemma 4 and EmbeddingGemma 2: see [Setup](docs/SETUP.md). The tests need no model
 
 ### Installation
 
@@ -23,7 +24,7 @@ just install
 
 # Configure environment
 cp .env.example .env
-# Edit .env with your GCP project details
+# docs/SETUP.md says when to change its values
 ```
 
 ## Development Workflow

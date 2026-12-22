@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.adapters.persistence import database
-from app.config.settings import settings
+from app.config.settings import RagSettings, settings
 from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 
 
@@ -31,7 +31,7 @@ async def should_block_embeddings_and_only_warn_at_startup_when_dimensions_diffe
     schema_engine, monkeypatch, caplog
 ):
     stored = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
-    monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "768")
+    monkeypatch.setattr(RagSettings, "EMBEDDING_DIMENSIONS", 256)
 
     async with schema_engine.connect() as connection:
         with pytest.raises(EmbeddingSchemaMismatchError) as caught:
@@ -39,7 +39,7 @@ async def should_block_embeddings_and_only_warn_at_startup_when_dimensions_diffe
     with caplog.at_level(logging.WARNING, logger=database.logger.name):
         await database.init_db()
 
-    assert caught.value.details == {"stored": stored, "expected": "vector(768)"}
+    assert caught.value.details == {"stored": stored, "expected": "vector(256)"}
     assert "Document browsing remains available" in caplog.text
 
 

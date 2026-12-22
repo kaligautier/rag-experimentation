@@ -28,11 +28,9 @@ name = "adk-agent-template"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "aiohttp" },
     { name = "asyncpg" },
     { name = "dotenv" },
     { name = "google-adk" },
-    { name = "google-auth" },
     { name = "google-genai" },
     { name = "gunicorn" },
     { name = "httpx" },
@@ -60,11 +58,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", specifier = ">=3.14.0" },
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "dotenv", specifier = ">=0.9.9" },
     { name = "google-adk", specifier = ">=2.17.1,<2.18.0" },
-    { name = "google-auth", specifier = ">=2.50.0" },
     { name = "google-genai", specifier = ">=2.16.0,<3.0.0" },
     { name = "gunicorn", specifier = ">=23.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },

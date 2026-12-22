@@ -103,7 +103,7 @@ async def should_rank_indexed_chunks_by_cosine_without_discarding_negative_score
 
 
 async def should_search_a_prefix_of_full_mrl_vectors(repository, searchable_chunks):
-    dimensions = 768
+    dimensions = 256
 
     hits = await repository.search(
         SearchParameters(

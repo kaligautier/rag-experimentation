@@ -1,4 +1,5 @@
 databaseChangeLog:
+  # Only read by the changeset of 003. The width in use is set by 004.
   - property:
       name: rag.embedding.dimensions
       value: "3072"
@@ -10,4 +11,7 @@ databaseChangeLog:
       relativeToChangelogFile: true
   - include:
       file: changelog/003-configure-embedding-dimensions.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changelog/004-store-embeddinggemma-vectors.yaml
       relativeToChangelogFile: true

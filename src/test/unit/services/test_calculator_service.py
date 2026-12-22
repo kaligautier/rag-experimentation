@@ -151,7 +151,7 @@ class TestCalculatorClientCalculate:
     def should_raise_error_with_context_on_division_by_zero(self):
         """Test calculate wraps division by zero error with context."""
         client = CalculatorClient()
-        with pytest.raises(ValueError, match="Operation 'Operation.DIVIDE' failed"):
+        with pytest.raises(ValueError, match="Operation 'divide' failed"):
             client.calculate(Operation.DIVIDE, 10, 0)
 
     def should_include_all_parameters_in_result(self):

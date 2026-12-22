@@ -21,6 +21,7 @@ async def should_reuse_an_indexed_document_without_reembedding(monkeypatch):
         content_hash=hashlib.sha256(content).hexdigest(),
         status=DocumentStatus.INDEXED,
         chunk_count=26,
+        metadata=current_embedding_space(),
     )
     repository = AsyncMock()
     repository.get_document_by_hash.return_value = document
@@ -50,8 +51,9 @@ async def should_reuse_an_indexed_document_without_reembedding(monkeypatch):
     "previous",
     [
         {"embedding_model": "previous-model"},
-        {"embedding_provider": "litellm"},
         {"embedding_document_prefix": "passage: "},
+        # Indexed before the model was recorded.
+        {},
     ],
 )
 async def should_embed_again_when_the_embedding_settings_changed(monkeypatch, previous):
