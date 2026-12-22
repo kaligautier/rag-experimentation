@@ -48,7 +48,9 @@ class TestCalculateTool:
 
         assert result["status"] == "error"
         assert result["error_code"] == "TOOL_EXECUTION_ERROR"
-        assert result["error"] == "Division by zero is not allowed"
+        assert result["error"] == (
+            "Operation 'divide' failed: Division by zero is not allowed"
+        )
         assert result["details"] == {"operation": "divide", "a": 10, "b": 0}
 
     def should_describe_the_operations_by_the_values_it_accepts(self):
