@@ -12,7 +12,8 @@ post {
 
 body:multipart-form {
   file: @file(../fixtures/gr20.md) @contentType(text/markdown)
-  title: GR20
+  title: GR20 Randonnée
+  force: true
 }
 
 script:post-response {

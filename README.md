@@ -38,6 +38,15 @@ Settings point it to a LiteLLM proxy, local or remote.
 | LiteLLM proxy, or any OpenAI-compatible server | `LITELLM_MODEL=openai/<model name>`, `LITELLM_API_BASE=http://127.0.0.1:4000/v1`, `LITELLM_API_KEY` when the server asks for one |
 | Gemma 4 on Vertex AI, without a proxy | `LITELLM_MODEL=vertex_ai/google/gemma-4-26b-a4b-it-maas` (uses `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and Google ADC) |
 
+A `vertex_ai/` model never goes through `LITELLM_API_BASE`, even when the
+embeddings do. LiteLLM knows this Gemma 4 model in `global` only: it replaces any
+other `GOOGLE_CLOUD_LOCATION` with `global` and only logs a warning. The application
+therefore refuses to start with another location: do not use this route when the
+data must stay in a region. `RAG_EMBEDDING_LOCATION` can still keep the embeddings
+in one. An `openai/` model needs
+`LITELLM_API_BASE`; without it the application refuses to start, because LiteLLM
+would call api.openai.com.
+
 The proxy route was exercised with Gemma 4 12B behind a local LiteLLM proxy, tool
 calls included. The Vertex route is configured as LiteLLM documents it and has
 not been called from this repository.
@@ -45,7 +54,7 @@ not been called from this repository.
 **Embeddings.** `RAG_EMBEDDING_PROVIDER=litellm` asks the same proxy
 (`LITELLM_API_BASE`, `LITELLM_API_KEY`) instead of Vertex AI. The application
 refuses to start when `LITELLM_API_BASE` is missing or is not an `http(s)://`
-address. Four settings describe the model, shown here for EmbeddingGemma 2:
+address. Five settings describe the model, shown here for EmbeddingGemma 2:
 
 | Setting | EmbeddingGemma 2 |
 | --- | --- |
@@ -53,44 +62,65 @@ address. Four settings describe the model, shown here for EmbeddingGemma 2:
 | `RAG_EMBEDDING_DIMENSIONS` | `768` |
 | `RAG_EMBEDDING_QUERY_PREFIX` | `task: search result \| query: ` |
 | `RAG_EMBEDDING_DOCUMENT_PREFIX` | `title: none \| text: ` |
+| `RAG_CHUNK_SIZE` | below the model's input limit, with room for the prefix and the heading path |
 
 The prefixes are empty by default, for models trained without one; those of
 EmbeddingGemma end with a space. Chunks are sent `RAG_EMBEDDING_BATCH_SIZE` per
-request. A search with fewer dimensions keeps the start of the vector and
+request; set it to 1 for a model that takes one text per request. No task type is
+sent: models that need one, such as `gemini-embedding-001`, belong on the Vertex
+provider. A search with fewer dimensions keeps the start of the vector and
 normalizes it again, which is only valid for models trained with Matryoshka
 Representation Learning.
 
+Some servers cut a text that is too long without saying so, and the end of the
+chunk is then never found. Before the first document it indexes, the application
+sends two texts of about `RAG_CHUNK_SIZE` tokens that differ only at the end, and
+refuses to index (500) if their vectors are the same. Token counts vary between
+models, so also turn truncation off where the model is served (`truncate: false` for Ollama, `--auto-truncate false` for Text
+Embeddings Inference, `autoTruncate: false` for Vertex AI), so that the request
+fails instead.
+
 A failure of the proxy is reported with the status a gateway owes its callers
-(RFC 9110). Neither the response nor the logs quote the embedded texts.
+(RFC 9110). While indexing, a 429 or a 503 is retried up to five times, after the
+delay the proxy asks for. Neither the response nor the application's logs quote the
+embedded texts.
 
 | At the proxy | Status | `error_code` |
 | --- | --- | --- |
 | Unreachable, or answers 429 or 503 | 503 | `EMBEDDING_UNAVAILABLE` |
 | No answer within 60 seconds, or answers 408 or 504 | 504 | `EMBEDDING_TIMEOUT` |
 | Another 5xx, or an answer that is not one valid embedding per text | 502 | `EMBEDDING_ERROR` |
-| Refuses the key (401, 403) or the request (another 4xx), or the model returns fewer dimensions than `RAG_EMBEDDING_DIMENSIONS` | 500 | `CONFIGURATION_ERROR` |
+| Refuses access (401, 403: the key, or its right to use the model), refuses the request (another 4xx: address, model name, batch size, or a text too long for the model), or the model does not return exactly `RAG_EMBEDDING_DIMENSIONS` values | 500 | `CONFIGURATION_ERROR` |
 
 Vectors from two models are not comparable, and the column width differs (768
 instead of 3072). Follow the rule in Persistence: provision a separate database,
 migrate it at the model's width, point `RAG_DB_URL` to it and index the source
-files again. `just migrate-external` migrates any PostgreSQL from
+files again. When the width is the same, each document records the provider, model
+and document prefix it was embedded with: uploading the file again rebuilds its
+chunks when they changed, and a search answers 503 while a document records another
+model. `just migrate-external` migrates any PostgreSQL from
 `LIQUIBASE_COMMAND_URL`, `LIQUIBASE_COMMAND_USERNAME`,
-`LIQUIBASE_COMMAND_PASSWORD` and `RAG_EMBEDDING_DIMENSIONS`.
+`LIQUIBASE_COMMAND_PASSWORD` and `RAG_EMBEDDING_DIMENSIONS`. It runs in a container,
+where `127.0.0.1` is the container itself. For a database on this machine, use the
+host `host.docker.internal` with Docker Desktop, or `just migrate-external host` on
+Linux.
 
 **Starting on a proxy.** Keys and passwords are secrets: export them from a
-secret store when starting, never write them in a file.
+secret store when starting, never write them in a file. The `GOOGLE_*` settings
+remain required.
 
 ```bash
 export LITELLM_API_BASE=http://127.0.0.1:4000/v1 LITELLM_MODEL=openai/active
 export RAG_EMBEDDING_PROVIDER=litellm RAG_EMBEDDING_MODEL=embeddinggemma-2 RAG_EMBEDDING_DIMENSIONS=768
 export RAG_EMBEDDING_QUERY_PREFIX='task: search result | query: ' RAG_EMBEDDING_DOCUMENT_PREFIX='title: none | text: '
+# postgresql+asyncpg://user:password@host:port/database, migrated at 768 dimensions
+export RAG_DB_URL="$(<command that prints the database URL from your secret store>)"
 export LITELLM_API_KEY="$(<command that prints the key from your secret store>)"
 just api
 ```
 
 Whatever serves the models owns their start-up, the proxy and its secrets. The
-[ml-experimentation](https://github.com/kaligautier/ml-experimentation) lab does it
-for a Mac: its `just app-setup rag` creates and migrates a database for this
+`ml-experimentation` lab, a private repository, does it for a Mac: its `just app-setup rag` creates and migrates a database for this
 application, and its `just app rag 8000` runs `just api` with the settings above.
 
 ## Document adapters
@@ -143,7 +173,8 @@ RAG_TEST_DB_URL=postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_db RAG_
 See the [RAG implementation overview](docs/RAG.md) for the indexing and retrieval flow.
 
 `IndexationService` extracts, chunks, embeds and persists documents. Identical
-indexed content is reused; forced indexing retains the document ID.
+indexed content is reused while the embedding provider, model and document prefix
+are unchanged; indexing it again retains the document ID.
 `InterrogationService` searches vectors and merges linked parent context.
 HTTP and ADK callers commit before reporting success and close their sessions
 on completion, errors or cancellation.
@@ -164,7 +195,7 @@ The local API and ADK interface are at <http://127.0.0.1:8000>; OpenAPI is at
 
 ```bash
 curl -F 'file=@docs/fixtures/gr20.md;type=text/markdown' \
-  -F 'title=GR20 hike' http://127.0.0.1:8000/rag/index
+  -F 'title=GR20 Randonnée' http://127.0.0.1:8000/rag/index
 curl -H 'Content-Type: application/json' \
   -d '{"query":"main stages of the GR20","embedding_dimensions":768}' \
   http://127.0.0.1:8000/rag/search
@@ -179,10 +210,11 @@ curl -H 'Content-Type: application/json' \
 | POST | `/rag/search` | Cosine search, optional dimension/country filters |
 | DELETE | `/rag/documents/{id}` | Delete document, chunks and stored source |
 
-Identical indexed content returns `created=false`; `force=true` regenerates its
-chunks while retaining the document ID and source provenance. Search dimensions
-range from 128 up to the configured stored dimension; omitting the field uses
-the configured dimension. `top_k` is 1–100; a zero similarity threshold disables
+Identical indexed content returns `created=false`; `force=true`, or a change of
+embedding provider, model or document prefix, regenerates its chunks while
+retaining the document ID and source provenance. Search dimensions range from 128
+up to the configured stored dimension; omitting the field uses the configured
+dimension. `top_k` is 1–100; a zero similarity threshold disables
 filtering. HTTP uploads do not expose custom country metadata.
 
 The ADK agent exposes `index_document` (Markdown text and a title ending in
@@ -194,8 +226,9 @@ routes, including ADK SSE, do not use this upload-specific buffer.
 Errors return stable `error_code`, `message` and `details` fields: 400 for invalid
 documents, 404 for unknown IDs, 409 for unindexed duplicates, 413 for document
 limits, 502 for invalid embedding responses, 503 for an unavailable embedding
-provider or an incompatible vector schema, 504 for an embedding provider that
-does not answer in time and a generic 500 for unexpected errors. ADK tools return the same error codes.
+provider, an incompatible vector schema or documents embedded with another model,
+504 for an embedding provider that does not answer in time and a generic 500 for
+unexpected errors. ADK tools return the same error codes.
 Existing framework validation errors retain their normal response.
 
 ## Continuous integration
@@ -222,7 +255,8 @@ bru run 2-agent --env local
 ```
 
 The searches assume a 768-dimensional database. `3-cleanup` deletes the
-indexed document and is run separately.
+document whose ID it is given and is run separately: see its
+[README](docs/bruno/README.md).
 
 For answer-quality evaluation, see the [evaluation overview](eval/rag/correctness/OVERVIEW.md)
 and [run instructions](eval/rag/correctness/RUN.md). A passing reference-answer

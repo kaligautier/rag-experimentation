@@ -25,7 +25,7 @@ tests {
   test("one of the first two results holds the answer", function () {
     const results = res.getBody().results;
     expect(results.length).to.be.above(0);
-    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/\b16\b/);
+    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/16 jours/);
   });
   test("search ran at 768 dimensions", function () {
     expect(res.getBody().embedding_dimensions).to.equal(768);

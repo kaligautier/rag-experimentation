@@ -33,6 +33,12 @@ tests {
     const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall.name);
     expect(calls).to.include("search_documents");
   });
+  test("the search succeeds", function () {
+    const statuses = parts
+      .filter((p) => p.functionResponse && p.functionResponse.name === "search_documents")
+      .map((p) => p.functionResponse.response.status);
+    expect(statuses).to.include("success");
+  });
   test("the answer says 16 days", function () {
     const texts = parts.filter((p) => p.text && !p.thought).map((p) => p.text);
     expect(texts[texts.length - 1]).to.match(/16/);
