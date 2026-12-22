@@ -237,12 +237,10 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
 - `LiteLLMEmbeddingsClient` sends `RAG_EMBEDDING_BATCH_SIZE` texts per request with
   EmbeddingGemma's prefixes, maps the proxy's failures to typed errors (500, 502, 503,
   504), and refuses to index when the server silently truncates.
-- Vectors have 768 values. Liquibase owns the schema: run `just migrate` before
-  startup. A missing schema stops startup; an incompatible width blocks embeddings
-  while document browsing remains available.
-- `RAG_DB_SCHEMA` (empty by default) selects the PostgreSQL schema of the tables in a
-  shared database. `just migrate-external` creates and migrates it; the engine puts it
-  first in the search path.
+- Vectors have 768 values, a constant like EmbeddingGemma's prefixes. Liquibase owns
+  the schema: run `just migrate` before startup, or `just migrate-external` for another
+  PostgreSQL. A missing schema stops startup; another width blocks embeddings while
+  document browsing remains available.
 - Gemini is only the judge of the evaluation (`EVAL_MODEL`, `GOOGLE_CLOUD_*`).
 
 ### Data flow

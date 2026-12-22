@@ -25,10 +25,6 @@ def should_default_to_gemma_and_embeddinggemma_on_a_local_proxy():
     assert settings["LITELLM_API_BASE"] == "http://127.0.0.1:4000/v1"
     assert settings["LITELLM_MODEL"] == "openai/gemma-4-12b"
     assert rag["EMBEDDING_MODEL"] == "embeddinggemma-2"
-    assert rag["EMBEDDING_DIMENSIONS"] == 768
-    # The model expects a space between each prefix and the text.
-    assert rag["EMBEDDING_QUERY_PREFIX"] == "task: search result | query: "
-    assert rag["EMBEDDING_DOCUMENT_PREFIX"] == "title: none | text: "
 
 
 def should_start_without_google_cloud(monkeypatch):
@@ -44,10 +40,24 @@ def should_only_accept_an_agent_model_of_the_proxy(model):
         Settings(LITELLM_MODEL=model)
 
 
-def should_refuse_the_width_of_another_model_at_start_up(monkeypatch):
+def should_never_replace_what_embeddinggemma_expects(monkeypatch):
+    """A .env written for another model must not change the vectors."""
     monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "3072")
+    monkeypatch.setenv("RAG_EMBEDDING_QUERY_PREFIX", "")
+    monkeypatch.setenv("RAG_EMBEDDING_DOCUMENT_PREFIX", "")
 
-    with pytest.raises(ConfigurationError, match="EMBEDDING_DIMENSIONS"):
+    rag = Settings().rag
+
+    assert rag.EMBEDDING_DIMENSIONS == 768
+    # The model expects a space between each prefix and the text.
+    assert rag.EMBEDDING_QUERY_PREFIX == "task: search result | query: "
+    assert rag.EMBEDDING_DOCUMENT_PREFIX == "title: none | text: "
+
+
+def should_report_a_wrong_rag_setting_at_start_up(monkeypatch):
+    monkeypatch.setenv("RAG_EMBEDDING_BATCH_SIZE", "0")
+
+    with pytest.raises(ConfigurationError, match="EMBEDDING_BATCH_SIZE"):
         load_settings()
 
 

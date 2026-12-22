@@ -87,12 +87,10 @@ env = [
     "D:LITELLM_LOCAL_MODEL_COST_MAP=True",
     # Without D:, these replace the developer's own settings: the tests expect the
     # defaults and must never call a real proxy.
-    "RAG_DB_SCHEMA=",
     "LITELLM_API_BASE=http://proxy.test/v1",
     "LITELLM_API_KEY=",
     "LITELLM_MODEL=openai/gemma-4-12b",
     "RAG_EMBEDDING_MODEL=embeddinggemma-2",
-    "RAG_EMBEDDING_DIMENSIONS=768",
 ]
 
 [dependency-groups]

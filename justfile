@@ -24,10 +24,19 @@ install: _check-uv
 migrate:
     cd {{ source_directory() }} && docker compose run --rm liquibase
 
-# Apply Liquibase migrations to any PostgreSQL: LIQUIBASE_COMMAND_URL, _USERNAME and _PASSWORD come from the environment, RAG_DB_SCHEMA selects a schema. For a database on this machine, see the README
+# Apply Liquibase migrations to any PostgreSQL: LIQUIBASE_COMMAND_URL, _USERNAME and _PASSWORD come from the environment. For a database on this machine, see docs/SETUP.md
 [group('setup')]
 migrate-external network="bridge":
-    "{{ source_directory() }}/scripts/migrate-external.sh" "{{ network }}"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${LIQUIBASE_COMMAND_URL:?Set LIQUIBASE_COMMAND_URL (jdbc:postgresql://host:port/database)}"
+    : "${LIQUIBASE_COMMAND_USERNAME:?Set LIQUIBASE_COMMAND_USERNAME}"
+    : "${LIQUIBASE_COMMAND_PASSWORD:?Export LIQUIBASE_COMMAND_PASSWORD from a secret store}"
+    # The three values reach Liquibase through the environment, never on a command line.
+    docker run --rm --network "{{ network }}" \
+        -e LIQUIBASE_COMMAND_URL -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
+        -v "{{ source_directory() }}/src/liquibase:/liquibase/changelog:ro" -w /liquibase/changelog \
+        liquibase/liquibase:4.33 --changelog-file=db.changelog-master.yaml update
 
 # Launch agent as API server
 [group('run')]
@@ -77,5 +86,5 @@ build:
 run:
     cd {{ source_directory() }} && docker run -p 8000:8000 \
         -e LITELLM_API_BASE -e LITELLM_API_KEY -e LITELLM_MODEL \
-        -e RAG_DB_URL -e RAG_DB_SCHEMA \
+        -e RAG_DB_URL \
         adk-agent-template:latest local

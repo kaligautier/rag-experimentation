@@ -1,0 +1,17 @@
+databaseChangeLog:
+  - changeSet:
+      id: 008-store-embeddinggemma-vectors
+      author: system
+      changes:
+        # The vector of another model cannot be converted: its document must be
+        # indexed again. The foreign key deletes the chunks.
+        - sql:
+            sql: >-
+              DELETE FROM rag_documents WHERE id IN
+              (SELECT document_id FROM rag_chunks WHERE vector_dims(embedding) <> 768)
+        - modifyDataType:
+            tableName: rag_chunks
+            columnName: embedding
+            newDataType: vector(768)
+      dbms: postgresql
+      comment: EmbeddingGemma 2 returns 768 values; remove the documents embedded at another width

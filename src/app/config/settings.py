@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Self
+from typing import ClassVar, Self
 
 from dotenv import find_dotenv, load_dotenv
 from pydantic import (
@@ -45,31 +45,17 @@ class RagSettings(BaseSettings):
         default=2,
         description="Maximum overflow connections beyond pool size",
     )
-    DB_SCHEMA: str = Field(
-        default="",
-        pattern=r"^([a-z_][a-z0-9_]{0,62})?$",
-        description="PostgreSQL schema of the RAG tables, for a shared database; "
-        "empty keeps the search path of the connection",
-    )
 
-    # Embeddings: EmbeddingGemma 2, served by the LiteLLM proxy
+    # What EmbeddingGemma 2 expects and returns: constants, not settings. The width is
+    # also written in src/liquibase/changelog/004-store-embeddinggemma-vectors.yaml.
+    EMBEDDING_DIMENSIONS: ClassVar[int] = 768
+    EMBEDDING_QUERY_PREFIX: ClassVar[str] = "task: search result | query: "
+    EMBEDDING_DOCUMENT_PREFIX: ClassVar[str] = "title: none | text: "
+
     EMBEDDING_MODEL: str = Field(
         default="embeddinggemma-2",
-        description="Name of the embedding model on the proxy, stored with documents",
-    )
-    EMBEDDING_QUERY_PREFIX: str = Field(
-        default="task: search result | query: ",
-        description="Text EmbeddingGemma expects before a question",
-    )
-    EMBEDDING_DOCUMENT_PREFIX: str = Field(
-        default="title: none | text: ",
-        description="Text EmbeddingGemma expects before a chunk",
-    )
-    EMBEDDING_DIMENSIONS: int = Field(
-        default=768,
-        ge=128,
-        le=768,
-        description="Values per vector returned by the model, and width of the column",
+        description="Name of EmbeddingGemma 2 on the LiteLLM proxy, stored with "
+        "documents",
     )
     EMBEDDING_BATCH_SIZE: int = Field(
         default=5,
@@ -78,13 +64,14 @@ class RagSettings(BaseSettings):
         description="Chunks embedded per request",
     )
 
+    # A chunk and its titles stay below the 512 tokens llama.cpp accepts by default.
     CHUNK_SIZE: int = Field(
-        default=1200,
+        default=300,
         ge=1,
         description="Maximum searchable leaf size in tokens (LlamaIndex tokenizer)",
     )
     CHUNK_OVERLAP: int = Field(
-        default=200,
+        default=50,
         ge=0,
         description="Token overlap when subdividing a long Markdown section",
     )

@@ -7,8 +7,8 @@ the commands; this page explains what they do.
 
 1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
    file and stores it under `RAG_STORAGE_PATH`.
-2. The file is split by headings. A section longer than `RAG_CHUNK_SIZE` tokens is cut
-   into smaller chunks, linked to their parent section.
+2. The file is split by headings. A section longer than `RAG_CHUNK_SIZE` tokens (300) is
+   cut into smaller chunks, linked to their parent section.
 3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
 4. The document, its chunks and their vectors are saved in one transaction.
 
@@ -31,12 +31,9 @@ hold the answer. Its instruction is
 
 ## Embeddings
 
-EmbeddingGemma expects a prefix before each text. The defaults are the right ones:
-
-| Text | Setting | Prefix |
-| --- | --- | --- |
-| Question | `RAG_EMBEDDING_QUERY_PREFIX` | `task: search result \| query: ` |
-| Chunk | `RAG_EMBEDDING_DOCUMENT_PREFIX` | `title: none \| text: ` |
+EmbeddingGemma expects a prefix before each text, which the application adds:
+`task: search result | query: ` before a question, `title: none | text: ` before a
+chunk. It returns 768 values. These are constants of the model, not settings.
 
 Chunks are sent `RAG_EMBEDDING_BATCH_SIZE` per request. A 429 or a 503 is retried up
 to five times while indexing.
@@ -49,11 +46,9 @@ vectors are the same.
 ## Database
 
 - Liquibase owns the tables; the application only checks them at start-up.
-- The vector column holds `RAG_EMBEDDING_DIMENSIONS` values: 768, the size
-  EmbeddingGemma 2 returns. A migration never resizes stored vectors: it fails and
-  changes nothing.
-- `RAG_DB_SCHEMA` puts the tables and their migration history in a PostgreSQL schema of
-  their own. pgvector itself stays in `public`, where every schema finds it.
+- The migration converts a table made for another model: the vector column becomes
+  `vector(768)`, and the documents that held vectors of another width are **deleted**.
+  Index their files again.
 - Each document records the model that embedded it. A search is refused while a
   document records another one, because vectors of two models are not comparable.
 
@@ -82,4 +77,3 @@ Neither the errors nor the logs quote the embedded texts or the key.
   titles added to each chunk.
 - The database and the source files are not one transaction. A failed request restores
   both, but a crash in the middle can leave them different.
-- One API process serves one embedding model and one `RAG_DB_SCHEMA`.

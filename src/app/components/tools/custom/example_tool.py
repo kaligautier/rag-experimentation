@@ -6,6 +6,7 @@ from typing import Optional
 from google.adk.tools import ToolContext
 from google.adk.tools.function_tool import FunctionTool
 
+from app.components.tools.custom._errors import tool_error_result
 from app.services.calculator_service import Operation, calculator_client
 from app.services.time_service import time_client
 from app.utils.error import ToolExecutionError
@@ -20,25 +21,15 @@ def calculate(
     tool_context: ToolContext,
 ) -> dict:
     """
-    ADK tool wrapper for calculator service.
-
-    This is a thin adapter that:
-    - Provides async interface for ADK
-    - Handles ADK-specific context
-    - Wraps service exceptions as ToolExecutionError
-    - Uses Operation enum for type safety
+    Compute one arithmetic operation on two numbers.
 
     Args:
-        operation: Mathematical operation (Operation.ADD, .SUBTRACT, .MULTIPLY, .DIVIDE)
+        operation: "add", "subtract", "multiply" or "divide"
         a: First number
         b: Second number
-        tool_context: ADK tool context (automatically provided)
 
     Returns:
-        dict: Calculation result from service
-
-    Raises:
-        ToolExecutionError: If calculation fails
+        dict: The result, or an error with status "error"
     """
     # ADK passes an ``Operation`` member, or the raw string when the model sent
     # an operation that does not exist. Logs and error details carry the value.
@@ -46,19 +37,13 @@ def calculate(
     logger.info(f"Calculate tool called: {name}({a}, {b})")
 
     try:
-        # Rejects an operation that does not exist
-        operation_enum = Operation(operation)
-
-        # Call business logic client
-        result = calculator_client.calculate(operation_enum, a, b)
-        return result
-
+        return calculator_client.calculate(Operation(operation), a, b)
     except ValueError as e:
-        # Wrap service errors as ToolExecutionError
-        raise ToolExecutionError(
-            message=str(e),
-            details={"operation": name, "a": a, "b": b},
-        ) from e
+        # Returned, not raised: the agent can correct its call or explain the error.
+        error = ToolExecutionError(
+            message=str(e), details={"operation": name, "a": a, "b": b}
+        )
+        return tool_error_result(error, "Calculation", logger)
 
 
 def get_current_time(

@@ -562,14 +562,14 @@ async def should_allow_browsing_legacy_chunks_while_blocking_embedding_operation
             )
             for response in (search, upload):
                 assert response.status_code == 503
-                assert "Migrate stored vectors" in response.json()["message"]
+                assert "Liquibase migrations" in response.json()["message"]
 
         for result in (
             await search_tool("Equipment"),
             await index_tool("test.md", "# Test\nBody", mime_type="text/markdown"),
         ):
             assert result["status"] == "error"
-            assert "Migrate stored vectors" in result["error"]
+            assert "Liquibase migrations" in result["error"]
 
     embed_query.assert_not_awaited()
     embed_documents.assert_not_awaited()

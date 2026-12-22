@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.adapters.persistence import database
-from app.config.settings import settings
+from app.config.settings import RagSettings, settings
 from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 
 
@@ -31,7 +31,7 @@ async def should_block_embeddings_and_only_warn_at_startup_when_dimensions_diffe
     schema_engine, monkeypatch, caplog
 ):
     stored = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
-    monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", "256")
+    monkeypatch.setattr(RagSettings, "EMBEDDING_DIMENSIONS", 256)
 
     async with schema_engine.connect() as connection:
         with pytest.raises(EmbeddingSchemaMismatchError) as caught:

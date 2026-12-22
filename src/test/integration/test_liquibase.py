@@ -14,21 +14,26 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
-from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
-from app.adapters.persistence import database
-from app.utils.error import ConfigurationError
 from test.integration.support import orm_schema
 
 CHANGELOG_DIR = Path(__file__).resolve().parents[2] / "liquibase"
-SCRIPTS_DIR = Path(__file__).resolve().parents[3] / "scripts"
 RAG_TABLES = ["rag_documents", "rag_chunks"]
 # Applied on a shared database, where Liquibase rejects edited changesets.
 # Add each changelog file here once it has been deployed.
 APPLIED_CHANGELOG_SHA256 = {
     "changelog/001-create-rag-tables.yaml": (
         "bcbe15ff0146e63ca7f611d3494195c1c87d6c9a04c8b3dc23b101b3ff7d267d"
+    ),
+    "changelog/002-align-rag-tables-with-orm.yaml": (
+        "938736c047e465746a650b455c629d9db7aea6ae805dca6675419f567e57592a"
+    ),
+    "changelog/003-configure-embedding-dimensions.yaml": (
+        "c7a42461e1aaf337a462d6bb7eff921a53ff4c4abe43e93f9eb94a8fc1c4ff20"
+    ),
+    "changelog/004-store-embeddinggemma-vectors.yaml": (
+        "80e56074129b924f9e93b8e0e3939674c2d416a7b0e49972a56e6ada1a19ff97"
     ),
 }
 
@@ -213,147 +218,44 @@ async def should_migrate_to_the_schema_repository_tests_build(migration_db):
         )
 
 
-@pytest.mark.parametrize("dimensions", [128, 768])
-async def should_provision_configured_vectors_and_preserve_them_on_repeat(
-    migration_db, dimensions
+@pytest.mark.parametrize(("width", "kept"), [(768, 1), (3072, 0)])
+async def should_convert_a_table_that_held_the_vectors_of_another_model(
+    migration_db, width, kept
 ):
     connection, migrate, _ = migration_db
-    parameter = f"-Drag.embedding.dimensions={dimensions}"
-    result = await migrate("update", parameter)
+    # The ten changesets applied while the width was still a parameter.
+    result = await migrate(
+        "update-count", "--count=10", f"-Drag.embedding.dimensions={width}"
+    )
     assert result.returncode == 0, result.stderr
-    assert await embedding_type(connection) == f"vector({dimensions})"
-    document_id, chunk_id = uuid4(), uuid4()
+    assert await embedding_type(connection) == f"vector({width})"
+    document_id = uuid4()
     await connection.execute(
         "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash) "
-        "VALUES ($1, 'Configured', 'configured.md', 'text/markdown', 'configured')",
+        "VALUES ($1, 'Stored', 'stored.md', 'text/markdown', 'stored')",
         document_id,
     )
-    vector = "[" + ",".join(["1"] + ["0"] * (dimensions - 1)) + "]"
-    await connection.execute(
-        "INSERT INTO rag_chunks (id, document_id, content, chunk_index, embedding) "
-        "VALUES ($1, $2, 'Configured', 0, $3::vector)",
-        chunk_id,
-        document_id,
-        vector,
-    )
-    result = await migrate("update", parameter)
-    assert result.returncode == 0, result.stderr
-    assert (
-        await connection.fetchval(
-            "SELECT vector_dims(embedding) FROM rag_chunks WHERE id = $1", chunk_id
+    vector = "[" + ",".join(["1"] + ["0"] * (width - 1)) + "]"
+    # A parent section has no vector of its own.
+    for index, embedding in enumerate([None, vector]):
+        await connection.execute(
+            "INSERT INTO rag_chunks "
+            "(id, document_id, content, chunk_index, embedding) "
+            "VALUES ($1, $2, 'Stored', $3, $4::vector)",
+            uuid4(),
+            document_id,
+            index,
+            embedding,
         )
-        == dimensions
-    )
-    assert await connection.fetchval(
-        "SELECT embedding <=> $1::vector FROM rag_chunks WHERE id = $2",
-        vector,
-        chunk_id,
-    ) == pytest.approx(0)
-
-
-async def should_refuse_to_resize_existing_vectors_without_losing_data(migration_db):
-    connection, migrate, _ = migration_db
-    result = await migrate("update-count", "--count=7")
-    assert result.returncode == 0, result.stderr
-    document_id, chunk_id = uuid4(), uuid4()
-    await connection.execute(
-        "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash) "
-        "VALUES ($1, 'Retained', 'retained.md', 'text/markdown', 'retained')",
-        document_id,
-    )
-    vector = "[" + ",".join(["1"] + ["0"] * 3071) + "]"
-    await connection.execute(
-        "INSERT INTO rag_chunks (id, document_id, content, chunk_index, embedding) "
-        "VALUES ($1, $2, 'Retained', 0, $3::vector)",
-        chunk_id,
-        document_id,
-        vector,
-    )
 
     result = await migrate("update")
 
-    assert result.returncode != 0
-    assert await embedding_type(connection) == "vector(3072)"
-    assert (
-        await connection.fetchval(
-            "SELECT embedding::text FROM rag_chunks WHERE id = $1", chunk_id
-        )
-        == vector
-    )
-
-
-@pytest.fixture
-async def migrate_schema(monkeypatch):
-    """Run scripts/migrate-external.sh on new schemas and drop them afterwards."""
-    container = os.getenv("RAG_TEST_LIQUIBASE_CONTAINER")
-    if not container:
-        pytest.skip("Set RAG_TEST_LIQUIBASE_CONTAINER to test real Liquibase")
-    url = make_url(os.environ["RAG_TEST_DB_URL"])
-    monkeypatch.setenv("RAG_DB_URL", os.environ["RAG_TEST_DB_URL"])
-    created = []
-
-    async def migrate(schema, dimensions):
-        created.append(schema)
-        environment = {
-            **os.environ,
-            "LIQUIBASE_COMMAND_URL": f"jdbc:postgresql://localhost:5432/{url.database}",
-            "LIQUIBASE_COMMAND_USERNAME": url.username,
-            "LIQUIBASE_COMMAND_PASSWORD": url.password,
-            "RAG_DB_SCHEMA": schema,
-            "RAG_EMBEDDING_DIMENSIONS": str(dimensions),
-        }
-        return await asyncio.to_thread(
-            subprocess.run,
-            [str(SCRIPTS_DIR / "migrate-external.sh"), f"container:{container}"],
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-
-    yield migrate
-    connection = await asyncpg.connect(
-        url.set(drivername="postgresql").render_as_string(hide_password=False)
-    )
-    try:
-        for schema in created:
-            await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-    finally:
-        await connection.close()
-
-
-async def should_keep_the_vectors_of_two_schemas_apart(migrate_schema, monkeypatch):
-    suffix = uuid4().hex
-    schemas = {f"rag_a_{suffix}": 768, f"rag_b_{suffix}": 256}
-    # The second round proves that migrating again changes nothing.
-    for schema, dimensions in [*schemas.items(), *schemas.items()]:
-        result = await migrate_schema(schema, dimensions)
-        assert result.returncode == 0, result.stderr
-
-    for schema, dimensions in schemas.items():
-        monkeypatch.setenv("RAG_DB_SCHEMA", schema)
-        monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", str(dimensions))
-        engine = database._get_async_engine()
-        try:
-            async with engine.connect() as connection:
-                await database.require_embedding_schema(connection)
-                current = await connection.scalar(text("SELECT current_schema()"))
-                assert current == schema
-                # The vector type and its operators come from public.
-                distance = await connection.scalar(
-                    text("SELECT '[1,0]'::vector <=> '[1,0]'::vector")
-                )
-                assert distance == pytest.approx(0)
-                # A schema that was never migrated is not replaced by another one.
-                monkeypatch.setenv("RAG_DB_SCHEMA", f"missing_{suffix}")
-                with pytest.raises(ConfigurationError, match="migrate-external"):
-                    await database.require_embedding_schema(connection)
-        finally:
-            await engine.dispose()
-
-
-async def should_refuse_a_schema_name_that_could_carry_sql(migrate_schema):
-    result = await migrate_schema("rag; DROP SCHEMA public", 768)
-
-    assert result.returncode != 0
-    assert "RAG_DB_SCHEMA" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert await embedding_type(connection) == "vector(768)"
+    assert await connection.fetchval("SELECT count(*) FROM rag_documents") == kept
+    assert await connection.fetchval("SELECT count(*) FROM rag_chunks") == 2 * kept
+    if kept:
+        assert await connection.fetchval(
+            "SELECT embedding <=> $1::vector FROM rag_chunks WHERE chunk_index = 1",
+            vector,
+        ) == pytest.approx(0)
