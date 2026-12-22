@@ -1,0 +1,30 @@
+meta {
+  name: 02 Index gr20.md
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/rag/index
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(../fixtures/gr20.md) @contentType(text/markdown)
+  title: GR20 Randonnée
+  force: true
+}
+
+script:post-response {
+  bru.setVar("documentId", res.getBody().document_id);
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the document has chunks", function () {
+    expect(res.getBody().chunk_count).to.be.above(0);
+  });
+}

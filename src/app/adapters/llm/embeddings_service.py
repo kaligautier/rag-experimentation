@@ -2,14 +2,22 @@
 
 import asyncio
 import math
+from http import HTTPStatus
 from typing import Sequence
 
+import aiohttp
 from google import genai
-from google.genai import types
+from google.auth import exceptions as auth_exceptions
+from google.genai import errors, types
 
 from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
-from app.utils.error import ConfigurationError, EmbeddingError
+from app.utils.error import (
+    ConfigurationError,
+    EmbeddingError,
+    EmbeddingTimeoutError,
+    EmbeddingUnavailableError,
+)
 
 
 class EmbeddingsClient(EmbeddingsServicePort):
@@ -37,21 +45,49 @@ class EmbeddingsClient(EmbeddingsServicePort):
             )
         return self._client
 
+    async def _request(
+        self, text: str, task_type: str, dimensions: int
+    ) -> types.EmbedContentResponse:
+        """Call Vertex AI and type the failures that a later call may not meet.
+
+        Any other failure (permission, unknown model) is raised unchanged.
+        """
+        try:
+            return await self._get_client().aio.models.embed_content(
+                model=settings.rag.EMBEDDING_MODEL,
+                contents=text,
+                config=types.EmbedContentConfig(
+                    task_type=task_type,
+                    output_dimensionality=dimensions,
+                    auto_truncate=False,
+                ),
+            )
+        except errors.APIError as error:
+            details = {"upstream_status": error.code}
+            match error.code:
+                case HTTPStatus.REQUEST_TIMEOUT | HTTPStatus.GATEWAY_TIMEOUT:
+                    raise EmbeddingTimeoutError(details=details) from error
+                case HTTPStatus.TOO_MANY_REQUESTS | HTTPStatus.SERVICE_UNAVAILABLE:
+                    raise EmbeddingUnavailableError(details=details) from error
+            raise
+        # Before the connection errors: aiohttp's own timeout is both.
+        except TimeoutError as error:
+            raise EmbeddingTimeoutError() from error
+        except (
+            aiohttp.ClientConnectionError,
+            auth_exceptions.TransportError,
+        ) as error:
+            raise EmbeddingUnavailableError(
+                details={"reason": type(error).__name__}
+            ) from error
+
     async def _embed(
         self, text: str, task_type: str, dimensions: int | None = None
     ) -> list[float]:
         dimensions = (
             settings.rag.EMBEDDING_DIMENSIONS if dimensions is None else dimensions
         )
-        response = await self._get_client().aio.models.embed_content(
-            model=settings.rag.EMBEDDING_MODEL,
-            contents=text,
-            config=types.EmbedContentConfig(
-                task_type=task_type,
-                output_dimensionality=dimensions,
-                auto_truncate=False,
-            ),
-        )
+        response = await self._request(text, task_type, dimensions)
         if not response.embeddings or len(response.embeddings) != 1:
             raise EmbeddingError("Gemini must return exactly one embedding per text")
         embedding = response.embeddings[0]

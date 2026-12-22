@@ -6,6 +6,8 @@ from app.utils.error import (
     DocumentNotFoundError,
     EmbeddingError,
     EmbeddingSchemaMismatchError,
+    EmbeddingTimeoutError,
+    EmbeddingUnavailableError,
     EmptyDocumentError,
     ErrorCode,
     UnsafeStoragePathError,
@@ -22,6 +24,8 @@ from app.utils.error import (
         (EmptyDocumentError(), ErrorCode.EMPTY_DOCUMENT, 400),
         (DocumentNotFoundError(), ErrorCode.DOCUMENT_NOT_FOUND, 404),
         (EmbeddingError(), ErrorCode.EMBEDDING_ERROR, 502),
+        (EmbeddingUnavailableError(), ErrorCode.EMBEDDING_UNAVAILABLE, 503),
+        (EmbeddingTimeoutError(), ErrorCode.EMBEDDING_TIMEOUT, 504),
         (EmbeddingSchemaMismatchError(), ErrorCode.EMBEDDING_SCHEMA_MISMATCH, 503),
     ],
 )

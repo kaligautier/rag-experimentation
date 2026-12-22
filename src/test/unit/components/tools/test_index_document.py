@@ -24,7 +24,7 @@ async def should_index_json_markdown_and_enforce_utf8_byte_limit(
     storage = LocalFileStorageAdapter(str(tmp_path))
     monkeypatch.setattr(tool_module, "get_session", AsyncMock(return_value=session))
     monkeypatch.setattr(tool_module, "RagRepository", lambda _: repository)
-    monkeypatch.setattr(tool_module, "EmbeddingsClient", lambda: embeddings)
+    monkeypatch.setattr(tool_module, "get_embeddings_client", lambda: embeddings)
     monkeypatch.setattr(
         "app.services.rag.indexation_service.get_storage", lambda: storage
     )

@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Local RAG (GR20)",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config.settings import settings
 from app.services.rag.interrogation_service import InterrogationService
 from app.services.rag.models import SearchHit, SearchParameters
+from app.utils.error import EmbeddingSchemaMismatchError
 
 
 @pytest.mark.parametrize(
@@ -45,12 +46,18 @@ async def should_forward_query_embedding_and_search_options(
             self, text: str, dimensions: int | None = None
         ) -> list[float]:
             assert text == query
+            # The pooled connection is released during the call.
+            session.rollback.assert_awaited_once()
             assert dimensions == options.get(
                 "embedding_dimensions", settings.rag.EMBEDDING_DIMENSIONS
             )
             return embedding
 
     class RepositoryStub:
+        async def find_other_embedding_model(self, model: str) -> str | None:
+            assert model == settings.rag.EMBEDDING_MODEL
+            return None
+
         async def search(
             self, parameters: SearchParameters, query_embedding: Sequence[float]
         ) -> list[SearchHit]:
@@ -73,6 +80,23 @@ async def should_forward_query_embedding_and_search_options(
     results = await service.search(query, **options)
 
     assert results == [hit]
+
+
+async def should_refuse_to_search_the_vectors_of_another_model():
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
+    embeddings, repository = AsyncMock(), AsyncMock()
+    repository.find_other_embedding_model.return_value = "previous-model"
+    service = InterrogationService(embeddings, repository, session)
+
+    with pytest.raises(EmbeddingSchemaMismatchError) as error:
+        await service.search("What is the return policy?")
+
+    assert error.value.details == {
+        "stored": "previous-model",
+        "expected": settings.rag.EMBEDDING_MODEL,
+    }
+    embeddings.embed_query.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

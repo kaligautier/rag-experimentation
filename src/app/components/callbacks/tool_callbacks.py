@@ -43,7 +43,8 @@ def log_before_tool(
         None: Proceed with tool execution
         Dict: Skip execution and return this dict as result
     """
-    logger.info(f"Tool '{tool.name}' called with args: {args}")
+    # Names only: the values hold the user's questions and documents.
+    logger.info("Tool '%s' called with arguments: %s", tool.name, ", ".join(args))
     return None  # Proceed with execution
 
 

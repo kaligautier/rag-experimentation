@@ -23,6 +23,7 @@ import logging
 from google.adk import Workflow
 from google.adk.agents import LlmAgent
 
+from app.adapters.llm.agent_model import create_agent_model
 from app.components.callbacks.after_agent import log_agent_end
 from app.components.callbacks.before_agent import log_agent_start
 from app.components.callbacks.tool_callbacks import log_after_tool, log_before_tool
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 assistant_agent = LlmAgent(
     name=settings.AGENT_NAME,
-    model=settings.MODEL,
+    model=create_agent_model(),
     mode="single_turn",
     description=SINGLE_AGENT_DESCRIPTION,
     instruction=SINGLE_AGENT_INSTRUCTION,

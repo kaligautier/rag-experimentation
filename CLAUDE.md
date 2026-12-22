@@ -99,11 +99,11 @@ just run     # Run Docker container
              ↓
 ┌─────────────────────────────────────┐
 │  Domain Layer                       │  components/agents/, config/constants.py
-│  (Agent definitions, business rules)│  Depends on: Nothing (pure domain)
+│  (Agent definitions, business rules)│  Depends on: adapters/llm (the agent's model)
 └─────────────────────────────────────┘
              ↓
 ┌─────────────────────────────────────┐
-│  Infrastructure Layer               │  config/settings.py, utils/
+│  Infrastructure Layer               │  adapters/, config/settings.py, utils/
 │  (Logging, error handling, config)  │  Depends on: Nothing (supports all)
 └─────────────────────────────────────┘
 ```
@@ -213,12 +213,13 @@ DEBUG=false
 
 ### Settings Usage
 ```python
+from app.adapters.llm.agent_model import create_agent_model
 from app.config.settings import settings
 
 # Access settings anywhere
 agent = LlmAgent(
     name=settings.AGENT_NAME,
-    model=settings.MODEL,
+    model=create_agent_model(),  # MODEL, or LITELLM_MODEL when it is set
 )
 ```
 
@@ -238,8 +239,21 @@ for evaluation prerequisites and commands.
   `gemini-4-hydrogen` by default and is configured separately by
   `MODEL`.
 - `RAG_EMBEDDING_LOCATION` optionally overrides `GOOGLE_CLOUD_LOCATION`.
-- `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.
-  One text per request, bounded concurrency, no silent truncation or local fallback.
+- `RAG_EMBEDDING_PROVIDER=litellm` selects `LiteLLMEmbeddingsClient` instead of
+  Vertex: it posts to the `/embeddings` endpoint of the LiteLLM proxy at
+  `LITELLM_API_BASE`, with the model's prefixes (`RAG_EMBEDDING_QUERY_PREFIX`,
+  `RAG_EMBEDDING_DOCUMENT_PREFIX`), and maps the proxy's failures to typed errors
+  (503, 504, 502, 500). Get the client with `get_embeddings_client()` from
+  `app.adapters.llm`, never by class.
+- `LITELLM_MODEL` replaces `MODEL` with a LiteLLM model: on a proxy or server
+  (`LITELLM_API_BASE`, `LITELLM_API_KEY`) or a Vertex open model such as Gemma 4.
+  Agents take their model from `create_agent_model()`, never from `settings.MODEL`.
+  This repository starts no model. See README, "LiteLLM, Gemma 4 and other models".
+- Vertex: `RETRIEVAL_DOCUMENT` is used for chunks, `RETRIEVAL_QUERY` for questions.
+  One text per request, bounded concurrency, truncation refused.
+- LiteLLM: `RAG_EMBEDDING_BATCH_SIZE` texts per request, prefixes instead of task
+  types. Indexing is refused when the server silently truncates: see README.
+- Neither provider falls back to another one.
 - Run `just migrate` before startup. Liquibase owns the schema and applies the
   configured `RAG_EMBEDDING_DIMENSIONS`; the ADK/FastAPI lifespan only checks it.
   A missing schema stops startup. An incompatible vector width blocks embeddings
@@ -251,7 +265,9 @@ for evaluation prerequisites and commands.
   Heading-only nodes are omitted; ancestors are retained in `metadata.header_path`.
 - `IndexationService` embeds the ancestor context plus source content, then stores
   the unmodified section content, heading metadata and vector.
-- Successive identical uploads are deduplicated by hash. `force=true` on the REST
+- Successive identical uploads are deduplicated by hash, unless the embedding
+  provider, model or document prefix changed (`embedding_space.py`). A search is
+  refused (503) while a document records another model. `force=true` on the REST
   upload regenerates chunks while keeping the document ID.
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
   `top_k`, an optional positive threshold, and document metadata `country_code`.
@@ -310,9 +326,11 @@ EMPTY_DOCUMENT = 1007         # 400
 DOCUMENT_NOT_FOUND = 1008     # 404
 DOCUMENT_NOT_INDEXED = 1009   # 409
 
-# 3xxx: External dependency errors (502)
-TOOL_EXECUTION_ERROR = 3001
-EMBEDDING_ERROR = 3002
+# 3xxx: External dependency errors
+TOOL_EXECUTION_ERROR = 3001   # 502
+EMBEDDING_ERROR = 3002        # 502
+EMBEDDING_UNAVAILABLE = 3003  # 503
+EMBEDDING_TIMEOUT = 3004      # 504
 
 # 5xxx: Storage errors
 EMBEDDING_SCHEMA_MISMATCH = 5001  # 503
@@ -459,7 +477,7 @@ def my_callback(callback_context: CallbackContext):
 3. Export variable matching folder name:
    ```python
    # components/agents/my_agent/agent.py
-   my_agent = LlmAgent(name="my_agent", tools=[...])
+   my_agent = LlmAgent(name="my_agent", model=create_agent_model(), tools=[...])
    ```
 4. ADK will auto-detect the new agent
 

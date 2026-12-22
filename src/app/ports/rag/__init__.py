@@ -64,6 +64,11 @@ class RagRepositoryPort(ABC):
         pass
 
     @abstractmethod
+    async def find_other_embedding_model(self, model: str) -> str | None:
+        """Name a model, other than this one, that indexed documents were built with."""
+        pass
+
+    @abstractmethod
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]
     ) -> list[SearchHit]:
@@ -84,6 +89,11 @@ class EmbeddingsServicePort(ABC):
         self, text: str, dimensions: int | None = None
     ) -> list[float]:
         """Embed a query."""
+        pass
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Release the provider's network resources."""
         pass
 
 
