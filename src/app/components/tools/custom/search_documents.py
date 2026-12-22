@@ -22,10 +22,10 @@ async def search_documents(
     embedding_dimensions: int | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
-    """Search documents in the RAG system.
+    """Search the indexed documents. Call it before answering a question about facts.
 
     Args:
-        query: Search query text
+        query: What to look for, as a question or key words
         top_k: Number of results to return
         similarity_threshold: Minimum similarity score
         hierarchical: Include parent context when a majority of children match
