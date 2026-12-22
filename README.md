@@ -19,6 +19,9 @@ just migrate
 just api 8000
 ```
 
+These steps use Gemini on Vertex AI. For models served on your machine, follow
+[Local RAG](docs/LOCAL_MODELS.md) instead.
+
 The existing API listens on http://127.0.0.1:8000. RAG models, ports, typed errors
 and settings are defined in `src/app/services/rag/models.py`, `src/app/ports/rag`,
 `src/app/utils/error.py` and `src/app/config/settings.py`. Dependencies and the
@@ -26,6 +29,9 @@ lockfile are updated together. The optional local PostgreSQL container uses
 127.0.0.1:15433 (`docker compose up -d postgres`).
 
 ## LiteLLM, Gemma 4 and other models
+
+**To run everything on your machine with Gemma 4 and EmbeddingGemma 2, follow the
+[step-by-step guide](docs/LOCAL_MODELS.md).** This section is the reference.
 
 By default the agent uses Gemini and the embeddings use `gemini-embedding-001`,
 both on Vertex AI. This repository does not start any model: it is a client.
