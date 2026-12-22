@@ -340,6 +340,18 @@ async def should_reject_oversized_rest_and_adk_uploads_before_writes(
     assert await repository.get_document_by_hash(sha256(content).hexdigest()) is None
 
 
+async def should_apply_the_configured_top_k_to_the_api_and_the_tool(
+    searchable_chunks, rag_client, monkeypatch
+):
+    monkeypatch.setenv("RAG_TOP_K", "2")
+
+    response = await rag_client.post("/rag/search", json={"query": "return policy"})
+    result = await search_tool("return policy")
+
+    assert response.json()["result_count"] == 2
+    assert result["result_count"] == 2
+
+
 async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
     searchable_chunks, rag_runtime, monkeypatch
 ):

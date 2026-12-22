@@ -82,6 +82,15 @@ async def should_forward_query_embedding_and_search_options(
     assert results == [hit]
 
 
+def should_take_the_default_search_parameters_from_the_settings(monkeypatch):
+    monkeypatch.setenv("RAG_TOP_K", "2")
+    monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "0.9")
+
+    parameters = SearchParameters(query="query")
+
+    assert (parameters.top_k, parameters.similarity_threshold) == (2, 0.9)
+
+
 async def should_refuse_to_search_the_vectors_of_another_model():
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"

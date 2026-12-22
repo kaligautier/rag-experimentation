@@ -72,7 +72,7 @@ machine, use the host `host.docker.internal` with Docker Desktop, or
 `just migrate-external host` on Linux.
 
 Both commands can be run again: they apply only what is missing. They also convert a
-database made for another embedding model, and **delete its documents**: see
+table whose vectors have another width, and **delete the documents it holds**: see
 [Database](RAG.md#database).
 
 ## 4. Start, index and ask

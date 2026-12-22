@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.config.settings import settings
+
 
 def naive_utcnow() -> datetime:
     """Return the current UTC time without tzinfo, as ``datetime.utcnow`` did.
@@ -117,13 +119,17 @@ class SearchParameters(BaseModel):
 
     query: str = Field(min_length=1, description="Search query text")
     top_k: int = Field(
-        default=5, ge=1, le=100, description="Number of results to return"
+        default_factory=lambda: settings.rag.TOP_K,
+        ge=1,
+        le=100,
+        description="Number of results to return; RAG_TOP_K by default",
     )
     similarity_threshold: float = Field(
-        default=0.0,
+        default_factory=lambda: settings.rag.SIMILARITY_THRESHOLD,
         ge=0.0,
         le=1.0,
-        description="Minimum cosine similarity threshold (0.0 = no filter)",
+        description="Minimum cosine similarity (0.0 = no filter); "
+        "RAG_SIMILARITY_THRESHOLD by default",
     )
     country_code: Optional[str] = Field(
         default=None,

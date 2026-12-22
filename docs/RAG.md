@@ -75,5 +75,7 @@ Neither the errors nor the logs quote the embedded texts or the key.
 - Markdown only, and source files on the local disk only.
 - Chunk sizes are counted with LlamaIndex's tokenizer, not Gemma's, and leave out the
   titles added to each chunk.
+- The agent answers each message on its own and does not see the earlier ones: write
+  complete questions.
 - The database and the source files are not one transaction. A failed request restores
   both, but a crash in the middle can leave them different.

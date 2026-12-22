@@ -81,10 +81,9 @@ pre-commit: format lint typecheck test
 build:
     cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
 
-# Run the Docker container with the settings of .env. From the container, this machine is host.docker.internal, not 127.0.0.1
+# Run the Docker container with every LITELLM_ and RAG_ setting. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
 run:
-    cd {{ source_directory() }} && docker run -p 8000:8000 \
-        -e LITELLM_API_BASE -e LITELLM_API_KEY -e LITELLM_MODEL \
-        -e RAG_DB_URL \
+    docker run -p 8000:8000 \
+        $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
         adk-agent-template:latest local

@@ -9,7 +9,7 @@ from google.adk.tools.function_tool import FunctionTool
 from app.components.tools.custom._errors import tool_error_result
 from app.services.calculator_service import Operation, calculator_client
 from app.services.time_service import time_client
-from app.utils.error import ToolExecutionError
+from app.utils.error import InvalidInputError
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +40,7 @@ def calculate(
         return calculator_client.calculate(Operation(operation), a, b)
     except ValueError as e:
         # Returned, not raised: the agent can correct its call or explain the error.
-        error = ToolExecutionError(
-            message=str(e), details={"operation": name, "a": a, "b": b}
-        )
+        error = InvalidInputError(str(e), details={"operation": name, "a": a, "b": b})
         return tool_error_result(error, "Calculation", logger)
 
 

@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 
 async def search_documents(
     query: str,
-    top_k: int = 5,
-    similarity_threshold: float = 0.0,
+    top_k: int | None = None,
+    similarity_threshold: float | None = None,
     hierarchical: bool = True,
     embedding_dimensions: int | None = None,
     tool_context: ToolContext | None = None,
@@ -26,8 +26,8 @@ async def search_documents(
 
     Args:
         query: What to look for, as a question or key words
-        top_k: Number of results to return
-        similarity_threshold: Minimum similarity score
+        top_k: Number of results to return; leave it out for the configured number
+        similarity_threshold: Minimum similarity score; leave it out as well
         hierarchical: Include parent context when a majority of children match
         embedding_dimensions: MRL prefix size; defaults to the stored dimension
         tool_context: ADK tool context
@@ -72,9 +72,6 @@ async def search_documents(
                         str(chunk_id) for chunk_id in hit.matched_chunk_ids
                     ],
                     "score_type": hit.score_type,
-                    "content_preview": hit.chunk_content[:200] + "..."
-                    if len(hit.chunk_content) > 200
-                    else hit.chunk_content,
                 }
                 for hit in hits
             ]

@@ -47,7 +47,7 @@ class TestCalculateTool:
         result = calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
 
         assert result["status"] == "error"
-        assert result["error_code"] == "TOOL_EXECUTION_ERROR"
+        assert result["error_code"] == "INVALID_INPUT"
         assert result["error"] == (
             "Operation 'divide' failed: Division by zero is not allowed"
         )

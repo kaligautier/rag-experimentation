@@ -89,10 +89,14 @@ class RagSettings(BaseSettings):
     # Retrieval configuration
     TOP_K: int = Field(
         default=5,
+        ge=1,
+        le=100,
         description="Number of top results to return in search",
     )
     SIMILARITY_THRESHOLD: float = Field(
         default=0.0,
+        ge=0.0,
+        le=1.0,
         description="Minimum cosine similarity threshold (0.0 = disabled)",
     )
     MAX_PARENT_TOKENS: int = Field(

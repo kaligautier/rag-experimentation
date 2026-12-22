@@ -91,6 +91,8 @@ env = [
     "LITELLM_API_KEY=",
     "LITELLM_MODEL=openai/gemma-4-12b",
     "RAG_EMBEDDING_MODEL=embeddinggemma-2",
+    "RAG_TOP_K=5",
+    "RAG_SIMILARITY_THRESHOLD=0",
 ]
 
 [dependency-groups]
