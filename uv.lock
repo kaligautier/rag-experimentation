@@ -28,9 +28,11 @@ name = "adk-agent-template"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "asyncpg" },
     { name = "dotenv" },
     { name = "google-adk" },
+    { name = "google-auth" },
     { name = "google-genai" },
     { name = "gunicorn" },
     { name = "httpx" },
@@ -58,14 +60,16 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.0" },
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "dotenv", specifier = ">=0.9.9" },
     { name = "google-adk", specifier = ">=2.17.1,<2.18.0" },
+    { name = "google-auth", specifier = ">=2.50.0" },
     { name = "google-genai", specifier = ">=2.16.0,<3.0.0" },
     { name = "gunicorn", specifier = ">=23.0.0" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "litellm", specifier = ">=1.75.0" },
+    { name = "litellm", specifier = ">=1.114.1,<1.115" },
     { name = "llama-index-core", specifier = ">=0.14.0" },
     { name = "pgvector", specifier = ">=0.3.0" },
     { name = "pydantic", specifier = ">=2.11.4" },

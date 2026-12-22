@@ -19,6 +19,13 @@ cannot bring a vulnerable one back:
 | `httpcore2` | 2.10.0 | PYSEC-2026-3844 | LiteLLM, through `huggingface-hub` |
 | `httpx2` | 2.12.0 | PYSEC-2026-3846, PYSEC-2026-3848, PYSEC-2026-3849 | LiteLLM, through `huggingface-hub` |
 
+`litellm` is a direct dependency with a narrow range, `>=1.114.1,<1.115`. The
+1.107.0 release was compromised, so a new minor version is reviewed before the
+range moves: `uv lock --upgrade` alone must not bring it. The range is above the
+one google-adk 2.17.1 declares for its optional LiteLLM extra
+(`>=1.84,<1.106.3`), which this project does not install; the unit tests build the
+ADK connector with the locked version.
+
 `idna>=3.18` is listed with them: the patched `httpx2` requires it, and without
 it the resolver keeps the locked `idna` and falls back to an older
 `huggingface-hub` instead of upgrading `httpx2`.
