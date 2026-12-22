@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
+from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import get_async_session
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import validate_storage_filename
@@ -48,7 +48,7 @@ async def index_document(
             details={"limit_bytes": max_upload_bytes},
         )
 
-    embeddings_client = EmbeddingsClient()
+    embeddings_client = get_embeddings_client()
     repository = RagRepository(session)
     indexation_service = IndexationService(embeddings_client, repository, session)
 
@@ -85,7 +85,7 @@ async def search_documents(
     session: RagSession,
 ):
     """Search documents using vector similarity."""
-    embeddings_client = EmbeddingsClient()
+    embeddings_client = get_embeddings_client()
     repository = RagRepository(session)
     interrogation_service = InterrogationService(embeddings_client, repository, session)
 
@@ -196,7 +196,7 @@ async def get_document(document_id: UUID, session: RagSession):
 async def delete_document(document_id: UUID, session: RagSession):
     """Delete a document."""
     repository = RagRepository(session)
-    service = IndexationService(EmbeddingsClient(), repository, session)
+    service = IndexationService(get_embeddings_client(), repository, session)
     async with service.deleting_document(document_id):
         await session.commit()
 

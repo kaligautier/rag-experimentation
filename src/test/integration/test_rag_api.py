@@ -104,6 +104,53 @@ async def rag_client(rag_runtime):
         yield client
 
 
+async def upload_and_search(client):
+    upload = await client.post(
+        "/rag/index",
+        data={"title": "Model change"},
+        files={"file": ("test.md", b"# Test\nBody", "text/markdown")},
+    )
+    return upload, await client.post("/rag/search", json={"query": "Body"})
+
+
+async def should_hold_no_connection_while_embedding(
+    rag_runtime, rag_client, monkeypatch
+):
+    stats, _, _ = rag_runtime
+    active_while_embedding = []
+
+    async def embed_query(self, query, dimensions=None):
+        active_while_embedding.append(stats["active"])
+        return vector(2.0, 0.0)[:dimensions]
+
+    async def embed_documents(self, texts):
+        active_while_embedding.append(stats["active"])
+        return [vector(2.0, 0.0) for _ in texts]
+
+    monkeypatch.setattr(EmbeddingsClient, "embed_query", embed_query)
+    monkeypatch.setattr(EmbeddingsClient, "embed_documents", embed_documents)
+
+    responses = await upload_and_search(rag_client)
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert active_while_embedding == [0, 0]
+
+
+async def should_repair_by_upload_a_search_blocked_by_a_model_change(
+    rag_client, monkeypatch
+):
+    await upload_and_search(rag_client)
+    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "next-model")
+
+    blocked = await rag_client.post("/rag/search", json={"query": "Body"})
+    upload, search = await upload_and_search(rag_client)
+
+    assert blocked.status_code == 503
+    assert blocked.json()["details"]["expected"] == "next-model"
+    assert upload.json()["created"] is False
+    assert search.status_code == 200
+
+
 async def should_release_http_sessions_on_success_and_errors(
     searchable_chunks, rag_runtime, rag_client
 ):

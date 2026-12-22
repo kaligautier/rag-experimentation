@@ -1,0 +1,25 @@
+meta {
+  name: 01 Open a session
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/apps/root/users/bruno/sessions/{{sessionId}}
+  body: json
+  auth: none
+}
+
+body:json {
+  {}
+}
+
+script:pre-request {
+  bru.setVar("sessionId", "bruno-" + Date.now());
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}

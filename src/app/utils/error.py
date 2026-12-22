@@ -21,6 +21,8 @@ class ErrorCode(Enum):
     # External dependency errors (3xxx)
     TOOL_EXECUTION_ERROR = 3001
     EMBEDDING_ERROR = 3002
+    EMBEDDING_UNAVAILABLE = 3003
+    EMBEDDING_TIMEOUT = 3004
 
     # Storage errors (5xxx)
     EMBEDDING_SCHEMA_MISMATCH = 5001
@@ -39,6 +41,8 @@ HTTP_STATUS_CODES = {
     ErrorCode.DOCUMENT_NOT_INDEXED: 409,
     ErrorCode.TOOL_EXECUTION_ERROR: 502,
     ErrorCode.EMBEDDING_ERROR: 502,
+    ErrorCode.EMBEDDING_UNAVAILABLE: 503,
+    ErrorCode.EMBEDDING_TIMEOUT: 504,
     ErrorCode.EMBEDDING_SCHEMA_MISMATCH: 503,
 }
 
@@ -58,6 +62,8 @@ ERROR_MESSAGES = {
     ),
     ErrorCode.TOOL_EXECUTION_ERROR: "Tool execution failed",
     ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
+    ErrorCode.EMBEDDING_UNAVAILABLE: "Embedding provider is unavailable; retry later",
+    ErrorCode.EMBEDDING_TIMEOUT: "Embedding provider did not answer in time",
     ErrorCode.EMBEDDING_SCHEMA_MISMATCH: (
         "Stored vectors must be migrated before embedding operations can run"
     ),
@@ -214,6 +220,28 @@ class EmbeddingError(AppError, ValueError):
     def __init__(self, message: str | None = None, details: dict | None = None):
         super().__init__(
             error_code=ErrorCode.EMBEDDING_ERROR,
+            message=message,
+            details=details,
+        )
+
+
+class EmbeddingUnavailableError(AppError):
+    """The embedding provider cannot be reached or is overloaded; a retry may work."""
+
+    def __init__(self, message: str | None = None, details: dict | None = None):
+        super().__init__(
+            error_code=ErrorCode.EMBEDDING_UNAVAILABLE,
+            message=message,
+            details=details,
+        )
+
+
+class EmbeddingTimeoutError(AppError):
+    """The embedding provider did not answer within the request timeout."""
+
+    def __init__(self, message: str | None = None, details: dict | None = None):
+        super().__init__(
+            error_code=ErrorCode.EMBEDDING_TIMEOUT,
             message=message,
             details=details,
         )

@@ -4,7 +4,7 @@ import logging
 
 from google.adk.tools import ToolContext
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
+from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import get_session
 from app.adapters.persistence.rag_repository import RagRepository
 from app.components.tools.custom._errors import tool_error_result
@@ -36,10 +36,10 @@ async def search_documents(
         Dictionary with search results
     """
     try:
-        logger.info(f"Searching documents with query: {query}")
+        logger.info("Searching documents with a query of %d characters", len(query))
 
         # Initialize services
-        embeddings_client = EmbeddingsClient()
+        embeddings_client = get_embeddings_client()
         async with await get_session() as session:
             repository = RagRepository(session)
             interrogation_service = InterrogationService(

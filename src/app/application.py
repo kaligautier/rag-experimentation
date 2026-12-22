@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.adk.cli.fast_api import get_fast_api_app
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
+from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import close_db, init_db
 from app.config.settings import settings
 from app.routes import rag
@@ -24,7 +24,7 @@ async def rag_lifespan(app: FastAPI):
         yield
     finally:
         try:
-            await EmbeddingsClient().close()
+            await get_embeddings_client().close()
         finally:
             await close_db()
 

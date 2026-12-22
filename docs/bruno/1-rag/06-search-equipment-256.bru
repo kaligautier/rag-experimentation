@@ -1,0 +1,33 @@
+meta {
+  name: 06 Search the equipment (MRL, 256 dimensions)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "What equipment should I bring?",
+    "top_k": 3,
+    "embedding_dimensions": 256
+  }
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("one of the first two results holds the answer", function () {
+    const results = res.getBody().results;
+    expect(results.length).to.be.above(0);
+    expect(results.slice(0, 2).map((r) => r.content).join(" ")).to.match(/40-50L/);
+  });
+  test("search ran at 256 dimensions", function () {
+    expect(res.getBody().embedding_dimensions).to.equal(256);
+  });
+}

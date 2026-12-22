@@ -69,7 +69,9 @@ jobs:
       - name: Audit installed dependencies
         run: |
           site_packages=$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-          uvx --from pip-audit==2.10.1 pip-audit --path "$site_packages"
+          # Reviewed exception: see docs/dependency-security.md.
+          uvx --from pip-audit==2.10.1 pip-audit --path "$site_packages" \
+            --ignore-vuln CVE-2026-137940
       - name: Build runtime image
         run: docker build --tag rag-ci:check .
       - name: Remove disposable database

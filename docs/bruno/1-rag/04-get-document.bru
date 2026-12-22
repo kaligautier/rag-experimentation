@@ -1,0 +1,17 @@
+meta {
+  name: 04 Get the document
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/rag/documents/{{documentId}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}

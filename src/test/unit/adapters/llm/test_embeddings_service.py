@@ -4,10 +4,13 @@ import asyncio
 import math
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
+from google.auth import exceptions as auth_exceptions
 from google.genai import errors, types
 
 from app.adapters.llm import embeddings_service
+from app.utils.error import EmbeddingTimeoutError, EmbeddingUnavailableError
 
 DIMENSIONS = 768
 
@@ -248,6 +251,31 @@ async def should_propagate_google_embedding_errors_without_local_fallback(
             await client.embed_documents(["Restricted document"])
 
     assert raised.value is google_error
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (errors.ClientError(408, {}), EmbeddingTimeoutError),
+        (errors.ClientError(429, {}), EmbeddingUnavailableError),
+        (errors.ServerError(503, {}), EmbeddingUnavailableError),
+        (errors.ServerError(504, {}), EmbeddingTimeoutError),
+        (TimeoutError(), EmbeddingTimeoutError),
+        (aiohttp.ServerTimeoutError(), EmbeddingTimeoutError),
+        (aiohttp.ClientConnectionError(), EmbeddingUnavailableError),
+        (auth_exceptions.TransportError(), EmbeddingUnavailableError),
+    ],
+)
+async def should_type_the_failures_a_later_call_may_not_meet(
+    gemini_sdk, failure, expected
+):
+    sdk, _ = gemini_sdk
+    sdk.errors["Question"] = failure
+
+    with pytest.raises(expected) as raised:
+        await embeddings_service.EmbeddingsClient().embed_query("Question")
+
+    assert raised.value.__cause__ is failure
 
 
 async def should_close_both_gemini_clients_and_clear_the_cached_client(gemini_sdk):
