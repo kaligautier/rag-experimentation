@@ -6,7 +6,6 @@ import pytest
 
 from app.components.tools.custom.example_tool import calculate, get_current_time
 from app.services.calculator_service import Operation
-from app.utils.error import ToolExecutionError
 
 
 class TestCalculateTool:
@@ -42,22 +41,23 @@ class TestCalculateTool:
         assert result["operation"] == "divide"
         assert result["result"] == 5
 
-    def should_raise_tool_execution_error_on_division_by_zero(self, mock_tool_context):
-        """Test calculate tool wraps ValueError as ToolExecutionError."""
-        with pytest.raises(ToolExecutionError) as exc_info:
-            calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
+    def should_return_an_error_the_agent_can_read_on_division_by_zero(
+        self, mock_tool_context
+    ):
+        result = calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
 
-        assert exc_info.value.error_code.name == "TOOL_EXECUTION_ERROR"
-        assert "divide" in exc_info.value.details.get("operation", "").lower()
+        assert result["status"] == "error"
+        assert result["error_code"] == "INVALID_INPUT"
+        assert result["error"] == (
+            "Operation 'divide' failed: Division by zero is not allowed"
+        )
+        assert result["details"] == {"operation": "divide", "a": 10, "b": 0}
 
-    def should_include_operation_details_in_error(self, mock_tool_context):
-        """Test error details include operation parameters."""
-        with pytest.raises(ToolExecutionError) as exc_info:
-            calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
-
-        details = exc_info.value.details
-        assert details["a"] == 10
-        assert details["b"] == 0
+    def should_describe_the_operations_by_the_values_it_accepts(self):
+        """Models copy the names they read in the description."""
+        for operation in Operation:
+            assert f'"{operation.value}"' in calculate.__doc__
+        assert "Operation." not in calculate.__doc__
 
     def should_accept_string_operation_and_convert_to_enum(self, mock_tool_context):
         """Test calculate accepts string operation."""
@@ -97,32 +97,32 @@ class TestCalculateTool:
                 args={"operation": "add", "a": 1, "b": 2},
                 tool_context=mock_tool_context,
             )
-            with pytest.raises(ToolExecutionError) as exc_info:
-                await calculate_tool.run_async(
-                    args={"operation": "divide", "a": 1, "b": 0},
-                    tool_context=mock_tool_context,
-                )
+            error = await calculate_tool.run_async(
+                args={"operation": "divide", "a": 1, "b": 0},
+                tool_context=mock_tool_context,
+            )
 
         assert result["result"] == 3
-        assert type(exc_info.value.details["operation"]) is str
-        assert exc_info.value.details["operation"] == "divide"
+        assert type(error["details"]["operation"]) is str
+        assert error["details"]["operation"] == "divide"
         assert [
             record.getMessage()
             for record in caplog.records
             if record.name == "app.components.tools.custom.example_tool"
+            and record.levelno == logging.INFO
         ] == ["Calculate tool called: add(1, 2)", "Calculate tool called: divide(1, 0)"]
 
     async def should_reject_an_operation_that_does_not_exist(self, mock_tool_context):
         from app.components.tools.custom.example_tool import calculate_tool
 
         # ADK cannot convert it and passes the string the model sent.
-        with pytest.raises(ToolExecutionError) as exc_info:
-            await calculate_tool.run_async(
-                args={"operation": "modulo", "a": 1, "b": 2},
-                tool_context=mock_tool_context,
-            )
+        result = await calculate_tool.run_async(
+            args={"operation": "modulo", "a": 1, "b": 2},
+            tool_context=mock_tool_context,
+        )
 
-        assert exc_info.value.details == {"operation": "modulo", "a": 1, "b": 2}
+        assert result["status"] == "error"
+        assert result["details"] == {"operation": "modulo", "a": 1, "b": 2}
 
 
 class TestGetCurrentTimeTool:

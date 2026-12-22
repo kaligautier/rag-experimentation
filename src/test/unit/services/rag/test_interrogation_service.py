@@ -23,7 +23,7 @@ from app.utils.error import EmbeddingSchemaMismatchError
             0.75,
             "FR",
         ),
-        ({"embedding_dimensions": 768}, 5, 0.0, None),
+        ({"embedding_dimensions": 256}, 5, 0.0, None),
     ],
 )
 async def should_forward_query_embedding_and_search_options(
@@ -82,6 +82,15 @@ async def should_forward_query_embedding_and_search_options(
     assert results == [hit]
 
 
+def should_take_the_default_search_parameters_from_the_settings(monkeypatch):
+    monkeypatch.setenv("RAG_TOP_K", "2")
+    monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "0.9")
+
+    parameters = SearchParameters(query="query")
+
+    assert (parameters.top_k, parameters.similarity_threshold) == (2, 0.9)
+
+
 async def should_refuse_to_search_the_vectors_of_another_model():
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
@@ -103,7 +112,7 @@ async def should_refuse_to_search_the_vectors_of_another_model():
     ("dimensions", "message"),
     [
         (0, "greater than or equal to 128"),
-        (3073, "cannot exceed stored embedding dimension"),
+        (769, "cannot exceed stored embedding dimension"),
     ],
 )
 async def should_reject_invalid_search_dimensions(dimensions, message):

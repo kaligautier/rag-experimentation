@@ -115,7 +115,7 @@ class InterrogationService:
         other = await self.repository.find_other_embedding_model(model)
         if other is not None:
             raise EmbeddingSchemaMismatchError(
-                f"Some documents were embedded with {other}, not {model}. Upload them "
-                "again, delete them, or use a separate database for each model.",
+                f"Some documents were embedded with {other}, not {model}. "
+                "Upload them again or delete them.",
                 details={"stored": other, "expected": model},
             )

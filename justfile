@@ -24,7 +24,7 @@ install: _check-uv
 migrate:
     cd {{ source_directory() }} && docker compose run --rm liquibase
 
-# Apply Liquibase migrations to any PostgreSQL: LIQUIBASE_COMMAND_URL, _USERNAME and _PASSWORD come from the environment. For a database on this machine, see the README
+# Apply Liquibase migrations to any PostgreSQL: LIQUIBASE_COMMAND_URL, _USERNAME and _PASSWORD come from the environment. For a database on this machine, see docs/SETUP.md
 [group('setup')]
 migrate-external network="bridge":
     #!/usr/bin/env bash
@@ -36,8 +36,7 @@ migrate-external network="bridge":
     docker run --rm --network "{{ network }}" \
         -e LIQUIBASE_COMMAND_URL -e LIQUIBASE_COMMAND_USERNAME -e LIQUIBASE_COMMAND_PASSWORD \
         -v "{{ source_directory() }}/src/liquibase:/liquibase/changelog:ro" -w /liquibase/changelog \
-        liquibase/liquibase:4.33 --changelog-file=db.changelog-master.yaml update \
-        -Drag.embedding.dimensions="${RAG_EMBEDDING_DIMENSIONS:-3072}"
+        liquibase/liquibase:4.33 --changelog-file=db.changelog-master.yaml update
 
 # Launch agent as API server
 [group('run')]
@@ -82,11 +81,9 @@ pre-commit: format lint typecheck test
 build:
     cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
 
-# Run Docker container with environment variables from .env
+# Run the Docker container with every LITELLM_ and RAG_ setting. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
 run:
-    cd {{ source_directory() }} && docker run -p 8000:8000 \
-        -e GOOGLE_GENAI_USE_VERTEXAI="${GOOGLE_GENAI_USE_VERTEXAI}" \
-        -e GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT}" \
-        -e GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION}" \
+    docker run -p 8000:8000 \
+        $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
         adk-agent-template:latest local

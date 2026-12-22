@@ -20,7 +20,7 @@ def should_grade_with_an_independently_configured_model(monkeypatch, override):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4]))
     metric = import_module("eval.rag.correctness.correctness")
     monkeypatch.delenv("EVAL_MODEL", raising=False)
-    monkeypatch.setenv("MODEL", "agent-under-test")
+    monkeypatch.setenv("LITELLM_MODEL", "openai/agent-under-test")
     if override:
         monkeypatch.setenv("EVAL_MODEL", override)
     config = Settings(_env_file=None)
@@ -36,7 +36,7 @@ def should_grade_with_an_independently_configured_model(monkeypatch, override):
     assert client.models.generate_content.call_args.kwargs["model"] == (
         override or "gemini-3.1-pro-preview"
     )
-    assert config.MODEL == "agent-under-test"
+    assert config.LITELLM_MODEL == "openai/agent-under-test"
 
 
 @pytest.fixture

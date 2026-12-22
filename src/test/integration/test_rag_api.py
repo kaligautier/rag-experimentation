@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.adapters.llm.embeddings_service import EmbeddingsClient
+from app.adapters.llm.litellm_embeddings_service import LiteLLMEmbeddingsClient
 from app.adapters.persistence import database
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
@@ -80,8 +80,8 @@ def rag_runtime(repository, monkeypatch):
         "_async_session_factory",
         async_sessionmaker(engine, expire_on_commit=False),
     )
-    monkeypatch.setattr(EmbeddingsClient, "embed_query", embed_query)
-    monkeypatch.setattr(EmbeddingsClient, "embed_documents", embed_documents)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_query", embed_query)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_documents", embed_documents)
     monkeypatch.setattr(indexation_service, "get_storage", lambda: storage)
     event.listen(engine.sync_engine, "checkout", checkout)
     event.listen(engine.sync_engine, "checkin", checkin)
@@ -127,8 +127,8 @@ async def should_hold_no_connection_while_embedding(
         active_while_embedding.append(stats["active"])
         return [vector(2.0, 0.0) for _ in texts]
 
-    monkeypatch.setattr(EmbeddingsClient, "embed_query", embed_query)
-    monkeypatch.setattr(EmbeddingsClient, "embed_documents", embed_documents)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_query", embed_query)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_documents", embed_documents)
 
     responses = await upload_and_search(rag_client)
 
@@ -194,16 +194,16 @@ async def should_release_http_sessions_on_success_and_errors(
             "query": "return policy",
             "top_k": 10,
             "country_code": "GB",
-            "embedding_dimensions": 768,
+            "embedding_dimensions": 256,
         },
     )
 
     assert response.status_code == 200
-    assert response.json()["embedding_dimensions"] == 768
+    assert response.json()["embedding_dimensions"] == 256
     assert response.json()["results"][0]["chunk_id"] == str(
         searchable_chunks["british"].id
     )
-    assert embedded_queries[-1] == ("return policy", 768)
+    assert embedded_queries[-1] == ("return policy", 256)
     assert stats["checkouts"] > previous_checkouts
     assert stats["active"] == 0
     previous_checkouts = stats["checkouts"]
@@ -273,7 +273,7 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "top_k": -1}),
         ("POST", "/rag/search", {"query": "returns", "top_k": 101}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 127}),
-        ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 3073}),
+        ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
     ],
@@ -338,6 +338,18 @@ async def should_reject_oversized_rest_and_adk_uploads_before_writes(
     assert "maximum upload size" in tool_result["error"]
     assert storage.objects == {}
     assert await repository.get_document_by_hash(sha256(content).hexdigest()) is None
+
+
+async def should_apply_the_configured_top_k_to_the_api_and_the_tool(
+    searchable_chunks, rag_client, monkeypatch
+):
+    monkeypatch.setenv("RAG_TOP_K", "2")
+
+    response = await rag_client.post("/rag/search", json={"query": "return policy"})
+    result = await search_tool("return policy")
+
+    assert response.json()["result_count"] == 2
+    assert result["result_count"] == 2
 
 
 async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
@@ -530,10 +542,10 @@ async def should_allow_browsing_legacy_chunks_while_blocking_embedding_operation
         "_async_session_factory",
         async_sessionmaker(engine, expire_on_commit=False),
     )
-    embed_query = AsyncMock(side_effect=AssertionError("Must not call Gemini"))
-    embed_documents = AsyncMock(side_effect=AssertionError("Must not call Gemini"))
-    monkeypatch.setattr(EmbeddingsClient, "embed_query", embed_query)
-    monkeypatch.setattr(EmbeddingsClient, "embed_documents", embed_documents)
+    embed_query = AsyncMock(side_effect=AssertionError("Must not embed"))
+    embed_documents = AsyncMock(side_effect=AssertionError("Must not embed"))
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_query", embed_query)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_documents", embed_documents)
 
     app = FastAPI(lifespan=rag_lifespan)
     app.include_router(rag.router)
@@ -562,14 +574,14 @@ async def should_allow_browsing_legacy_chunks_while_blocking_embedding_operation
             )
             for response in (search, upload):
                 assert response.status_code == 503
-                assert "Migrate stored vectors" in response.json()["message"]
+                assert "Liquibase migrations" in response.json()["message"]
 
         for result in (
             await search_tool("Equipment"),
             await index_tool("test.md", "# Test\nBody", mime_type="text/markdown"),
         ):
             assert result["status"] == "error"
-            assert "Migrate stored vectors" in result["error"]
+            assert "Liquibase migrations" in result["error"]
 
     embed_query.assert_not_awaited()
     embed_documents.assert_not_awaited()

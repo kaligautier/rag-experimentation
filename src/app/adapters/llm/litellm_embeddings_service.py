@@ -72,8 +72,8 @@ TRUNCATION_MESSAGE = (
 SAME_TEXT_TOLERANCE = 1e-3
 INVALID_NORM_MESSAGE = "LiteLLM returned an embedding without a valid norm"
 DIMENSIONS_MISMATCH_MESSAGE = (
-    "The embedding model does not return RAG_EMBEDDING_DIMENSIONS values; set it to "
-    "the model's output size"
+    "RAG_EMBEDDING_MODEL does not return the 768 values of EmbeddingGemma 2; check "
+    "which model the proxy serves under that name"
 )
 
 
@@ -334,7 +334,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
             texts: The chunks, sent RAG_EMBEDDING_BATCH_SIZE per request.
 
         Returns:
-            One unit vector of RAG_EMBEDDING_DIMENSIONS values per chunk.
+            One unit vector of EMBEDDING_DIMENSIONS values per chunk.
 
         Raises:
             EmbeddingUnavailableError: The proxy is unreachable, or still overloaded
@@ -359,7 +359,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         Args:
             text: The question.
             dimensions: Size of the vector when the search uses fewer dimensions
-                than RAG_EMBEDDING_DIMENSIONS.
+                than the stored vectors.
 
         Returns:
             One unit vector.

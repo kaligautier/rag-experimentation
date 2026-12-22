@@ -30,15 +30,15 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
     )
     if vector_type is None:
         raise ConfigurationError(
-            "RAG schema not found. Apply the Liquibase migrations with `just migrate`.",
+            "RAG schema not found. Apply the Liquibase migrations with `just migrate`, "
+            "or `just migrate-external` for another database.",
             details={"tables": ["rag_documents", "rag_chunks"]},
         )
     expected_type = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
     if vector_type != expected_type:
         raise EmbeddingSchemaMismatchError(
             f"RAG schema uses {vector_type}, expected {expected_type}. "
-            "Migrate stored vectors to the configured embedding dimension "
-            "before retrying.",
+            "Apply the Liquibase migrations, then index the documents again.",
             details={"stored": vector_type, "expected": expected_type},
         )
 

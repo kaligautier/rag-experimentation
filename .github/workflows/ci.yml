@@ -20,8 +20,6 @@ jobs:
       PYTHONPATH: src
       # NLTK refuses multiply-linked corpus files; uv defaults to hardlinks on Linux.
       UV_LINK_MODE: copy
-      GOOGLE_CLOUD_PROJECT: test-project
-      GOOGLE_GENAI_USE_VERTEXAI: 'true'
       RAG_TEST_LIQUIBASE_CONTAINER: rag-ci-db
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
