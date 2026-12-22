@@ -9,12 +9,14 @@ Error messages name the setting to fix. Neither they nor the logs quote the
 embedded texts, which the proxy's own messages can contain (AIP-193).
 """
 
+import asyncio
 import itertools
 import logging
 import math
 import time
 from http import HTTPStatus
 from typing import Sequence
+from urllib.request import proxy_bypass
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -34,18 +36,37 @@ logger = logging.getLogger(__name__)
 EMBEDDINGS_PATH = "/embeddings"
 # A model the proxy has just loaded can take a while to answer its first request.
 REQUEST_TIMEOUT_SECONDS = 60.0
+# Without a Retry-After header, the waits add up to 62 seconds: enough to outlast
+# a limit counted per minute.
+MAX_ATTEMPTS = 6
+MAX_RETRY_DELAY_SECONDS = 60.0
 
-KEY_REJECTED_MESSAGE = "LiteLLM rejected the application's key; check LITELLM_API_KEY"
-REQUEST_REFUSED_MESSAGE = (
-    "LiteLLM refused the embedding request; check LITELLM_API_BASE and "
+ACCESS_REFUSED_MESSAGE = (
+    "LiteLLM refused access; check LITELLM_API_KEY and that it may use "
     "RAG_EMBEDDING_MODEL"
 )
+REQUEST_REFUSED_MESSAGE = (
+    "LiteLLM refused the embedding request; check LITELLM_API_BASE, "
+    "RAG_EMBEDDING_MODEL, RAG_EMBEDDING_BATCH_SIZE and that the text fits the model "
+    "(RAG_CHUNK_SIZE for documents)"
+)
+INVALID_REQUEST_MESSAGE = (
+    "The request to LiteLLM is not valid HTTP; check LITELLM_API_KEY and "
+    "LITELLM_API_BASE"
+)
 UPSTREAM_FAILED_MESSAGE = "LiteLLM failed to embed the texts"
-COUNT_MISMATCH_MESSAGE = "LiteLLM must return exactly one embedding per text"
+COUNT_MISMATCH_MESSAGE = (
+    "LiteLLM must return exactly one embedding per text; set "
+    "RAG_EMBEDDING_BATCH_SIZE=1 if the model takes one text per request"
+)
+TRUNCATION_MESSAGE = (
+    "The embedding server cuts texts of RAG_CHUNK_SIZE tokens without an error; lower "
+    "the setting, or turn truncation off where the model is served"
+)
 INVALID_NORM_MESSAGE = "LiteLLM returned an embedding without a valid norm"
-TOO_FEW_DIMENSIONS_MESSAGE = (
-    "The embedding model returns fewer dimensions than RAG_EMBEDDING_DIMENSIONS; "
-    "lower the setting to the model's output size"
+DIMENSIONS_MISMATCH_MESSAGE = (
+    "The embedding model does not return RAG_EMBEDDING_DIMENSIONS values; set it to "
+    "the model's output size"
 )
 
 
@@ -67,13 +88,15 @@ def _request_failure(error: httpx.HTTPError) -> AppError:
     """Classify a failed request by what its caller can do about it."""
     match error:
         case httpx.TimeoutException():
-            return EmbeddingTimeoutError()
+            return EmbeddingTimeoutError(
+                details={"timeout_seconds": REQUEST_TIMEOUT_SECONDS}
+            )
         case httpx.HTTPStatusError():
             return _status_failure(error.response.status_code)
         case httpx.TransportError():
-            return EmbeddingUnavailableError()
+            return EmbeddingUnavailableError(details={"reason": type(error).__name__})
         case _:
-            return EmbeddingError()
+            return EmbeddingError(details={"reason": type(error).__name__})
 
 
 def _status_failure(status: int) -> AppError:
@@ -85,11 +108,44 @@ def _status_failure(status: int) -> AppError:
         case HTTPStatus.TOO_MANY_REQUESTS | HTTPStatus.SERVICE_UNAVAILABLE:
             return EmbeddingUnavailableError(details=details)
         case HTTPStatus.UNAUTHORIZED | HTTPStatus.FORBIDDEN:
-            return ConfigurationError(KEY_REJECTED_MESSAGE, details=details)
+            return ConfigurationError(ACCESS_REFUSED_MESSAGE, details=details)
     if status < HTTPStatus.INTERNAL_SERVER_ERROR:
-        # The request was built from the settings, so they are what to fix.
+        # An unknown model and a text that is too long are both a 400: name both.
         return ConfigurationError(REQUEST_REFUSED_MESSAGE, details=details)
     return EmbeddingError(UPSTREAM_FAILED_MESSAGE, details=details)
+
+
+def _retry_delay(error: EmbeddingUnavailableError, attempt: int) -> float | None:
+    """Seconds before the next attempt, or None when the failure must be reported.
+
+    Only a proxy that answers 429 or 503 is worth waiting for: one that cannot be
+    reached is reported at once.
+    """
+    if attempt >= MAX_ATTEMPTS or not isinstance(
+        error.__cause__, httpx.HTTPStatusError
+    ):
+        return None
+    try:
+        delay = float(error.__cause__.response.headers.get("retry-after", ""))
+    except ValueError:  # Absent, or an HTTP date.
+        delay = 2.0**attempt
+    return delay if 0 <= delay <= MAX_RETRY_DELAY_SECONDS else None
+
+
+def _direct_mounts(address: str) -> dict[str, None] | None:
+    """Reach the address directly when the system's proxy exceptions list it.
+
+    httpx reads the system proxy but not the exceptions of macOS, which LiteLLM
+    honours for the agent. The key would go to the wrong server.
+    """
+    return {address: None} if proxy_bypass(httpx.URL(address).host) else None
+
+
+def _truncation_probe(size: int) -> list[str]:
+    """Two texts of about `size` tokens that differ only in their last twentieth."""
+    tail = max(size // 20, 1)
+    head = ["trail"] * (size - tail)
+    return [" ".join(head + [word] * tail) for word in ("mountain", "invoice")]
 
 
 def _unit_vector(values: list[float], dimensions: int) -> list[float]:
@@ -98,16 +154,11 @@ def _unit_vector(values: list[float], dimensions: int) -> list[float]:
     Models trained with Matryoshka Representation Learning put the meaning in
     the first dimensions, so the start of their vector is itself an embedding.
     """
-    if len(values) < dimensions:
-        raise ConfigurationError(
-            TOO_FEW_DIMENSIONS_MESSAGE,
-            details={"requested": dimensions, "returned": len(values)},
-        )
     values = values[:dimensions]
     norm = math.hypot(*values)
     # A NaN or an infinite value makes the norm non-finite as well.
     if norm == 0 or not math.isfinite(norm):
-        raise EmbeddingError(INVALID_NORM_MESSAGE)
+        raise EmbeddingError(INVALID_NORM_MESSAGE, details={"dimensions": dimensions})
     return [value / norm for value in values]
 
 
@@ -120,6 +171,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
 
     _instance: "LiteLLMEmbeddingsClient | None" = None
     _client: httpx.AsyncClient | None = None
+    _truncation_checked = False
 
     def __new__(cls) -> "LiteLLMEmbeddingsClient":
         """Reuse connections without opening one until the first request."""
@@ -134,6 +186,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
             self._client = httpx.AsyncClient(
                 base_url=settings.LITELLM_API_BASE,
                 timeout=REQUEST_TIMEOUT_SECONDS,
+                mounts=_direct_mounts(settings.LITELLM_API_BASE),
                 headers=(
                     {"Authorization": f"Bearer {key.get_secret_value()}"} if key else {}
                 ),
@@ -149,16 +202,36 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
                 EMBEDDINGS_PATH, json={"model": model, "input": inputs}
             )
             response.raise_for_status()
+        except httpx.LocalProtocolError:
+            # Its message quotes the refused header: keep the key out of the logs.
+            raise ConfigurationError(INVALID_REQUEST_MESSAGE) from None
         except httpx.HTTPError as error:
             raise _request_failure(error) from error
         try:
             embeddings = _EmbeddingsResponse.model_validate_json(response.content).data
         except ValidationError as error:
-            raise EmbeddingError() from error
-        if len(embeddings) != len(inputs):
-            raise EmbeddingError(COUNT_MISMATCH_MESSAGE)
-        # The index of each embedding is the position of its input in the request.
+            raise EmbeddingError(
+                details={"validation_errors": error.error_count()}
+            ) from error
+        # The index of each embedding is the position of its input in the request. A
+        # repeated index would give a text the vector of another one.
         embeddings.sort(key=lambda embedding: embedding.index)
+        if [embedding.index for embedding in embeddings] != list(range(len(inputs))):
+            raise EmbeddingError(
+                COUNT_MISMATCH_MESSAGE,
+                details={"requested": len(inputs), "returned": len(embeddings)},
+            )
+        # Only a search may use the start of a vector: a stored one is never cut.
+        expected = settings.rag.EMBEDDING_DIMENSIONS
+        for embedding in embeddings:
+            if len(embedding.embedding) != expected:
+                raise ConfigurationError(
+                    DIMENSIONS_MISMATCH_MESSAGE,
+                    details={
+                        "requested": expected,
+                        "returned": len(embedding.embedding),
+                    },
+                )
         return [
             _unit_vector(embedding.embedding, dimensions) for embedding in embeddings
         ]
@@ -192,6 +265,51 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         )
         return vectors
 
+    async def _embed_batch(self, batch: Sequence[str]) -> list[list[float]]:
+        """Embed one batch, waiting for a proxy that limits or refuses the load.
+
+        Nothing is stored before the last batch, so giving up on the first 429
+        would lose the whole document.
+        """
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await self._embed(
+                    batch,
+                    settings.rag.EMBEDDING_DOCUMENT_PREFIX,
+                    settings.rag.EMBEDDING_DIMENSIONS,
+                )
+            except EmbeddingUnavailableError as error:
+                delay = _retry_delay(error, attempt)
+                if delay is None:
+                    raise
+            logger.info("LiteLLM is overloaded; next attempt in %.0f s", delay)
+            await asyncio.sleep(delay)
+
+    async def _require_whole_texts(self) -> None:
+        """Refuse to index on a server that silently drops the end of a chunk.
+
+        Some servers cut a long text and answer 200: the end of the chunk is then
+        never found. Two long texts that differ only at the end get the same vector
+        there. Checked once per process, before the first document.
+        """
+        if self._truncation_checked:
+            return
+        size = settings.rag.CHUNK_SIZE
+        vectors: list[list[float]] = []
+        for batch in itertools.batched(
+            _truncation_probe(size), settings.rag.EMBEDDING_BATCH_SIZE
+        ):
+            vectors += await self._embed_batch(batch)
+        # The tolerance absorbs the rounding of two computations of one text.
+        if all(
+            math.isclose(first, second, abs_tol=1e-5)
+            for first, second in zip(*vectors, strict=True)
+        ):
+            raise ConfigurationError(TRUNCATION_MESSAGE, details={"chunk_size": size})
+        self._truncation_checked = True
+
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """Embed chunks with the document prefix, in the order given.
 
@@ -202,19 +320,18 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
             One unit vector of RAG_EMBEDDING_DIMENSIONS values per chunk.
 
         Raises:
-            EmbeddingUnavailableError: The proxy is unreachable or overloaded.
+            EmbeddingUnavailableError: The proxy is unreachable, or still overloaded
+                after the last attempt.
             EmbeddingTimeoutError: The proxy did not answer in time.
             EmbeddingError: The proxy failed or its answer cannot be used.
             ConfigurationError: The proxy refused the configured key, address,
-                model or dimensions.
+                model or dimensions, or cuts texts of RAG_CHUNK_SIZE tokens.
         """
         embeddings: list[list[float]] = []
+        if texts:
+            await self._require_whole_texts()
         for batch in itertools.batched(texts, settings.rag.EMBEDDING_BATCH_SIZE):
-            embeddings += await self._embed(
-                batch,
-                settings.rag.EMBEDDING_DOCUMENT_PREFIX,
-                settings.rag.EMBEDDING_DIMENSIONS,
-            )
+            embeddings += await self._embed_batch(batch)
         return embeddings
 
     async def embed_query(

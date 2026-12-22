@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import traceback
 from types import SimpleNamespace
 
 import httpx
@@ -37,6 +38,7 @@ def fake_settings(**overrides) -> SimpleNamespace:
             EMBEDDING_MODEL="embeddinggemma-2",
             EMBEDDING_DIMENSIONS=MODEL_DIMENSIONS,
             EMBEDDING_BATCH_SIZE=2,
+            CHUNK_SIZE=40,
             EMBEDDING_QUERY_PREFIX="query: ",
             EMBEDDING_DOCUMENT_PREFIX="document: ",
         ),
@@ -51,6 +53,11 @@ class FakeProxy:
         self.connections = 0
         self.vectors: dict[str, list] = {}
         self.status = 200
+        # Answered one by one before `status`.
+        self.statuses: list[int] = []
+        self.headers: dict[str, str] = {}
+        self.options: dict = {}
+        self.waits: list[float] = []
         self.failure: httpx.HTTPError | None = None
         self.content: bytes | None = None
         self.arrange = lambda data: data
@@ -64,9 +71,12 @@ class FakeProxy:
         if self.failure is not None:
             raise self.failure
         inputs = json.loads(request.content)["input"]
-        if self.status != 200:
+        status = self.statuses.pop(0) if self.statuses else self.status
+        if status != 200:
             # A real proxy can quote the input in its error message.
-            return httpx.Response(self.status, json={"error": {"message": inputs}})
+            return httpx.Response(
+                status, headers=self.headers, json={"error": {"message": inputs}}
+            )
         if self.content is not None:
             return httpx.Response(200, content=self.content)
         data = [
@@ -89,11 +99,21 @@ def proxy(monkeypatch):
 
     def connect(**kwargs):
         proxy.connections += 1
+        proxy.options = kwargs
         return real_client(transport=httpx.MockTransport(proxy.handle), **kwargs)
 
+    async def sleep(seconds):
+        proxy.waits.append(seconds)
+
     monkeypatch.setattr(litellm_embeddings_service.httpx, "AsyncClient", connect)
+    monkeypatch.setattr(
+        litellm_embeddings_service, "asyncio", SimpleNamespace(sleep=sleep)
+    )
+    monkeypatch.setattr(litellm_embeddings_service, "proxy_bypass", lambda host: False)
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "_instance", None)
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "_client", None)
+    # Its own tests turn this check back on.
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", True)
     monkeypatch.setattr(
         litellm_embeddings_service,
         "settings",
@@ -133,6 +153,22 @@ async def should_send_no_credentials_to_a_proxy_without_a_key(
     await client.embed_query("Question")
 
     assert "authorization" not in proxy.requests[0].headers
+
+
+@pytest.mark.parametrize(
+    ("excepted_host", "mounts"),
+    [("proxy.test", {"http://proxy.test/v1": None}), ("other.test", None)],
+)
+async def should_honour_the_exceptions_of_the_system_proxy(
+    proxy, client, monkeypatch, excepted_host, mounts
+):
+    monkeypatch.setattr(
+        litellm_embeddings_service, "proxy_bypass", lambda host: host == excepted_host
+    )
+
+    await client.embed_query("Question")
+
+    assert proxy.options["mounts"] == mounts
 
 
 async def should_send_the_prefixed_question_and_return_a_unit_vector(proxy, client):
@@ -180,18 +216,19 @@ async def should_keep_a_unit_prefix_when_fewer_dimensions_are_requested(proxy, c
     assert result == pytest.approx([0.6, 0.8])
 
 
-async def should_blame_the_settings_when_the_model_has_too_few_dimensions(
-    proxy, client
+@pytest.mark.parametrize("returned", [MODEL_DIMENSIONS - 1, MODEL_DIMENSIONS + 1])
+async def should_blame_the_settings_when_the_model_has_another_size(
+    proxy, client, returned
 ):
-    proxy.vectors["query: narrow"] = [1.0] * (MODEL_DIMENSIONS - 1)
+    proxy.vectors["document: text"] = [1.0] * returned
 
     with pytest.raises(ConfigurationError) as error:
-        await client.embed_query("narrow")
+        await client.embed_documents(["text"])
 
-    assert error.value.message == litellm_embeddings_service.TOO_FEW_DIMENSIONS_MESSAGE
+    assert error.value.message == litellm_embeddings_service.DIMENSIONS_MISMATCH_MESSAGE
     assert error.value.details == {
         "requested": MODEL_DIMENSIONS,
-        "returned": MODEL_DIMENSIONS - 1,
+        "returned": returned,
     }
 
 
@@ -238,6 +275,104 @@ async def should_reject_a_response_that_skips_a_text(proxy, client):
         await client.embed_documents(["first", "second"])
 
     assert error.value.message == litellm_embeddings_service.COUNT_MISMATCH_MESSAGE
+    assert error.value.details == {"requested": 2, "returned": 1}
+
+
+async def should_reject_a_response_that_repeats_an_index(proxy, client):
+    proxy.arrange = lambda data: [item | {"index": 0} for item in data]
+
+    with pytest.raises(EmbeddingError) as error:
+        await client.embed_documents(["first", "second"])
+
+    assert error.value.message == litellm_embeddings_service.COUNT_MISMATCH_MESSAGE
+
+
+async def should_wait_as_long_as_the_proxy_asks_and_keep_the_document(proxy, client):
+    proxy.statuses = [200, 429]
+    proxy.headers = {"Retry-After": "7"}
+
+    results = await client.embed_documents(["first", "second", "third"])
+
+    assert len(results) == 3
+    assert proxy.waits == [7.0]
+    assert [len(body["input"]) for body in proxy.bodies] == [2, 1, 1]
+
+
+async def should_give_up_on_a_proxy_that_stays_overloaded(proxy, client):
+    proxy.status = 503
+
+    with pytest.raises(EmbeddingUnavailableError):
+        await client.embed_documents(["first"])
+
+    assert proxy.waits == [2.0, 4.0, 8.0, 16.0, 32.0]
+    assert len(proxy.requests) == litellm_embeddings_service.MAX_ATTEMPTS
+
+
+async def should_not_wait_longer_than_a_caller_would(proxy, client):
+    proxy.status = 429
+    proxy.headers = {"Retry-After": "3600"}
+
+    with pytest.raises(EmbeddingUnavailableError):
+        await client.embed_documents(["first"])
+
+    assert proxy.waits == []
+
+
+async def should_report_an_unreachable_proxy_without_waiting(proxy, client):
+    proxy.failure = httpx.ConnectError("connection refused")
+
+    with pytest.raises(EmbeddingUnavailableError):
+        await client.embed_documents(["first"])
+
+    assert proxy.waits == []
+
+
+async def should_not_keep_a_question_waiting(proxy, client):
+    proxy.status = 429
+
+    with pytest.raises(EmbeddingUnavailableError):
+        await client.embed_query("Question")
+
+    assert proxy.waits == []
+
+
+async def should_refuse_to_index_when_the_server_cuts_long_texts(
+    proxy, client, monkeypatch
+):
+    """The fake proxy gives both texts of the check the same vector."""
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+
+    with pytest.raises(ConfigurationError) as error:
+        await client.embed_documents(["first"])
+
+    assert error.value.message == litellm_embeddings_service.TRUNCATION_MESSAGE
+    assert error.value.details == {"chunk_size": 40}
+    assert len(proxy.requests) == 1
+
+
+async def should_check_once_that_long_texts_are_embedded_whole(
+    proxy, client, monkeypatch
+):
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+    probe = litellm_embeddings_service._truncation_probe(40)
+    for position, text in enumerate(probe):
+        assert len(text.split()) == 40
+        proxy.vectors[f"document: {text}"] = axis(position)
+
+    await client.embed_documents(["first"])
+    await client.embed_documents(["second"])
+
+    assert [len(body["input"]) for body in proxy.bodies] == [2, 1, 1]
+
+
+async def should_keep_a_refused_header_out_of_the_traceback(proxy, client):
+    proxy.failure = httpx.LocalProtocolError("Illegal header value b'Bearer test-key'")
+
+    with pytest.raises(ConfigurationError) as error:
+        await client.embed_query("Question")
+
+    assert error.value.message == litellm_embeddings_service.INVALID_REQUEST_MESSAGE
+    assert "test-key" not in "".join(traceback.format_exception(error.value))
 
 
 @pytest.mark.parametrize(
@@ -271,7 +406,7 @@ async def should_translate_a_proxy_error_into_the_status_owed_to_the_caller(
 @pytest.mark.parametrize(
     ("upstream_status", "message"),
     [
-        (401, litellm_embeddings_service.KEY_REJECTED_MESSAGE),
+        (401, litellm_embeddings_service.ACCESS_REFUSED_MESSAGE),
         (404, litellm_embeddings_service.REQUEST_REFUSED_MESSAGE),
         (500, litellm_embeddings_service.UPSTREAM_FAILED_MESSAGE),
     ],

@@ -1,5 +1,6 @@
 """Unit tests for tool-level callbacks."""
 
+import logging
 from unittest.mock import MagicMock
 
 from app.components.callbacks.tool_callbacks import log_after_tool, log_before_tool
@@ -50,6 +51,17 @@ class TestLogBeforeTool:
         result = log_before_tool(tool, args, tool_context)
 
         assert result is None
+
+    def should_log_the_argument_names_without_their_values(self, caplog):
+        """The values hold the user's questions and documents."""
+        tool = MagicMock()
+        tool.name = "search_documents"
+
+        with caplog.at_level(logging.INFO, logger=log_before_tool.__module__):
+            log_before_tool(tool, {"query": "confidential question"}, MagicMock())
+
+        assert "query" in caplog.text
+        assert "confidential question" not in caplog.text
 
 
 class TestLogAfterTool:

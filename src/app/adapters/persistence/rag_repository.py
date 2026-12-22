@@ -171,6 +171,21 @@ class RagRepository(RagRepositoryPort):
         )
         return [self._chunk_to_model(entity) for entity in entities]
 
+    async def find_other_embedding_model(self, model: str) -> str | None:
+        """Name a model, other than this one, that indexed documents were built with.
+
+        Documents that record no model are left out: SQL compares NULL to nothing.
+        """
+        stored = RagDocumentEntity.doc_metadata["embedding_model"].astext
+        return await self.session.scalar(
+            select(stored)
+            .where(
+                RagDocumentEntity.status == DocumentStatus.INDEXED.value,
+                stored != model,
+            )
+            .limit(1)
+        )
+
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]
     ) -> list[SearchHit]:

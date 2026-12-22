@@ -75,19 +75,80 @@ def should_start_litellm_embeddings_with_a_proxy(monkeypatch):
     assert configured.rag.EMBEDDING_PROVIDER == "litellm"
 
 
-def should_refuse_a_proxy_address_without_a_scheme():
-    from app.config.settings import LITELLM_API_BASE_SCHEME_MESSAGE, Settings
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.1:4000/v1", "http://127.0.0.1:4000v1", "http://", "ftp://proxy.test/v1"],
+)
+def should_refuse_a_proxy_address_no_client_can_call(address):
+    from app.config.settings import LITELLM_API_BASE_MESSAGE, Settings
 
-    with pytest.raises(ValidationError, match=LITELLM_API_BASE_SCHEME_MESSAGE):
-        Settings(LITELLM_API_BASE="127.0.0.1:4000/v1")
+    with pytest.raises(ValidationError, match=LITELLM_API_BASE_MESSAGE):
+        Settings(LITELLM_API_BASE=address)
 
 
-def should_drop_the_trailing_slash_of_the_proxy_address():
+@pytest.mark.parametrize("ending", ["", "/", "\n"])
+def should_normalize_the_end_of_the_proxy_address(ending):
     from app.config.settings import Settings
 
-    configured = Settings(LITELLM_API_BASE="http://127.0.0.1:4000/v1/")
+    configured = Settings(LITELLM_API_BASE=f"http://127.0.0.1:4000/v1{ending}")
 
     assert configured.LITELLM_API_BASE == "http://127.0.0.1:4000/v1"
+
+
+def should_drop_the_whitespace_around_the_litellm_key():
+    from app.config.settings import Settings
+
+    configured = Settings(LITELLM_API_KEY=" test-key\r\n")
+
+    assert configured.LITELLM_API_KEY.get_secret_value() == "test-key"
+
+
+@pytest.mark.parametrize("key", ["test\nkey", "test-key-" + chr(233)])
+def should_refuse_a_litellm_key_that_no_header_can_hold(key):
+    from app.config.settings import LITELLM_API_KEY_MESSAGE, Settings
+
+    with pytest.raises(ValidationError, match=LITELLM_API_KEY_MESSAGE) as error:
+        Settings(LITELLM_API_KEY=key)
+
+    assert key not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"LITELLM_MODEL": "openai/local"},
+        {"LITELLM_MODEL": "ollama/gemma4", "LITELLM_API_KEY": "test-key"},
+    ],
+)
+def should_refuse_a_litellm_agent_whose_address_is_missing(agent):
+    from app.config.settings import LITELLM_MODEL_ADDRESS_MESSAGE, Settings
+
+    with pytest.raises(ValidationError, match=LITELLM_MODEL_ADDRESS_MESSAGE):
+        Settings(LITELLM_API_BASE="", **agent)
+
+
+def should_refuse_a_region_that_litellm_would_replace_with_global():
+    from app.config.settings import VERTEX_GLOBAL_ONLY_MESSAGE, Settings
+
+    model = "vertex_ai/google/gemma-4-26b-a4b-it-maas"
+
+    with pytest.raises(ValidationError, match=VERTEX_GLOBAL_ONLY_MESSAGE):
+        Settings(LITELLM_MODEL=model, GOOGLE_CLOUD_LOCATION="europe-west1")
+    assert Settings(LITELLM_MODEL=model, GOOGLE_CLOUD_LOCATION="global")
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"LITELLM_MODEL": "ollama/gemma4"},
+        {"LITELLM_MODEL": "vertex_ai/google/gemma-4", "LITELLM_API_KEY": "test-key"},
+        {"LITELLM_MODEL": "openai/local", "LITELLM_API_BASE": "http://proxy.test/v1"},
+    ],
+)
+def should_accept_a_litellm_agent_with_a_known_destination(agent):
+    from app.config.settings import Settings
+
+    assert Settings(**agent).LITELLM_MODEL == agent["LITELLM_MODEL"]
 
 
 def should_report_invalid_settings_without_echoing_their_values(monkeypatch):

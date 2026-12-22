@@ -10,7 +10,7 @@ from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
 from app.services.rag.models import SearchHit, SearchParameters
-from app.utils.error import InvalidInputError
+from app.utils.error import EmbeddingSchemaMismatchError, InvalidInputError
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ class InterrogationService:
         embedding_dimensions: int | None = None,
     ) -> list[SearchHit]:
         """Search documents using vector similarity.
+
+        The session must have no pending changes: its read-only transaction ends
+        before the embedding call, so that it does not hold a pooled connection.
 
         Args:
             query: Search query text
@@ -82,6 +85,8 @@ class InterrogationService:
 
         # Embed query
         await require_embedding_schema(self.session)
+        await self._require_one_embedding_model()
+        await self.session.rollback()
         logger.info("Embedding search query")
         query_embedding = await self.embeddings_client.embed_query(
             query, dimensions=search_dimensions
@@ -103,3 +108,14 @@ class InterrogationService:
 
         logger.info(f"Found {len(hits)} search results")
         return hits
+
+    async def _require_one_embedding_model(self) -> None:
+        """Refuse to rank a question against the vectors of another model."""
+        model = settings.rag.EMBEDDING_MODEL
+        other = await self.repository.find_other_embedding_model(model)
+        if other is not None:
+            raise EmbeddingSchemaMismatchError(
+                f"Some documents were embedded with {other}, not {model}. Upload them "
+                "again, delete them, or use a separate database for each model.",
+                details={"stored": other, "expected": model},
+            )

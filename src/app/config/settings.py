@@ -7,6 +7,7 @@ from typing import Literal, Self
 from dotenv import find_dotenv, load_dotenv
 from pydantic import (
     Field,
+    HttpUrl,
     SecretStr,
     ValidationError,
     field_validator,
@@ -16,7 +17,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.utils.error import ConfigurationError
 
-LITELLM_API_BASE_SCHEME_MESSAGE = "LITELLM_API_BASE must start with http:// or https://"
+LITELLM_API_BASE_MESSAGE = "LITELLM_API_BASE must be a valid http:// or https:// URL"
+LITELLM_API_KEY_MESSAGE = "LITELLM_API_KEY must hold printable ASCII characters only"
+LITELLM_MODEL_ADDRESS_MESSAGE = (
+    "LITELLM_MODEL needs LITELLM_API_BASE for an openai/ model or with "
+    "LITELLM_API_KEY; to call OpenAI itself, set it to https://api.openai.com/v1"
+)
+# LiteLLM serves these from `global` whatever the location it is given.
+VERTEX_GLOBAL_ONLY_MODELS = frozenset({"vertex_ai/google/gemma-4-26b-a4b-it-maas"})
+VERTEX_GLOBAL_ONLY_MESSAGE = (
+    "This LITELLM_MODEL is only served from GOOGLE_CLOUD_LOCATION=global; keep the "
+    "embeddings in a region with RAG_EMBEDDING_LOCATION"
+)
 LITELLM_EMBEDDINGS_PROXY_MESSAGE = (
     "RAG_EMBEDDING_PROVIDER=litellm needs LITELLM_API_BASE"
 )
@@ -220,7 +232,8 @@ class Settings(BaseSettings):
         default="",
         description="Base URL of the LiteLLM proxy, or of any OpenAI-compatible "
         "server (e.g. http://127.0.0.1:4000/v1), for LITELLM_MODEL and for "
-        "RAG_EMBEDDING_PROVIDER=litellm; empty lets LiteLLM route by provider",
+        "RAG_EMBEDDING_PROVIDER=litellm; vertex_ai/ models never use it, openai/ "
+        "models require it",
     )
     LITELLM_API_KEY: SecretStr | None = Field(
         default=None,
@@ -270,16 +283,55 @@ class Settings(BaseSettings):
     @field_validator("LITELLM_API_BASE")
     @classmethod
     def normalize_litellm_api_base(cls, value: str) -> str:
-        """Refuse an address without a scheme and drop a trailing slash."""
-        if value and not value.startswith(("http://", "https://")):
-            raise ValueError(LITELLM_API_BASE_SCHEME_MESSAGE)
-        return value.rstrip("/")
+        """Refuse an address no client can call and drop a trailing slash."""
+        if not value:
+            return value
+        try:
+            return str(HttpUrl(value)).rstrip("/")
+        except ValidationError:
+            # The address can hold credentials, which the original error quotes.
+            raise ValueError(LITELLM_API_BASE_MESSAGE) from None
+
+    @field_validator("LITELLM_API_KEY")
+    @classmethod
+    def normalize_litellm_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Drop the whitespace a secret store can append to the key.
+
+        An HTTP client refuses such a header with an error that quotes the key.
+        """
+        if value is None:
+            return None
+        key = value.get_secret_value().strip()
+        if not (key.isascii() and key.isprintable()):
+            raise ValueError(LITELLM_API_KEY_MESSAGE)
+        return SecretStr(key)
 
     @model_validator(mode="after")
     def require_proxy_for_litellm_embeddings(self) -> Self:
         """Fail at start-up, not on the first embedding, when the proxy is missing."""
         if self.rag.EMBEDDING_PROVIDER == "litellm" and not self.LITELLM_API_BASE:
             raise ValueError(LITELLM_EMBEDDINGS_PROXY_MESSAGE)
+        return self
+
+    @model_validator(mode="after")
+    def refuse_a_region_litellm_would_ignore(self) -> Self:
+        """Never send data to `global` when the settings name a region."""
+        if (
+            self.LITELLM_MODEL in VERTEX_GLOBAL_ONLY_MODELS
+            and self.GOOGLE_CLOUD_LOCATION != "global"
+        ):
+            raise ValueError(VERTEX_GLOBAL_ONLY_MESSAGE)
+        return self
+
+    @model_validator(mode="after")
+    def require_address_for_litellm_model(self) -> Self:
+        """Never fall back to api.openai.com because the address is missing."""
+        if self.LITELLM_API_BASE or self.LITELLM_MODEL.startswith("vertex_ai/"):
+            return self
+        if self.LITELLM_MODEL.startswith("openai/") or (
+            self.LITELLM_MODEL and self.LITELLM_API_KEY
+        ):
+            raise ValueError(LITELLM_MODEL_ADDRESS_MESSAGE)
         return self
 
 

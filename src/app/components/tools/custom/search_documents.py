@@ -36,7 +36,7 @@ async def search_documents(
         Dictionary with search results
     """
     try:
-        logger.info(f"Searching documents with query: {query}")
+        logger.info("Searching documents with a query of %d characters", len(query))
 
         # Initialize services
         embeddings_client = get_embeddings_client()

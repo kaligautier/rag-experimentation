@@ -18,6 +18,10 @@ from app.adapters.persistence.database import require_embedding_schema
 from app.adapters.storage.object_storage import get_storage, validate_storage_filename
 from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort, RagRepositoryPort
+from app.services.rag.embedding_space import (
+    current_embedding_space,
+    was_embedded_with_current_settings,
+)
 from app.services.rag.models import Chunk, Document, DocumentStatus, IndexationResult
 from app.utils.error import (
     ConfigurationError,
@@ -95,6 +99,12 @@ class IndexationService:
         failed restoration or an ambiguous database commit needs manual recovery.
         A failing storage restore is propagated, chained to the original failure.
 
+        Identical content is reused, unless it was embedded with another provider,
+        model or document prefix: its chunks are then rebuilt, as with force.
+
+        The session must have no pending changes: its read-only transaction ends
+        before the embedding calls, so that they do not hold a pooled connection.
+
         Args:
             content: Document content (bytes or file-like)
             title: Document title
@@ -135,15 +145,17 @@ class IndexationService:
                         "status": existing.status.value,
                     }
                 )
-            yield IndexationResult(
-                document=existing,
-                created=False,
-                chunk_count=existing.chunk_count,
-            )
-            return
+            if was_embedded_with_current_settings(existing.metadata):
+                yield IndexationResult(
+                    document=existing,
+                    created=False,
+                    chunk_count=existing.chunk_count,
+                )
+                return
+            logger.info("Embedding settings changed; indexing %s again", existing.id)
 
-        # A force upload rebuilds the index but retains the original source's
-        # location and media type, even when the incoming display name changes.
+        # Rebuilding the index retains the original source's location and media
+        # type, even when the incoming display name changes.
         doc_id = existing.id if existing is not None else uuid4()
         storage_key = (
             await self._source_key(existing)
@@ -181,6 +193,7 @@ class IndexationService:
         # Embed chunks
         leaves = [section for section in sections if section.is_leaf]
         logger.info("Embedding %s leaves (%s total nodes)", len(leaves), len(sections))
+        await self.session.rollback()
         embeddings_start = time.time()
         embeddings = await self.embeddings_client.embed_documents(
             [section.embedding_text for section in leaves]
@@ -205,7 +218,7 @@ class IndexationService:
             chunk_count=len(sections),
             metadata={
                 **(existing.metadata if existing is not None else {}),
-                "embedding_model": settings.rag.EMBEDDING_MODEL,
+                **current_embedding_space(),
                 "embedding_dimensions": settings.rag.EMBEDDING_DIMENSIONS,
                 "hierarchy_version": 1,
                 "leaf_count": len(leaves),

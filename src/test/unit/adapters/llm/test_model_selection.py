@@ -105,6 +105,22 @@ def should_route_vertex_open_models_with_the_configured_project(configure):
 
 
 @pytest.mark.usefixtures("litellm_arguments")
+def should_never_send_a_vertex_model_to_the_embeddings_proxy(configure):
+    """The proxy would receive the Google access token."""
+    configure(
+        LITELLM_MODEL="vertex_ai/google/gemma-4-26b-a4b-it-maas",
+        LITELLM_API_BASE="http://127.0.0.1:4000/v1",
+        LITELLM_API_KEY=SecretStr("test-key"),
+    )
+
+    assert agent_model.create_agent_model() == {
+        "model": "vertex_ai/google/gemma-4-26b-a4b-it-maas",
+        "vertex_project": "model-test-project",
+        "vertex_location": "global",
+    }
+
+
+@pytest.mark.usefixtures("litellm_arguments")
 def should_leave_other_providers_to_litellm_routing(configure):
     configure(LITELLM_MODEL="ollama/gemma4")
 
