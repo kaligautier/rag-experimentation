@@ -14,11 +14,15 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from app.adapters.persistence import database
+from app.utils.error import ConfigurationError
 from test.integration.support import orm_schema
 
 CHANGELOG_DIR = Path(__file__).resolve().parents[2] / "liquibase"
+SCRIPTS_DIR = Path(__file__).resolve().parents[3] / "scripts"
 RAG_TABLES = ["rag_documents", "rag_chunks"]
 # Applied on a shared database, where Liquibase rejects edited changesets.
 # Add each changelog file here once it has been deployed.
@@ -281,3 +285,82 @@ async def should_refuse_to_resize_existing_vectors_without_losing_data(migration
         )
         == vector
     )
+
+
+@pytest.fixture
+async def migrate_schema(monkeypatch):
+    """Run scripts/migrate-external.sh on new schemas and drop them afterwards."""
+    container = os.getenv("RAG_TEST_LIQUIBASE_CONTAINER")
+    if not container:
+        pytest.skip("Set RAG_TEST_LIQUIBASE_CONTAINER to test real Liquibase")
+    url = make_url(os.environ["RAG_TEST_DB_URL"])
+    monkeypatch.setenv("RAG_DB_URL", os.environ["RAG_TEST_DB_URL"])
+    created = []
+
+    async def migrate(schema, dimensions):
+        created.append(schema)
+        environment = {
+            **os.environ,
+            "LIQUIBASE_COMMAND_URL": f"jdbc:postgresql://localhost:5432/{url.database}",
+            "LIQUIBASE_COMMAND_USERNAME": url.username,
+            "LIQUIBASE_COMMAND_PASSWORD": url.password,
+            "RAG_DB_SCHEMA": schema,
+            "RAG_EMBEDDING_DIMENSIONS": str(dimensions),
+        }
+        return await asyncio.to_thread(
+            subprocess.run,
+            [str(SCRIPTS_DIR / "migrate-external.sh"), f"container:{container}"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    yield migrate
+    connection = await asyncpg.connect(
+        url.set(drivername="postgresql").render_as_string(hide_password=False)
+    )
+    try:
+        for schema in created:
+            await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+    finally:
+        await connection.close()
+
+
+async def should_keep_the_vectors_of_two_models_in_one_database(
+    migrate_schema, monkeypatch
+):
+    suffix = uuid4().hex
+    models = {f"gemini_{suffix}": 3072, f"embeddinggemma_{suffix}": 768}
+    # The second round proves that migrating again changes nothing.
+    for schema, dimensions in [*models.items(), *models.items()]:
+        result = await migrate_schema(schema, dimensions)
+        assert result.returncode == 0, result.stderr
+
+    for schema, dimensions in models.items():
+        monkeypatch.setenv("RAG_DB_SCHEMA", schema)
+        monkeypatch.setenv("RAG_EMBEDDING_DIMENSIONS", str(dimensions))
+        engine = database._get_async_engine()
+        try:
+            async with engine.connect() as connection:
+                await database.require_embedding_schema(connection)
+                current = await connection.scalar(text("SELECT current_schema()"))
+                assert current == schema
+                # The vector type and its operators come from public.
+                distance = await connection.scalar(
+                    text("SELECT '[1,0]'::vector <=> '[1,0]'::vector")
+                )
+                assert distance == pytest.approx(0)
+                # A schema that was never migrated is not replaced by another one.
+                monkeypatch.setenv("RAG_DB_SCHEMA", f"missing_{suffix}")
+                with pytest.raises(ConfigurationError, match="migrate-external"):
+                    await database.require_embedding_schema(connection)
+        finally:
+            await engine.dispose()
+
+
+async def should_refuse_a_schema_name_that_could_carry_sql(migrate_schema):
+    result = await migrate_schema("rag; DROP SCHEMA public", 768)
+
+    assert result.returncode != 0
+    assert "RAG_DB_SCHEMA" in result.stderr

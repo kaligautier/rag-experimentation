@@ -17,21 +17,37 @@ from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 logger = logging.getLogger(__name__)
 
 
+def _qualified(table: str) -> str:
+    """Name a table in the configured schema.
+
+    The search path also holds public: without the schema, the tables of another
+    embedding model there would answer for missing ones.
+    """
+    schema = settings.rag.DB_SCHEMA
+    return f"{schema}.{table}" if schema else table
+
+
 async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -> None:
     """Reject missing or incompatible vectors before calling the embedding provider."""
+    tables = {
+        "documents": _qualified("rag_documents"),
+        "chunks": _qualified("rag_chunks"),
+    }
     vector_type = await connection.scalar(
         text(
             "SELECT t.typname || '(' || a.atttypmod || ')' "
             "FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
-            "WHERE a.attrelid = to_regclass('rag_chunks') "
+            "WHERE a.attrelid = to_regclass(CAST(:chunks AS text)) "
             "AND a.attname = 'embedding' AND NOT a.attisdropped "
-            "AND to_regclass('rag_documents') IS NOT NULL"
-        )
+            "AND to_regclass(CAST(:documents AS text)) IS NOT NULL"
+        ),
+        tables,
     )
     if vector_type is None:
         raise ConfigurationError(
-            "RAG schema not found. Apply the Liquibase migrations with `just migrate`.",
-            details={"tables": ["rag_documents", "rag_chunks"]},
+            "RAG schema not found. Apply the Liquibase migrations with `just migrate`, "
+            "or `just migrate-external` for another database or a RAG_DB_SCHEMA.",
+            details={"tables": list(tables.values())},
         )
     expected_type = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
     if vector_type != expected_type:
@@ -43,6 +59,15 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
         )
 
 
+def _connect_args() -> dict:
+    """Connection options, with the configured schema first in the search path."""
+    connect_args: dict = {"timeout": 30}
+    if schema := settings.rag.DB_SCHEMA:
+        # public stays visible: pgvector is installed there.
+        connect_args["server_settings"] = {"search_path": f"{schema},public"}
+    return connect_args
+
+
 def _get_async_engine():
     """Create the async engine; the Vector SQLAlchemy type handles conversion."""
     engine = create_async_engine(
@@ -52,9 +77,7 @@ def _get_async_engine():
         max_overflow=settings.rag.DB_MAX_OVERFLOW,
         pool_pre_ping=True,
         pool_recycle=3600,
-        connect_args={
-            "timeout": 30,
-        },
+        connect_args=_connect_args(),
     )
 
     return engine

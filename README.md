@@ -96,15 +96,15 @@ embedded texts.
 | Refuses access (401, 403: the key, or its right to use the model), refuses the request (another 4xx: address, model name, batch size, or a text too long for the model), or the model does not return exactly `RAG_EMBEDDING_DIMENSIONS` values | 500 | `CONFIGURATION_ERROR` |
 
 Vectors from two models are not comparable, and the column width differs (768
-instead of 3072). Follow the rule in Persistence: provision a separate database,
-migrate it at the model's width, point `RAG_DB_URL` to it and index the source
-files again. When the width is the same, each document records the provider, model
-and document prefix it was embedded with: uploading the file again rebuilds its
-chunks when they changed, and a search answers 503 while a document records another
-model. `just migrate-external` migrates any PostgreSQL from
-`LIQUIBASE_COMMAND_URL`, `LIQUIBASE_COMMAND_USERNAME`,
-`LIQUIBASE_COMMAND_PASSWORD` and `RAG_EMBEDDING_DIMENSIONS`. It runs in a container,
-where `127.0.0.1` is the container itself. For a database on this machine, use the
+instead of 3072). Follow the rule in Persistence: give each model its own
+`RAG_DB_SCHEMA` in the database, or its own database, migrate it at the model's
+width and index the source files again. When the width is the same, each document
+records the provider, model and document prefix it was embedded with: uploading the
+file again rebuilds its chunks when they changed, and a search answers 503 while a
+document records another model. `just migrate-external` migrates any PostgreSQL from
+`LIQUIBASE_COMMAND_URL`, `LIQUIBASE_COMMAND_USERNAME`, `LIQUIBASE_COMMAND_PASSWORD`,
+`RAG_DB_SCHEMA` and `RAG_EMBEDDING_DIMENSIONS`. It runs in a container, where
+`127.0.0.1` is the container itself. For a database on this machine, use the
 host `host.docker.internal` with Docker Desktop, or `just migrate-external host` on
 Linux.
 
@@ -153,8 +153,28 @@ dimension in `.env` for migration and application. For standalone Liquibase, use
 `update -Drag.embedding.dimensions=768`, for example. Keep that value on subsequent
 runs: changing an applied migration parameter is not a data migration. Existing
 vectors with a different width cause migration to fail without modifying them.
-To change embedding width, provision a separate database and reindex retained
-source files; do not truncate vectors or clear migration checksums.
+To change embedding width, provision a separate schema or database and reindex
+retained source files; do not truncate vectors or clear migration checksums.
+
+**One schema per embedding model.** `RAG_DB_SCHEMA` puts the RAG tables and their
+migration history in a PostgreSQL schema of their own, so that several models share
+one database without touching each other's vectors. It is empty by default: the
+tables stay where the connection finds them, normally `public`.
+`just migrate-external` creates the schema, then migrates it:
+
+```bash
+export RAG_DB_SCHEMA=embeddinggemma_2 RAG_EMBEDDING_DIMENSIONS=768
+export LIQUIBASE_COMMAND_URL='jdbc:postgresql://<host>:<port>/<database>?sslmode=require'
+export LIQUIBASE_COMMAND_USERNAME=<user>
+export LIQUIBASE_COMMAND_PASSWORD="$(<command that prints the password from your secret store>)"
+just migrate-external
+```
+
+Start the API with the same `RAG_DB_SCHEMA` and `RAG_EMBEDDING_DIMENSIONS`. To go
+back to the other model, restore its settings: its tables were never changed. The
+API refuses to start when the schema has not been migrated. pgvector must be
+installed in `public`, where every schema finds it. `just migrate`, for the Docker
+database, ignores `RAG_DB_SCHEMA`.
 
 Run `just migrate` before starting the API. Startup validates the migrated
 schema and never creates tables. A missing schema blocks startup; mismatched

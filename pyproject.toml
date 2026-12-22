@@ -92,6 +92,7 @@ env = [
     "D:LITELLM_LOCAL_MODEL_COST_MAP=True",
     # Without D:, these replace the developer's own settings: the tests expect the
     # defaults and must never call a real proxy.
+    "RAG_DB_SCHEMA=",
     "LITELLM_MODEL=",
     "LITELLM_API_BASE=",
     "LITELLM_API_KEY=",

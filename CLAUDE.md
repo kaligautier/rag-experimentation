@@ -258,6 +258,9 @@ for evaluation prerequisites and commands.
   configured `RAG_EMBEDDING_DIMENSIONS`; the ADK/FastAPI lifespan only checks it.
   A missing schema stops startup. An incompatible vector width blocks embeddings
   while document browsing remains available. See README for migration constraints.
+- `RAG_DB_SCHEMA` (empty by default) selects the PostgreSQL schema of the tables, one
+  per embedding model in a shared database. `just migrate-external` creates and
+  migrates it; the engine puts it first in the search path.
 
 ### Data flow
 - `MarkdownExtractor` decodes UTF-8 `.md` / `.markdown` files.

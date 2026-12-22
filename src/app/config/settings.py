@@ -58,6 +58,12 @@ class RagSettings(BaseSettings):
         default=2,
         description="Maximum overflow connections beyond pool size",
     )
+    DB_SCHEMA: str = Field(
+        default="",
+        pattern=r"^([a-z_][a-z0-9_]{0,62})?$",
+        description="PostgreSQL schema of the RAG tables, one per embedding model when "
+        "several share a database; empty keeps the search path of the connection",
+    )
 
     EMBEDDING_PROVIDER: Literal["vertex", "litellm"] = Field(
         default="vertex",
