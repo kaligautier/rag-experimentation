@@ -1,0 +1,18 @@
+databaseChangeLog:
+  - changeSet:
+      id: 009-add-chunk-media-type
+      author: system
+      changes:
+        # The default fills the existing chunks, which are all text, and keeps an
+        # application that does not know the column yet able to index.
+        - addColumn:
+            tableName: rag_chunks
+            columns:
+              - column:
+                  name: media_type
+                  type: VARCHAR(20)
+                  defaultValue: 'text'
+                  constraints:
+                    nullable: false
+      dbms: postgresql
+      comment: Say what each chunk's vector represents (text, image, audio or video) in one shared table

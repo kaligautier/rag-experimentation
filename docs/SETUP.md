@@ -105,7 +105,7 @@ matter: each section becomes a passage, embedded with the titles above it.
 | Symptom | Fix |
 | --- | --- |
 | The API stops at start-up and names a setting | Correct that setting; the message never shows its value |
-| The API stops at start-up: `RAG schema not found` | Run the migration of step 3 |
+| The API stops at start-up: `RAG schema not found or out of date` | Run the migration of step 3 |
 | The migration says that a view uses `embedding` | Drop that view, migrate, then create it again |
 | The migration does not find `db.changelog-master.yaml` | Docker cannot read this folder. With Colima, keep the repository in your home folder |
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |

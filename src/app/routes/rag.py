@@ -94,6 +94,7 @@ async def search_documents(
         top_k=params.top_k,
         similarity_threshold=params.similarity_threshold,
         country_code=params.country_code,
+        media_type=params.media_type,
         hierarchical=params.hierarchical,
         embedding_dimensions=params.embedding_dimensions,
     )
@@ -106,6 +107,7 @@ async def search_documents(
             "chunk_index": hit.chunk_index,
             "similarity_score": round(hit.similarity_score, 3),
             "content": hit.chunk_content,
+            "media_type": hit.media_type,
             "metadata": hit.metadata,
             "hierarchy": hit.hierarchy.model_dump(mode="json")
             if hit.hierarchy
@@ -178,6 +180,7 @@ async def get_document(document_id: UUID, session: RagSession):
                     "index": chunk.chunk_index,
                     "id": str(chunk.id),
                     "content": chunk.content,
+                    "media_type": chunk.media_type,
                     "metadata": chunk.metadata,
                     "is_leaf": chunk.is_leaf,
                     "hierarchy": (

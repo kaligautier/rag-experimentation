@@ -53,6 +53,7 @@ async def merge_parent_contexts(
                 document_title=best.document_title,
                 chunk_id=parent.id,
                 chunk_content=parent.content,
+                media_type=parent.media_type,
                 chunk_index=parent.chunk_index,
                 similarity_score=best.similarity_score,
                 score_type="max_leaf_cosine",

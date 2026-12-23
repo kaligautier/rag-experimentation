@@ -144,6 +144,7 @@ class RagRepository(RagRepositoryPort):
                 id=chunk.id,
                 document_id=document_id,
                 content=chunk.content,
+                media_type=chunk.media_type.value,
                 embedding=chunk.embedding,
                 chunk_index=chunk.chunk_index,
                 chunk_metadata={
@@ -217,6 +218,10 @@ class RagRepository(RagRepositoryPort):
                 RagDocumentEntity.doc_metadata["country_code"].astext
                 == parameters.country_code
             )
+        if parameters.media_type is not None:
+            statement = statement.where(
+                RagChunkEntity.media_type == parameters.media_type.value
+            )
         statement = statement.order_by(
             distance, RagChunkEntity.document_id, RagChunkEntity.chunk_index
         ).limit(parameters.top_k)
@@ -227,6 +232,7 @@ class RagRepository(RagRepositoryPort):
                 document_title=document.title,
                 chunk_id=chunk.id,
                 chunk_content=chunk.content,
+                media_type=chunk.media_type,
                 chunk_index=chunk.chunk_index,
                 similarity_score=float(score),
                 hierarchy=(chunk.chunk_metadata or {}).get("hierarchy"),
@@ -272,6 +278,7 @@ class RagRepository(RagRepositoryPort):
             id=chunk.id,
             document_id=chunk.document_id,
             content=chunk.content,
+            media_type=chunk.media_type,
             chunk_index=chunk.chunk_index,
             metadata=metadata,
             hierarchy=ChunkHierarchy.model_validate(hierarchy) if hierarchy else None,

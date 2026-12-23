@@ -254,7 +254,8 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
   document records another model. `force=true` on the REST upload regenerates chunks
   while keeping the document ID.
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
-  `top_k`, an optional positive threshold, and document metadata `country_code`.
+  `top_k`, an optional positive threshold, document metadata `country_code`, and the
+  chunk's `media_type` (`text`, `image`, `audio`, `video`; only `text` is indexed).
 - FastAPI sessions use a yield dependency. Agent tools use session context
   managers; write handlers commit inside the source compensation contexts before
   reporting success. Upload ingress is bounded before multipart parsing; ADK SSE

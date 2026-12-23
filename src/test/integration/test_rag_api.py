@@ -174,7 +174,12 @@ async def should_release_http_sessions_on_success_and_errors(
 
     response = await rag_client.post(
         "/rag/search",
-        json={"query": "return policy", "top_k": 10, "country_code": "GB"},
+        json={
+            "query": "return policy",
+            "top_k": 10,
+            "country_code": "GB",
+            "media_type": "text",
+        },
     )
 
     assert response.status_code == 200
@@ -183,6 +188,7 @@ async def should_release_http_sessions_on_success_and_errors(
     assert response.json()["results"][0]["chunk_id"] == str(
         searchable_chunks["british"].id
     )
+    assert response.json()["results"][0]["media_type"] == "text"
     assert embedded_queries == [("return policy", settings.rag.EMBEDDING_DIMENSIONS)]
     assert stats["checkouts"] > previous_checkouts
     assert stats["active"] == 0
@@ -274,6 +280,7 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "top_k": 101}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 127}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
+        ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
     ],

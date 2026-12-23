@@ -9,7 +9,7 @@ from app.adapters.persistence.rag_repository import RagRepository
 from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
-from app.services.rag.models import SearchHit, SearchParameters
+from app.services.rag.models import MediaType, SearchHit, SearchParameters
 from app.utils.error import EmbeddingSchemaMismatchError, InvalidInputError
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ class InterrogationService:
         top_k: int | None = None,
         similarity_threshold: float | None = None,
         country_code: str | None = None,
+        media_type: MediaType | None = None,
         hierarchical: bool = True,
         embedding_dimensions: int | None = None,
     ) -> list[SearchHit]:
@@ -54,6 +55,7 @@ class InterrogationService:
             top_k: Number of results to return
             similarity_threshold: Minimum similarity score
             country_code: Optional country filter
+            media_type: Optional media type filter
             embedding_dimensions: MRL prefix dimension used for this search
 
         Returns:
@@ -79,6 +81,7 @@ class InterrogationService:
                 else similarity_threshold
             ),
             country_code=country_code,
+            media_type=media_type,
             hierarchical=hierarchical,
             embedding_dimensions=search_dimensions,
         )

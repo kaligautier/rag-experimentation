@@ -49,6 +49,9 @@ vectors are the same.
 - The migration converts a table made for another model: the vector column becomes
   `vector(768)`, and the documents that held vectors of another width are **deleted**.
   Index their files again.
+- All chunks share one table. `rag_chunks.media_type` says what a vector represents:
+  `text`, `image`, `audio` or `video`. Only `text` is indexed today; `media_type` in a
+  search keeps one of them.
 - Each document records the model that embedded it. A search is refused while a
   document records another one, because vectors of two models are not comparable.
 
