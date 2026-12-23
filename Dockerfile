@@ -56,11 +56,10 @@ COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app src/ /app/src/
 COPY --chown=app:app pyproject.toml uv.lock start_server.sh ./
 
-# Make start script executable
-RUN chmod +x start_server.sh
-
-# A new volume mounted here takes this owner, so the application can write to it
-RUN install -d -o app -g app /app/storage
+# Make the start script executable. A new volume mounted on /app/storage takes the owner
+# of the folder, so the application can write to it.
+RUN chmod +x start_server.sh \
+    && install -d -o app -g app /app/storage
 
 USER app
 
