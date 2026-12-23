@@ -93,8 +93,8 @@ just run     # Run Docker container
 └─────────────────────────────────────┘
              ↓
 ┌─────────────────────────────────────┐
-│  Application Layer                  │  services/
-│  (Business logic, workflow)         │  Depends on: Domain layer
+│  Application Layer                  │  services/, ports/
+│  (Business logic, workflow)         │  Depends on: its own ports only
 └─────────────────────────────────────┘
              ↓
 ┌─────────────────────────────────────┐
@@ -126,7 +126,12 @@ src/app/
 │       └── tool_callbacks.py      # Tool-level callbacks
 ├── services/                      # Business logic layer (framework-independent)
 │   ├── calculator_service.py     # Pure Python logic, no ADK dependencies
-│   └── time_service.py
+│   ├── time_service.py
+│   └── rag/                       # Indexing and search, written against ports/rag
+├── ports/rag/                     # What the RAG services need: database, model, storage
+├── adapters/                      # What provides it: SQLAlchemy, LiteLLM, local files
+├── dependencies.py                # Composition root: gives the services their adapters
+├── models/rag.py                  # Answers of the RAG API and of the search tool
 ├── instructions/                  # Jinja2 instruction templates
 │   ├── templates/                 # .j2 template files with frontmatter
 │   └── instructions_manager.py   # Template loader with variable substitution
@@ -232,8 +237,12 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
   on `127.0.0.1:15433` (avoids the local Homebrew PostgreSQL instance).
 - Both models are behind one LiteLLM proxy (`LITELLM_API_BASE`, `LITELLM_API_KEY`).
   This repository starts no model, and the application calls no other provider.
-- Agents take their model from `create_agent_model()`; everything else takes the
-  embeddings client from `get_embeddings_client()`. Both are in `app.adapters.llm`.
+- Agents take their model from `create_agent_model()`.
+- `app/dependencies.py` is the composition root. Routes take a service with
+  `Depends(get_indexation_service)`; tools and scripts open the same one with
+  `async with open_indexation_service()`. A service receives its ports and its
+  `RagSettings` in its constructor: `just lint` refuses an import of `app.adapters`,
+  SQLAlchemy, FastAPI or ADK in `services/` and `ports/`.
 - `LiteLLMEmbeddingsClient` sends `RAG_EMBEDDING_BATCH_SIZE` texts per request with
   EmbeddingGemma's prefixes, maps the proxy's failures to typed errors (500, 502, 503,
   504), and refuses to index when the server silently truncates.
@@ -259,10 +268,10 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
   `top_k`, an optional positive threshold, document metadata `country_code`, and the
   chunk's `media_type` (`text`, `image`, `audio`, `video`; nothing indexes `video`).
-- FastAPI sessions use a yield dependency. Agent tools use session context
-  managers; write handlers commit inside the source compensation contexts before
-  reporting success. Upload ingress is bounded before multipart parsing; ADK SSE
-  routes are unaffected by this upload-specific limit.
+- One `RagUnitOfWork` per request or tool call holds the transaction.
+  `IndexationService` commits it inside `changing_source`, which restores the source
+  file when the commit fails; callers never commit. Upload ingress is bounded before
+  multipart parsing; ADK SSE routes are unaffected by this upload-specific limit.
 
 ### Checks and limitations
 - `just lint`, `just test test/unit`, `just test-integration`.
@@ -325,6 +334,8 @@ EMBEDDING_SCHEMA_MISMATCH = 5001  # 503
 ```
 
 ### Where errors are raised and handled
+- A new error is a subclass of `_CodedError` with its `code`, plus its status and its
+  message in `utils/error.py`.
 - Adapters and services raise typed `AppError` subclasses (`DocumentNotFoundError`,
   `UnsupportedDocumentError`, `DocumentLimitError`, ...) with structured `details`.
   Never raise bare `ValueError` for a client-facing condition.
