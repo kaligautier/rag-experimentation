@@ -1,7 +1,7 @@
 """Promptfoo provider that runs retrieval alone and prints what it retrieved.
 
-Modes (see ``retrievers.py``): ``dense`` calls the agent's ``search_documents``
-tool and embeds the query with the configured embedding model, so this suite
+Modes (see ``retrievers.py``): ``dense`` calls the search service of the
+agent's tool and embeds the query with the configured embedding model, so this suite
 is not a PR check;
 ``random``, ``bm25`` and ``hybrid`` are reference columns.
 

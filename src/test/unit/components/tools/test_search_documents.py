@@ -1,10 +1,11 @@
-"""The search tool answers like the API and tells the model what it got wrong."""
+"""The search tool answers in few tokens and tells the model what it got wrong."""
 
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from google.adk.tools import FunctionTool
 
 from app import dependencies
 from app.components.tools.custom.search_documents import search_documents
@@ -28,18 +29,29 @@ def uow(monkeypatch):
     return uow
 
 
-async def should_return_json_results(uow):
+def hit(chunk_id=CHUNK_ID, **fields):
+    return SearchHit(
+        document_id=DOCUMENT_ID,
+        chunk_id=chunk_id,
+        chunk_content="16 stages.",
+        similarity_score=0.87654,
+        document_title="GR20",
+        chunk_index=3,
+        matched_chunk_ids=[chunk_id],
+        **fields,
+    )
+
+
+async def should_return_only_what_the_agent_needs(uow):
     uow.rag.search.return_value = [
-        SearchHit(
-            document_id=DOCUMENT_ID,
-            chunk_id=CHUNK_ID,
-            chunk_content="16 stages.",
-            similarity_score=0.87654,
-            document_title="GR20",
-            chunk_index=3,
-            metadata=ChunkMetadata(header_path="/GR20/", section_title="Route"),
-            matched_chunk_ids=[CHUNK_ID],
-        )
+        hit(
+            metadata=ChunkMetadata(
+                header_path="/GR20/Conseils Pratiques/",
+                section_title="Refuges",
+                header_level=3,
+            )
+        ),
+        hit(chunk_id=UUID(int=3)),
     ]
 
     result = await search_documents("How many stages?")
@@ -48,33 +60,24 @@ async def should_return_json_results(uow):
     assert parameters.media_type == MediaType.TEXT
     assert result == {
         "status": "success",
-        "query": "How many stages?",
-        "embedding_dimensions": 768,
-        "result_count": 1,
+        "result_count": 2,
         "results": [
             {
-                "document_id": str(DOCUMENT_ID),
-                "document_title": "GR20",
-                "chunk_id": str(CHUNK_ID),
-                "chunk_index": 3,
-                "similarity_score": 0.877,
+                "document": "GR20",
+                "section": "GR20 > Conseils Pratiques > Refuges",
                 "content": "16 stages.",
-                "metadata": {
-                    "header_path": "/GR20/",
-                    "section_title": "Route",
-                    "header_level": None,
-                },
-                "hierarchy": {
-                    "parent_id": None,
-                    "child_ids": [],
-                    "level": 0,
-                    "token_count": 0,
-                },
-                "matched_chunk_ids": [str(CHUNK_ID)],
-                "score_type": "cosine",
-            }
+            },
+            # A text without any heading has no section.
+            {"document": "GR20", "content": "16 stages."},
         ],
     }
+
+
+def should_offer_the_model_only_the_query_and_the_number_of_results():
+    declaration = FunctionTool(search_documents)._get_declaration()
+
+    schema = declaration.parameters_json_schema or declaration.parameters.model_dump()
+    assert set(schema["properties"]) == {"query", "top_k"}
 
 
 async def should_take_the_settings_for_what_the_model_leaves_out(uow, monkeypatch):
@@ -82,11 +85,12 @@ async def should_take_the_settings_for_what_the_model_leaves_out(uow, monkeypatc
     monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "0.9")
     uow.rag.search.return_value = []
 
-    await search_documents("Question", embedding_dimensions=256)
+    await search_documents("Question")
 
     parameters, _ = uow.rag.search.await_args.args
     assert (parameters.top_k, parameters.similarity_threshold) == (2, 0.9)
-    assert parameters.compared_dimensions == 256
+    assert parameters.compared_dimensions == 768
+    assert parameters.hierarchical is True
 
 
 @pytest.mark.parametrize(
@@ -94,7 +98,6 @@ async def should_take_the_settings_for_what_the_model_leaves_out(uow, monkeypatc
     [
         ({"query": "  "}, "query: "),
         ({"query": "Question", "top_k": 0}, "top_k: "),
-        ({"query": "Question", "embedding_dimensions": 769}, "embedding_dimensions: "),
     ],
 )
 async def should_name_the_wrong_argument(uow, arguments, message):

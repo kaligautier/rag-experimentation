@@ -25,7 +25,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from app.adapters.persistence.database import init_db
 from app.components.agents.root.agent import root_agent
 from eval.lifecycle import release_loop_resources
-from eval.sections import chunk_section_parts, covered_section_labels, section_label
+from eval.sections import passage_for_judge, passage_section_labels
 
 APP_NAME = "root"
 DEFAULT_USER_ID = "promptfoo-user"
@@ -217,19 +217,13 @@ def _capture_documents(spans, trace_id: int, *, require_search: bool = True) -> 
         for hit in results:
             if not isinstance(hit, dict) or any(
                 not isinstance(hit.get(key), str) or not hit[key].strip()
-                for key in ("document_id", "chunk_id", "content")
+                for key in ("document", "content")
             ):
                 raise ValueError("Invalid passage")
         for hit in results:
-            metadata = hit.get("metadata")
-            documents.append(
-                _passage_for_judge(
-                    hit["content"], metadata if isinstance(metadata, dict) else {}
-                )
-            )
-            for label in covered_section_labels(
-                hit["content"], metadata if isinstance(metadata, dict) else {}
-            ):
+            content, section = hit["content"], hit.get("section")
+            documents.append(passage_for_judge(content, section))
+            for label in passage_section_labels(content, section):
                 if label not in sections:
                     sections.append(label)
         searches.append({"call_id": call_id, "query": query})
@@ -237,16 +231,6 @@ def _capture_documents(spans, trace_id: int, *, require_search: bool = True) -> 
     if require_search and not searches:
         raise ValueError("Missing completed search span")
     return {"documents": documents, "searches": searches, "sections": sections}
-
-
-def _passage_for_judge(content: str, metadata: dict) -> str:
-    """Passage as the judge reads it: its heading path, then its text.
-
-    The agent sees each hit's heading metadata; without it a judge reads
-    "17 refuges" without knowing which trail the section is about.
-    """
-    parts = chunk_section_parts(metadata)
-    return f"{section_label(parts)}\n{content}" if parts else content
 
 
 async def _run_workflow_provider(prompt, options, context):

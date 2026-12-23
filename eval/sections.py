@@ -42,9 +42,39 @@ def covered_section_labels(content: str, metadata: Mapping[str, object]) -> list
     A hierarchical search can promote leaves into their parent section; the
     parent's content then covers its children, which are listed too.
     """
-    own = chunk_section_parts(metadata)
+    return _covered_labels(
+        content, chunk_section_parts(metadata), metadata.get("header_level")
+    )
+
+
+def passage_section_labels(content: str, section: str | None) -> list[str]:
+    """The same labels, from a passage of the agent's ``search_documents`` tool.
+
+    ``section`` is the heading path already joined. The passage carries no heading
+    level, but a chunk that has a heading starts with it. A first line that is not the
+    section's title is not that heading: a split code block can start with "# comment".
+    """
+    heading = _HEADING.match(content.partition("\n")[0])
+    if heading and not (section or "").endswith(heading.group(2).strip()):
+        heading = None
+    return _covered_labels(
+        content,
+        [section] if section else [],
+        len(heading.group(1)) if heading else None,
+    )
+
+
+def passage_for_judge(content: str, section: str | None) -> str:
+    """Passage as the judge reads it: its heading path, then its text.
+
+    The agent sees each hit's section; without it a judge reads "17 refuges"
+    without knowing which trail the section is about.
+    """
+    return f"{section_label([section])}\n{content}" if section else content
+
+
+def _covered_labels(content: str, own: list[str], own_level: object) -> list[str]:
     labels = [section_label(own)] if own else []
-    own_level = metadata.get("header_level")
     stack: list[tuple[int, str]] = []
     base = own
     first_heading_seen = False

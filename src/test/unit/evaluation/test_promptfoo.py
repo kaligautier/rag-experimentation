@@ -43,7 +43,7 @@ def event(answer="Answer", partial=False, error_code=None):
 
 def evidence(results=None, *, trace_id=42, schema="legacy"):
     if results is None:
-        results = [{"document_id": "doc", "chunk_id": "leaf", "content": "Fact"}]
+        results = [{"document": "GR20", "content": "Fact"}]
     args_key, result_key = (
         ("gcp.vertex.agent.tool_call_args", "gcp.vertex.agent.tool_response")
         if schema == "legacy"
@@ -93,14 +93,9 @@ def should_allow_no_search_only_when_not_required(provider):
 
 def should_report_sections_covered_by_retrieved_passages(provider):
     parent = {
-        "document_id": "doc",
-        "chunk_id": "parent",
+        "document": "GR20",
+        "section": "GR20 > Caractéristiques",
         "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
-        "metadata": {
-            "header_path": "/GR20/",
-            "section_title": "Caractéristiques",
-            "header_level": 2,
-        },
     }
     result = provider._capture_documents([evidence([parent])], 42)
     assert result["sections"] == [
@@ -138,7 +133,7 @@ def should_reject_missing_or_invalid_span_evidence(provider, broken):
             {"status": "success", "result_count": 2, "results": []}
         )
     elif broken == "passage":
-        spans = [evidence([{"document_id": "doc", "chunk_id": "leaf", "content": ""}])]
+        spans = [evidence([{"document": "GR20", "content": ""}])]
     elif broken == "duplicate":
         spans.append(item)
     elif broken == "id":

@@ -1,4 +1,4 @@
-"""What the RAG API answers; the agent's search tool returns the same results."""
+"""What the RAG API answers, and the shorter results of the agent's search tool."""
 
 from datetime import datetime
 from typing import Annotated, Literal, Self
@@ -53,6 +53,42 @@ class SearchResponse(_Success):
             embedding_dimensions=parameters.compared_dimensions,
             result_count=len(hits),
             results=[SearchResult.model_validate(hit) for hit in hits],
+        )
+
+
+class AgentPassage(BaseModel):
+    """What the agent needs to answer and to name its source.
+
+    Identifiers and scores stay out: they would fill most of a small model's context.
+    """
+
+    document: str
+    section: str | None
+    content: str
+
+    @classmethod
+    def of(cls, hit: SearchHit) -> Self:
+        return cls(
+            document=hit.document_title,
+            section=_section_path(hit.metadata),
+            content=hit.chunk_content,
+        )
+
+
+def _section_path(metadata: ChunkMetadata) -> str | None:
+    """The titles above the section, then its own: ``GR20 > Refuges``."""
+    titles = [*metadata.header_path.split("/"), metadata.section_title]
+    return " > ".join(title for title in titles if title) or None
+
+
+class AgentSearchResponse(_Success):
+    result_count: int
+    results: list[AgentPassage]
+
+    @classmethod
+    def of(cls, hits: list[SearchHit]) -> Self:
+        return cls(
+            result_count=len(hits), results=[AgentPassage.of(hit) for hit in hits]
         )
 
 
