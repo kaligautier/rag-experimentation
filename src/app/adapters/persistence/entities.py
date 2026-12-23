@@ -74,7 +74,7 @@ class RagChunkEntity(Base):
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     media_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default=MediaType.TEXT.value
+        String(20), nullable=False, server_default=MediaType.TEXT.value
     )
     # Write-only: reads never need vectors, which transfer as ~40 KB of text each.
     embedding: Mapped[list[float] | None] = mapped_column(
