@@ -2,6 +2,8 @@
 
 ## Decision: MCP vs Custom Tools
 
+This project only has custom Python tools, in `components/tools/custom/`.
+
 ### Use MCP Servers When
 
 ✅ **External data sources**
@@ -40,81 +42,47 @@
 
 ## Custom Tools Implementation
 
-### Basic Structure
-
 ```python
-# tools/custom/my_tool.py
+# components/tools/custom/my_tool.py
+import logging
+
 from google.adk.tools import ToolContext
-from google.adk.tools.function_tool import FunctionTool
 
-def my_tool(param: str, tool_context: ToolContext) -> dict:
-    """Tool description for LLM."""
-    # Implementation
-    return {"result": "..."}
-
-# Wrap in FunctionTool
-my_tool_instance = FunctionTool(func=my_tool)
-```
-
-### With Services Layer
-
-```python
-# services/my_service.py
-def process_data(data: str) -> dict:
-    """Pure Python business logic."""
-    return {"processed": data.upper()}
-
-# tools/custom/my_tool.py
+from app.components.tools.custom._errors import tool_error_result
 from app.services.my_service import process_data
-from app.utils.error import ToolExecutionError
 
-def my_tool(data: str, tool_context: ToolContext) -> dict:
-    """ADK adapter."""
+logger = logging.getLogger(__name__)
+
+
+def my_tool(data: str, tool_context: ToolContext | None = None) -> dict:
+    """What the tool does and when to call it.
+
+    Args:
+        data: What to give it
+    """
     try:
         return process_data(data)
-    except Exception as e:
-        raise ToolExecutionError(
-            message=str(e),
-            details={"data": data}
-        ) from e
-
-my_tool_instance = FunctionTool(func=my_tool)
+    except Exception as error:
+        return tool_error_result(error, "My tool", logger)
 ```
 
-### Register with Agent
+- The model reads the signature and the docstring: write them for it.
+- ADK gives `tool_context` itself and does not show it to the model.
+- Return errors, do not raise them. `tool_error_result` shows the message of an `AppError`
+  only; any other exception becomes a generic message.
+- A tool is `async def` when it awaits something. `FunctionTool` is optional: ADK wraps a
+  plain function.
 
-```python
-# components/agents/root/agent.py
-from app.components.tools.custom.my_tool import my_tool_instance
-
-root_agent = LlmAgent(
-    name="template_agent",
-    tools=[my_tool_instance, ...],
-)
-```
+Then add it to `tools` of `assistant_agent`, in `components/agents/root/agent.py`, and name
+it in `instructions/templates/agent_instruction.j2`.
 
 ## Testing
 
-### Custom Tools
+`mock_tool_context` comes from `src/test/unit/conftest.py`. Test functions are named
+`should_*`: pytest does not collect `test_*` functions here.
 
 ```python
-# test/unit/components/tools/test_my_tool.py
-def test_my_tool(mock_tool_context):
-    result = my_tool("input", mock_tool_context)
-    assert result["result"] == "expected"
-
-def test_my_tool_error(mock_tool_context):
-    with pytest.raises(ToolExecutionError):
-        my_tool("invalid", mock_tool_context)
-```
-
-### Test Fixture
-
-```python
-# test/unit/conftest.py
-@pytest.fixture
-def mock_tool_context():
-    context = MagicMock(spec=ToolContext)
-    context.state = {}
-    return context
+# src/test/unit/components/tools/test_my_tool.py
+def should_return_the_processed_data(mock_tool_context):
+    assert my_tool("input", mock_tool_context) == {"processed": "INPUT"}
 ```
