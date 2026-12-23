@@ -3,6 +3,7 @@
 import pytest
 
 from app.adapters.parsing.chunker import HierarchicalChunker
+from app.services.rag.models import ChunkMetadata
 from app.utils.error import DocumentLimitError
 
 
@@ -27,16 +28,16 @@ async def should_split_markdown_gr20_into_two_complete_sections():
     assert len(chunks) == 2
     assert [chunk.content for chunk in chunks] == [period, equipment]
     assert [chunk.metadata for chunk in chunks] == [
-        {
-            "header_path": "/GR20/Conseils Pratiques/",
-            "section_title": "Meilleure Période",
-            "header_level": 3,
-        },
-        {
-            "header_path": "/GR20/Conseils Pratiques/",
-            "section_title": "Équipement Essentiel",
-            "header_level": 3,
-        },
+        ChunkMetadata(
+            header_path="/GR20/Conseils Pratiques/",
+            section_title="Meilleure Période",
+            header_level=3,
+        ),
+        ChunkMetadata(
+            header_path="/GR20/Conseils Pratiques/",
+            section_title="Équipement Essentiel",
+            header_level=3,
+        ),
     ]
     for chunk in chunks:
         assert chunk.embedding_text.startswith("/GR20/Conseils Pratiques/")
@@ -57,7 +58,7 @@ async def should_split_markdown_without_leaking_ancestor_context_between_branche
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [equipment, route, alternative]
-    assert [chunk.metadata["header_path"] for chunk in chunks] == [
+    assert [chunk.metadata.header_path for chunk in chunks] == [
         "/GR20/Conseils/",
         "/GR20/Itinéraire/",
         "/GR10/",
@@ -75,11 +76,9 @@ async def should_split_markdown_with_a_heading_level_jump():
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert len(chunks) == 1
     assert chunks[0].content == section
-    assert chunks[0].metadata == {
-        "header_path": "/GR20/",
-        "section_title": "Ravitaillement",
-        "header_level": 3,
-    }
+    assert chunks[0].metadata == ChunkMetadata(
+        header_path="/GR20/", section_title="Ravitaillement", header_level=3
+    )
     assert chunks[0].embedding_text.startswith("/GR20/")
 
 
@@ -91,16 +90,12 @@ async def should_split_markdown_preserving_parent_intro_before_child_sections():
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [introduction, advice]
-    assert chunks[0].metadata == {
-        "header_path": "/",
-        "section_title": "GR20",
-        "header_level": 1,
-    }
-    assert chunks[1].metadata == {
-        "header_path": "/GR20/",
-        "section_title": "Conseils",
-        "header_level": 2,
-    }
+    assert chunks[0].metadata == ChunkMetadata(
+        header_path="/", section_title="GR20", header_level=1
+    )
+    assert chunks[1].metadata == ChunkMetadata(
+        header_path="/GR20/", section_title="Conseils", header_level=2
+    )
 
 
 async def should_split_markdown_preserving_tables_and_headings_inside_fenced_code():
@@ -125,11 +120,11 @@ Le paragraphe après le code appartient à cette section."""
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [commands, summary]
-    assert [chunk.metadata["section_title"] for chunk in chunks] == [
+    assert [chunk.metadata.section_title for chunk in chunks] == [
         "Commandes",
         "Résumé",
     ]
-    assert [chunk.metadata["header_path"] for chunk in chunks] == [
+    assert [chunk.metadata.header_path for chunk in chunks] == [
         "/Guide/",
         "/Guide/",
     ]
@@ -183,5 +178,5 @@ async def should_split_markdown_nesting_headings_deeper_than_six_levels():
 
     root, leaf = chunks
     assert leaf.content == deep
-    assert leaf.metadata["header_level"] == 7
+    assert leaf.metadata.header_level == 7
     assert leaf.hierarchy.parent_id == root.id

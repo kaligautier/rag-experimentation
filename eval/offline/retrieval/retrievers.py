@@ -65,7 +65,7 @@ async def corpus_sections() -> list[Section]:
     for path in CORPUS_FILES:
         for chunk in await chunker.split(path.read_text(encoding="utf-8")):
             if chunk.is_leaf:
-                label = section_label(chunk_section_parts(chunk.metadata))
+                label = section_label(chunk_section_parts(chunk.metadata.model_dump()))
                 contents.setdefault(label, []).append(chunk.content)
     return [Section((label,), "\n".join(parts)) for label, parts in contents.items()]
 

@@ -59,6 +59,7 @@ async def should_merge_matching_siblings_and_keep_their_evidence():
     assert results[0].similarity_score == 0.9
     assert results[0].score_type == "max_leaf_cosine"
     assert results[0].hierarchy == nodes[1].hierarchy
+    assert results[0].metadata == nodes[1].metadata
 
 
 @pytest.mark.parametrize("indices,budget", [((2,), 4096), ((2, 3), 1)])
@@ -94,27 +95,6 @@ async def should_keep_leaves_when_parent_is_missing():
     assert await merge_parent_contexts(hits, repository, 4096) == hits
 
 
-async def should_preserve_document_metadata_without_leaf_specific_fields():
-    nodes, hits, repository = await tree_and_hits()
-    provenance = {"country_code": "FR", "source": "policy", "section_title": "Document"}
-    nodes[1].metadata.update(country_code="GB", page=1)
-    hits = [
-        hit.model_copy(
-            update={
-                "metadata": {"page": 9, "leaf_only": True, **provenance},
-                "document_metadata": provenance,
-            }
-        )
-        for hit in hits
-    ]
-
-    results = await merge_parent_contexts(hits, repository, 4096)
-
-    assert results[0].metadata == {**nodes[1].metadata, **provenance}
-    assert results[0].document_metadata == provenance
-    assert "document_metadata" not in results[0].model_dump()
-
-
 async def branching_tree_and_hits():
     parsed = await HierarchicalChunker().split(
         "# Root\n\n"
@@ -139,7 +119,7 @@ async def branching_tree_and_hits():
     selected = [
         node
         for node in nodes
-        if node.metadata.get("section_title") in {"A0", "A1", "B0", "B1", "C0"}
+        if node.metadata.section_title in {"A0", "A1", "B0", "B1", "C0"}
     ]
     hits = [
         SearchHit(
@@ -148,7 +128,7 @@ async def branching_tree_and_hits():
             chunk_id=node.id,
             chunk_content=node.content,
             chunk_index=node.chunk_index,
-            similarity_score=0.95 if node.metadata["section_title"] == "C0" else 0.8,
+            similarity_score=0.95 if node.metadata.section_title == "C0" else 0.8,
             hierarchy=node.hierarchy,
             matched_chunk_ids=[node.id],
         )
@@ -177,7 +157,7 @@ async def should_absorb_matches_in_unpromoted_branches_into_selected_ancestor():
 @pytest.mark.parametrize("broken_link", ["document", "child", "level", "missing"])
 async def should_keep_descendant_when_its_ancestor_chain_is_invalid(broken_link):
     nodes, hits, repository = await branching_tree_and_hits()
-    branch = next(node for node in nodes if node.metadata.get("section_title") == "C")
+    branch = next(node for node in nodes if node.metadata.section_title == "C")
     if broken_link == "document":
         branch.document_id = uuid4()
     elif broken_link == "child":

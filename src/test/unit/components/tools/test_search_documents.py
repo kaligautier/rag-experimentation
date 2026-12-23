@@ -8,7 +8,7 @@ import pytest
 
 from app import dependencies
 from app.components.tools.custom.search_documents import search_documents
-from app.services.rag.models import MediaType, SearchHit
+from app.services.rag.models import ChunkMetadata, MediaType, SearchHit
 from test.unit.fakes import fake_unit_of_work
 
 DOCUMENT_ID = UUID(int=1)
@@ -37,7 +37,7 @@ async def should_return_json_results(uow):
             similarity_score=0.87654,
             document_title="GR20",
             chunk_index=3,
-            metadata={"page": 1},
+            metadata=ChunkMetadata(header_path="/GR20/", section_title="Route"),
             matched_chunk_ids=[CHUNK_ID],
         )
     ]
@@ -59,8 +59,17 @@ async def should_return_json_results(uow):
                 "chunk_index": 3,
                 "similarity_score": 0.877,
                 "content": "16 stages.",
-                "metadata": {"page": 1},
-                "hierarchy": None,
+                "metadata": {
+                    "header_path": "/GR20/",
+                    "section_title": "Route",
+                    "header_level": None,
+                },
+                "hierarchy": {
+                    "parent_id": None,
+                    "child_ids": [],
+                    "level": 0,
+                    "token_count": 0,
+                },
                 "matched_chunk_ids": [str(CHUNK_ID)],
                 "score_type": "cosine",
             }

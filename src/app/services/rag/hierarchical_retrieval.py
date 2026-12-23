@@ -43,7 +43,7 @@ def _group_by_parent(hits: Iterable[SearchHit]) -> dict[UUID, list[SearchHit]]:
     """Gather the hits that name the same direct parent."""
     groups: dict[UUID, list[SearchHit]] = defaultdict(list)
     for hit in hits:
-        if hit.hierarchy and hit.hierarchy.parent_id:
+        if hit.hierarchy.parent_id:
             groups[hit.hierarchy.parent_id].append(hit)
     return groups
 
@@ -57,8 +57,7 @@ def _can_replace(
     """Whether most children of this parent match and its text is short enough."""
     hierarchy = parent.hierarchy
     return (
-        hierarchy is not None
-        and 0 < hierarchy.token_count <= max_parent_tokens
+        0 < hierarchy.token_count <= max_parent_tokens
         and all(links.get(child.chunk_id) == parent.id for child in children)
         and len(children) > len(hierarchy.child_ids) / 2
     )
@@ -76,8 +75,7 @@ def _promote(parent: Chunk, children: list[SearchHit]) -> SearchHit:
         chunk_index=parent.chunk_index,
         similarity_score=best.similarity_score,
         score_type="max_leaf_cosine",
-        metadata={**parent.metadata, **best.document_metadata},
-        document_metadata=best.document_metadata,
+        metadata=parent.metadata,
         hierarchy=parent.hierarchy,
         matched_chunk_ids=_evidence(children),
     )
@@ -102,9 +100,7 @@ async def _load_ancestors(
     links: dict[UUID, UUID] = {}
     attempted: set[UUID] = set()
     frontier: dict[UUID, tuple[UUID, ChunkHierarchy]] = {
-        hit.chunk_id: (hit.document_id, hit.hierarchy)
-        for hit in hits
-        if hit.hierarchy is not None
+        hit.chunk_id: (hit.document_id, hit.hierarchy) for hit in hits
     }
     while frontier:
         missing = {
@@ -118,20 +114,16 @@ async def _load_ancestors(
         following: dict[UUID, tuple[UUID, ChunkHierarchy]] = {}
         for child_id, (document_id, info) in frontier.items():
             parent = parents.get(info.parent_id)
-            parent_info = parent.hierarchy if parent is not None else None
-            # ``parent_info`` without children is the ``parent.is_leaf`` case.
             if (
                 parent is None
-                or parent_info is None
-                or not parent_info.child_ids
                 or parent.document_id != document_id
-                or child_id not in parent_info.child_ids
-                or info.level != parent_info.level + 1
+                or child_id not in parent.hierarchy.child_ids
+                or info.level != parent.hierarchy.level + 1
             ):
                 continue
             links[child_id] = parent.id
             if parent.id not in links:
-                following[parent.id] = (parent.document_id, parent_info)
+                following[parent.id] = (parent.document_id, parent.hierarchy)
         frontier = following
     return parents, links
 

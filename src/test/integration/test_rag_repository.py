@@ -9,6 +9,7 @@ from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
 from app.services.rag.models import (
     Chunk,
     ChunkHierarchy,
+    ChunkMetadata,
     Document,
     DocumentStatus,
     MediaType,
@@ -17,6 +18,14 @@ from app.services.rag.models import (
 from app.utils.error import DocumentNotFoundError
 from test.integration.support import vector
 
+# What a document records about its own index.
+INDEXING = {
+    "leaf_count": 1,
+    "embedding_model": "embeddinggemma-2",
+    "embedding_document_prefix": "title: none | text: ",
+    "storage_key": "document/hash/returns.md",
+}
+
 
 def policy_document(**fields) -> Document:
     return Document(
@@ -24,7 +33,6 @@ def policy_document(**fields) -> Document:
         uri="file:///returns.txt",
         mime_type="text/plain",
         content_hash=uuid4().hex,
-        metadata={"country_code": "FR"},
         **fields,
     )
 
@@ -44,7 +52,7 @@ async def hierarchical_document(repository):
         document_id=document.id,
         content="# Returns\n\nWithin 30 days.\n\nKeep the receipt.",
         chunk_index=0,
-        metadata={"header_path": "/"},
+        metadata=ChunkMetadata(section_title="Returns", header_level=1),
         hierarchy=ChunkHierarchy(child_ids=leaf_ids, token_count=12),
     )
     leaves = [
@@ -54,7 +62,7 @@ async def hierarchical_document(repository):
             content=content,
             embedding=embedding,
             chunk_index=index,
-            metadata={"header_path": "/Returns/"},
+            metadata=ChunkMetadata(header_path="/Returns/"),
             hierarchy=ChunkHierarchy(parent_id=parent_id, level=1, token_count=6),
         )
         for index, (leaf_id, content, embedding) in enumerate(
@@ -84,9 +92,9 @@ async def should_rank_indexed_chunks_by_cosine_without_discarding_negative_score
 
     expected_names = [
         "aligned",
-        "british",
+        "close",
         "near_l2",
-        "without_country",
+        "distant",
         "orthogonal",
         "opposite",
     ]
@@ -101,6 +109,7 @@ async def should_rank_indexed_chunks_by_cosine_without_discarding_negative_score
     assert hits[0].chunk_content == best_chunk.content
     assert hits[0].document_title == "Document aligned"
     assert hits[0].chunk_index == 2
+    assert hits[0].metadata == best_chunk.metadata
 
 
 async def should_search_a_prefix_of_full_mrl_vectors(repository, searchable_chunks):
@@ -115,7 +124,7 @@ async def should_search_a_prefix_of_full_mrl_vectors(repository, searchable_chun
 
     assert [hit.chunk_id for hit in hits] == [
         searchable_chunks["aligned"].id,
-        searchable_chunks["british"].id,
+        searchable_chunks["close"].id,
     ]
 
 
@@ -128,13 +137,13 @@ async def should_limit_search_to_the_top_k_cosine_matches(
 
     assert [hit.chunk_id for hit in hits] == [
         searchable_chunks["aligned"].id,
-        searchable_chunks["british"].id,
+        searchable_chunks["close"].id,
     ]
 
 
 @pytest.mark.parametrize(
     ("threshold", "expected_names"),
-    [(0.8, ["aligned", "british"]), (1.0, ["aligned"])],
+    [(0.8, ["aligned", "close"]), (1.0, ["aligned"])],
 )
 async def should_apply_positive_similarity_threshold_inclusively(
     repository, searchable_chunks, threshold, expected_names
@@ -149,31 +158,6 @@ async def should_apply_positive_similarity_threshold_inclusively(
     assert [hit.chunk_id for hit in hits] == [
         searchable_chunks[name].id for name in expected_names
     ]
-
-
-@pytest.mark.parametrize(
-    ("country_code", "expected_names"),
-    [
-        ("FR", ["aligned", "near_l2", "orthogonal", "opposite"]),
-        ("GB", ["british"]),
-        ("CH", []),
-    ],
-)
-async def should_filter_country_using_document_metadata(
-    repository, searchable_chunks, country_code, expected_names
-):
-    hits = await repository.search(
-        SearchParameters(query="return policy", top_k=10, country_code=country_code),
-        vector(2.0, 0.0),
-    )
-
-    assert [hit.chunk_id for hit in hits] == [
-        searchable_chunks[name].id for name in expected_names
-    ]
-    # Chunks claim "CH": hits report the document country the filter matched.
-    assert [hit.metadata for hit in hits] == [
-        {"country_code": country_code, "page": 3}
-    ] * len(expected_names)
 
 
 @pytest.mark.parametrize(
@@ -238,9 +222,7 @@ async def should_search_leaves_only_and_return_their_hierarchy(
 
     assert [hit.chunk_id for hit in hits] == [leaf.id for leaf in leaves]
     assert [hit.hierarchy for hit in hits] == [leaf.hierarchy for leaf in leaves]
-    assert [hit.metadata for hit in hits] == [
-        {"header_path": "/Returns/", "country_code": "FR"}
-    ] * 2
+    assert [hit.metadata for hit in hits] == [leaf.metadata for leaf in leaves]
 
 
 async def should_load_linked_parent_contexts_by_id(repository, hierarchical_document):
@@ -290,21 +272,21 @@ async def should_find_a_document_by_content_hash_without_its_chunks(
 
 
 async def should_persist_a_document_with_its_chunks_in_index_order(repository):
-    document = policy_document(created_at=datetime(2026, 1, 1))
+    document = policy_document(created_at=datetime(2026, 1, 1), **INDEXING)
     chunks = [
         Chunk(
             document_id=document.id,
             content="Keep the receipt.",
             embedding=vector(0.0, 2.0),
             chunk_index=1,
-            metadata={"page": 2},
+            metadata=ChunkMetadata(section_title="Receipt", header_level=2),
         ),
         Chunk(
             document_id=document.id,
             content="Return within 30 days.",
             embedding=vector(3.0, 4.0),
             chunk_index=0,
-            metadata={"page": 1},
+            metadata=ChunkMetadata(section_title="Delay", header_level=2),
         ),
     ]
     await repository.create_document(document)
@@ -320,7 +302,7 @@ async def should_persist_a_document_with_its_chunks_in_index_order(repository):
     assert stored.chunks == [without_embedding(chunk) for chunk in reversed(chunks)]
 
 
-async def should_update_document_metadata_and_return_the_stored_timestamp(
+async def should_update_what_indexing_changes_and_return_the_stored_timestamp(
     repository,
 ):
     document = policy_document()
@@ -331,7 +313,7 @@ async def should_update_document_metadata_and_return_the_stored_timestamp(
             "title": "Return policy",
             "status": DocumentStatus.INDEXED,
             "chunk_count": 2,
-            "metadata": {"country_code": "FR", "version": 2},
+            **INDEXING,
         }
     )
 
@@ -342,11 +324,8 @@ async def should_update_document_metadata_and_return_the_stored_timestamp(
     stored = await repository.get_document(document.id)
     assert updated == stored
     assert stored.updated_at > document.updated_at
-    assert (stored.title, stored.status, stored.chunk_count, stored.metadata) == (
-        "Return policy",
-        DocumentStatus.INDEXED,
-        2,
-        {"country_code": "FR", "version": 2},
+    assert stored.model_dump(exclude={"updated_at"}) == changed.model_dump(
+        exclude={"updated_at"}
     )
 
 

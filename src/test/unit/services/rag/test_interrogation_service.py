@@ -17,7 +17,7 @@ from test.unit.fakes import fake_unit_of_work
     ("options", "expected_dimensions"),
     [
         ({}, 768),
-        ({"top_k": 3, "similarity_threshold": 0.75, "country_code": "FR"}, 768),
+        ({"top_k": 3, "similarity_threshold": 0.75}, 768),
         ({"embedding_dimensions": 256}, 256),
         ({"media_type": MediaType.IMAGE}, 768),
     ],
@@ -34,7 +34,6 @@ async def should_forward_query_embedding_and_search_options(
         similarity_score=0.9,
         document_title="Return policy",
         chunk_index=2,
-        metadata={"page": 3},
     )
 
     parameters = SearchParameters(query=query, **options)

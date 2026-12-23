@@ -2,10 +2,10 @@
 
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal, Optional
+from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config.settings import RagSettings, settings
 
@@ -36,13 +36,22 @@ class MediaType(str, Enum):
 
 
 class ChunkHierarchy(BaseModel):
-    """Persisted links between a context node and its direct children."""
+    """Links between a context node and its direct children."""
 
-    version: Literal[1] = 1
     parent_id: UUID | None = None
     child_ids: list[UUID] = Field(default_factory=list)
     level: int = Field(default=0, ge=0)
     token_count: int = Field(default=0, ge=0)
+
+
+class ChunkMetadata(BaseModel):
+    """Where a chunk stands among the headings of its document."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    header_path: str = Field(default="/", description="Titles above the section")
+    section_title: str | None = None
+    header_level: int | None = None
 
 
 class ParsedChunk(BaseModel):
@@ -51,7 +60,7 @@ class ParsedChunk(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     content: str
     media_type: MediaType = MediaType.TEXT
-    metadata: dict = Field(default_factory=dict)
+    metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
     hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
 
     @property
@@ -61,10 +70,9 @@ class ParsedChunk(BaseModel):
     @property
     def embedding_text(self) -> str:
         """Include parent headings in retrieval without changing the source text."""
-        header_path = self.metadata.get("header_path", "/")
-        if header_path == "/":
+        if self.metadata.header_path == "/":
             return self.content
-        return f"{header_path}\n\n{self.content}"
+        return f"{self.metadata.header_path}\n\n{self.content}"
 
 
 class Chunk(BaseModel):
@@ -78,38 +86,38 @@ class Chunk(BaseModel):
         default=None, description="Leaf vector; parent contexts have no embedding"
     )
     chunk_index: int = Field(description="Sequence position in document")
-    metadata: dict = Field(default_factory=dict, description="Custom metadata")
-    hierarchy: ChunkHierarchy | None = None
+    metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
+    hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
     created_at: datetime = Field(default_factory=naive_utcnow)
 
     @property
     def is_leaf(self) -> bool:
-        return self.hierarchy is None or not self.hierarchy.child_ids
+        return not self.hierarchy.child_ids
 
 
 class Document(BaseModel):
-    """A document with metadata and chunks."""
+    """A document, how it was indexed, and its chunks."""
 
     id: UUID = Field(default_factory=uuid4, description="Unique document identifier")
     title: str = Field(description="Document title")
     uri: str = Field(description="Original document URI/path")
     mime_type: str = Field(description="MIME type (application/pdf, etc.)")
     content_hash: str = Field(description="SHA256 hash of original content")
-    metadata: dict = Field(default_factory=dict, description="Custom metadata")
     status: DocumentStatus = Field(default=DocumentStatus.PENDING)
     chunk_count: int = Field(default=0, description="Number of chunks created")
+    leaf_count: int = Field(default=0, description="Number of searchable chunks")
+    embedding_model: str | None = Field(
+        default=None, description="Model of the vectors; the oldest documents name none"
+    )
+    embedding_document_prefix: str | None = None
+    storage_key: str | None = Field(
+        default=None, description="Where the original file is stored"
+    )
     created_at: datetime = Field(default_factory=naive_utcnow)
     updated_at: datetime = Field(default_factory=naive_utcnow)
     chunks: list[Chunk] = Field(
         default_factory=list, description="Nested chunks (optional)"
     )
-
-    @property
-    def leaf_count(self) -> int:
-        """Searchable chunks, counted at indexing when the chunks are not loaded."""
-        if self.chunks:
-            return sum(chunk.is_leaf for chunk in self.chunks)
-        return self.metadata.get("leaf_count", self.chunk_count)
 
 
 class SearchHit(BaseModel):
@@ -122,13 +130,8 @@ class SearchHit(BaseModel):
     similarity_score: float = Field(description="Cosine similarity score [-1, 1]")
     document_title: str = Field(description="Document title for context")
     chunk_index: int = Field(description="Chunk sequence position")
-    metadata: dict = Field(default_factory=dict, description="Chunk/document metadata")
-    document_metadata: dict = Field(
-        default_factory=dict,
-        exclude=True,
-        description="Document provenance kept separate from chunk-specific metadata",
-    )
-    hierarchy: ChunkHierarchy | None = None
+    metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
+    hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
     matched_chunk_ids: list[UUID] = Field(default_factory=list)
     score_type: Literal["cosine", "max_leaf_cosine"] = "cosine"
 
@@ -149,10 +152,6 @@ class SearchParameters(BaseModel):
         le=1.0,
         description="Minimum cosine similarity (0.0 = no filter); "
         "RAG_SIMILARITY_THRESHOLD by default",
-    )
-    country_code: Optional[str] = Field(
-        default=None,
-        description="Optional country code filter",
     )
     media_type: MediaType | None = Field(
         default=None,

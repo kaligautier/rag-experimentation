@@ -48,7 +48,7 @@ async def should_block_embeddings_and_only_warn_at_startup_when_dimensions_diffe
     [
         "DROP TABLE rag_chunks CASCADE",
         "DROP TABLE rag_documents CASCADE",
-        "ALTER TABLE rag_chunks DROP COLUMN media_type",
+        "ALTER TABLE rag_chunks DROP COLUMN parent_id",
     ],
 )
 async def should_refuse_to_start_before_migrations_complete_the_schema(

@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.services.rag.models import (
     ChunkHierarchy,
+    ChunkMetadata,
     IndexationResult,
     MediaType,
     SearchHit,
@@ -33,8 +34,8 @@ class SearchResult(_View):
     similarity_score: Annotated[float, AfterValidator(lambda score: round(score, 3))]
     content: str = Field(validation_alias="chunk_content")
     media_type: MediaType
-    metadata: dict
-    hierarchy: ChunkHierarchy | None
+    metadata: ChunkMetadata
+    hierarchy: ChunkHierarchy
     matched_chunk_ids: list[UUID]
     score_type: str
 
@@ -96,9 +97,9 @@ class ChunkDetail(_View):
     id: UUID
     content: str
     media_type: MediaType
-    metadata: dict
+    metadata: ChunkMetadata
     is_leaf: bool
-    hierarchy: ChunkHierarchy | None
+    hierarchy: ChunkHierarchy
 
 
 class DocumentDetail(DocumentSummary):

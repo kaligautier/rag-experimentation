@@ -6,6 +6,7 @@ drops only its own schema. The container must expose PostgreSQL on its port 5432
 
 import asyncio
 import hashlib
+import json
 import os
 import subprocess
 from datetime import datetime, timedelta
@@ -188,19 +189,18 @@ async def should_backfill_legacy_nulls_in_utc_before_requiring_values(
 
     assert result.returncode == 0, result.stderr
     document = await connection.fetchrow(
-        "SELECT doc_metadata, status, chunk_count, created_at, updated_at "
+        "SELECT leaf_count, status, chunk_count, created_at, updated_at "
         "FROM rag_documents"
     )
     chunk = await connection.fetchrow(
-        "SELECT chunk_metadata, created_at, media_type FROM rag_chunks"
+        "SELECT header_path, created_at, media_type FROM rag_chunks"
     )
-    assert (document["doc_metadata"], document["status"], document["chunk_count"]) == (
-        "{}",
+    assert (document["leaf_count"], document["status"], document["chunk_count"]) == (
+        0,
         "pending",
         0,
     )
-    assert chunk["chunk_metadata"] == "{}"
-    assert chunk["media_type"] == "text"
+    assert (chunk["header_path"], chunk["media_type"]) == ("/", "text")
     utc_now = datetime.utcnow()
     for timestamp in (
         document["created_at"],
@@ -263,3 +263,135 @@ async def should_convert_a_table_that_held_the_vectors_of_another_model(
             "SELECT embedding <=> $1::vector FROM rag_chunks WHERE chunk_index = 1",
             vector,
         ) == pytest.approx(0)
+
+
+async def insert_with_json_metadata(connection, metadata, chunks):
+    """Store a document as the application did before the changeset 010."""
+    document_id = uuid4()
+    await connection.execute(
+        "INSERT INTO rag_documents "
+        "(id, title, uri, mime_type, content_hash, doc_metadata) "
+        "VALUES ($1, 'Stored', 'stored.md', 'text/markdown', $2, $3)",
+        document_id,
+        document_id.hex,
+        json.dumps(metadata),
+    )
+    vector = "[" + ",".join(["1"] + ["0"] * 767) + "]"
+    for index, (chunk_id, chunk_metadata) in enumerate(chunks):
+        is_leaf = not chunk_metadata.get("hierarchy", {}).get("child_ids")
+        await connection.execute(
+            "INSERT INTO rag_chunks "
+            "(id, document_id, content, chunk_index, embedding, chunk_metadata) "
+            "VALUES ($1, $2, 'Stored', $3, $4::vector, $5)",
+            chunk_id,
+            document_id,
+            index,
+            vector if is_leaf else None,
+            json.dumps(chunk_metadata),
+        )
+    return document_id
+
+
+async def should_move_the_json_metadata_to_columns(migration_db):
+    connection, migrate, _ = migration_db
+    # The twelve changesets applied while the metadata was JSON.
+    result = await migrate("update-count", "--count=12")
+    assert result.returncode == 0, result.stderr
+    parent_id, leaf_ids = uuid4(), [uuid4(), uuid4()]
+    current = await insert_with_json_metadata(
+        connection,
+        {
+            "embedding_model": "embeddinggemma-2",
+            "embedding_document_prefix": "title: none | text: ",
+            "embedding_dimensions": 768,
+            "embedding_provider": "litellm",
+            "hierarchy_version": 1,
+            "leaf_count": 2,
+            "storage_key": "recorded/key.md",
+        },
+        [
+            (
+                parent_id,
+                {
+                    "filename": "key.md",
+                    "header_path": "/",
+                    "section_title": "GR20",
+                    "header_level": 1,
+                    "hierarchy": {
+                        "version": 1,
+                        "parent_id": None,
+                        "child_ids": [str(leaf_id) for leaf_id in leaf_ids],
+                        "level": 0,
+                        "token_count": 12,
+                    },
+                },
+            ),
+            *(
+                (
+                    leaf_id,
+                    {
+                        "filename": "key.md",
+                        "header_path": "/GR20/",
+                        "section_title": "Water",
+                        "header_level": 2,
+                        "section_part": part,
+                        "hierarchy": {
+                            "version": 1,
+                            "parent_id": str(parent_id),
+                            "child_ids": [],
+                            "level": 1,
+                            "token_count": 6,
+                        },
+                    },
+                )
+                for part, leaf_id in enumerate(leaf_ids)
+            ),
+        ],
+    )
+    # The oldest documents recorded nothing; their chunks may name the source.
+    named, unnamed, ambiguous = [
+        await insert_with_json_metadata(
+            connection, {}, [(uuid4(), {"filename": name}) for name in names]
+        )
+        for names in (["old.md", "old.md"], [""], ["one.md", "two.md"])
+    ]
+
+    result = await migrate("update")
+
+    assert result.returncode == 0, result.stderr
+    documents = await connection.fetch(
+        "SELECT id, embedding_model, embedding_document_prefix, leaf_count, "
+        "storage_key FROM rag_documents"
+    )
+    assert {row["id"]: tuple(row)[1:] for row in documents} == {
+        current: ("embeddinggemma-2", "title: none | text: ", 2, "recorded/key.md"),
+        named: (None, None, 2, f"{named}/{named.hex}/old.md"),
+        unnamed: (None, None, 1, f"{unnamed}/{unnamed.hex}"),
+        ambiguous: (None, None, 2, None),
+    }
+    chunks = await connection.fetch(
+        "SELECT id, header_path, section_title, header_level, parent_id, level, "
+        "token_count FROM rag_chunks WHERE document_id = $1 ORDER BY chunk_index",
+        current,
+    )
+    assert [tuple(row) for row in chunks] == [
+        (parent_id, "/", "GR20", 1, None, 0, 12),
+        *((leaf_id, "/GR20/", "Water", 2, parent_id, 1, 6) for leaf_id in leaf_ids),
+    ]
+
+
+async def should_keep_the_json_when_a_key_has_no_column(migration_db):
+    connection, migrate, _ = migration_db
+    result = await migrate("update-count", "--count=12")
+    assert result.returncode == 0, result.stderr
+    await insert_with_json_metadata(
+        connection, {"country_code": "FR"}, [(uuid4(), {"page": 3})]
+    )
+
+    result = await migrate("update")
+
+    assert result.returncode != 0
+    assert "doc_metadata.country_code" in result.stderr
+    assert "chunk_metadata.page" in result.stderr
+    assert await connection.fetchval("SELECT doc_metadata FROM rag_documents")
+    assert await connection.fetchval("SELECT chunk_metadata FROM rag_chunks")

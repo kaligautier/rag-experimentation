@@ -266,8 +266,11 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
   document records another model. `force=true` on the REST upload regenerates chunks
   while keeping the document ID.
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
-  `top_k`, an optional positive threshold, document metadata `country_code`, and the
-  chunk's `media_type` (`text`, `image`, `audio`, `video`; nothing indexes `video`).
+  `top_k`, an optional positive threshold, and the chunk's `media_type` (`text`,
+  `image`, `audio`, `video`; nothing indexes `video`).
+- The tables hold no JSON: a new piece of metadata is a typed column, added by a new
+  changeset, the entity and the domain model. `parent_id` links a chunk to its section;
+  `hierarchy.child_ids` is read from it and never stored.
 - One `RagUnitOfWork` per request or tool call holds the transaction.
   `IndexationService` commits it inside `changing_source`, which restores the source
   file when the commit fails; callers never commit. Upload ingress is bounded before
