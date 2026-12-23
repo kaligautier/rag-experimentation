@@ -234,7 +234,7 @@ def should_reject_missing_or_invalid_search_evidence(provider, events):
     [[], [search_call()], [{"errorCode": "MALFORMED_FUNCTION_CALL"}, answer()]],
 )
 def should_reject_a_missing_or_failed_answer(provider, events):
-    with pytest.raises(RuntimeError):
+    with pytest.raises(provider.AgentReplyError):
         provider._final_text(events)
 
 
@@ -257,6 +257,12 @@ def should_report_the_cause_the_session_recorded_for_a_failed_run(
     assert provider.call_api("Question", {}, {}) == {
         "error": "API returned HTTP 500 (ContextWindowExceededError)"
     }
+
+
+def should_report_why_a_successful_run_gave_no_answer(provider, monkeypatch):
+    events = [search_call(), search_response(), {"errorCode": "MAX_TOKENS"}]
+    api(monkeypatch, provider, lambda request: httpx.Response(200, json=events))
+    assert provider.call_api("Question", {}, {}) == {"error": "ADK MAX_TOKENS"}
 
 
 def should_report_a_failure_without_its_raw_message(provider, monkeypatch):

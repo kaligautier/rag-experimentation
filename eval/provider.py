@@ -38,6 +38,19 @@ SEARCH_TOOL = "search_documents"
 _logger = logging.getLogger(__name__)
 
 
+class AgentReplyError(RuntimeError):
+    """The run ended without an answer: an ADK error code or a fixed text."""
+
+
+class AgentRunError(RuntimeError):
+    """POST /run failed; ``cause`` is the error code the session recorded, if any."""
+
+    def __init__(self, status_code: int, cause: str | None):
+        super().__init__(
+            f"API returned HTTP {status_code}" + (f" ({cause})" if cause else "")
+        )
+
+
 @dataclass
 class _TracerProviderState:
     provider: TracerProvider | None = None
@@ -126,7 +139,7 @@ def _final_text(events: list[dict]) -> str:
     """The agent's last non-partial text, after refusing any failed event."""
     for event in events:
         if event.get("errorCode"):
-            raise RuntimeError(f"ADK {event['errorCode']}")
+            raise AgentReplyError(f"ADK {event['errorCode']}")
     for event in reversed(events):
         if event.get("partial") or event.get("author") == "user":
             continue
@@ -138,7 +151,7 @@ def _final_text(events: list[dict]) -> str:
         )
         if text.strip():
             return text.strip()
-    raise RuntimeError("ADK returned no final model response")
+    raise AgentReplyError("ADK returned no final model response")
 
 
 def _token_usage(events: list[dict]) -> dict[str, int]:
@@ -252,15 +265,6 @@ def _replay_tool_spans(calls: list[dict]) -> None:
                 span.set_status(trace.StatusCode.ERROR)
 
 
-class AgentRunError(RuntimeError):
-    """POST /run failed; ``cause`` is the error code the session recorded, if any."""
-
-    def __init__(self, status_code: int, cause: str | None):
-        super().__init__(
-            f"API returned HTTP {status_code}" + (f" ({cause})" if cause else "")
-        )
-
-
 def _recorded_error(options: dict[str, Any], session_path: str) -> str | None:
     """The run's error code: a 500 body hides it, the stored session keeps it.
 
@@ -324,7 +328,7 @@ def call_api(prompt, options, context):
     try:
         with _provider_span(context, _otlp_endpoint(options)):
             return _run_case(prompt, options, context)
-    except AgentRunError as error:
+    except (AgentRunError, AgentReplyError) as error:
         return {"error": str(error)}
     except httpx.HTTPStatusError as error:
         return {"error": f"API returned HTTP {error.response.status_code}"}
