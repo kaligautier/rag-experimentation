@@ -110,7 +110,10 @@ llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0
   --embedding --alias embeddinggemma-2 --port <port>
 ```
 
-Then index and search as for a text, with `media_type` to keep one medium:
+A voice note then lasts 20 seconds at most: sounds take 25 tokens per second, and
+llama.cpp reads 512 at once. For longer ones, raise `--batch-size` and `--ubatch-size`.
+
+Index and search as for a text, with `media_type` to keep one medium:
 
 ```bash
 curl -F 'file=@docs/fixtures/campsite.png' -F 'title=Campsite' "$API/rag/index"
@@ -131,6 +134,6 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
 | 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another model: run the migration, then index the files again |
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
-| 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`: see [Images and voice notes](#images-and-voice-notes) |
+| 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |
 | 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |
 | The agent answers without searching | Look for `search_documents` in the events of `/run`. Small models skip tools more often: serve a larger one |

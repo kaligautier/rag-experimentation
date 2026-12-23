@@ -26,8 +26,10 @@ prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
 3. When most chunks of a section match, the whole section replaces them.
 
 `media_type` keeps one medium: `text`, `image` or `audio`. Without it, all of them are
-ranked together, and texts tend to come first: a question is a text, and is often closer
-to another text than to the image or the sound that answers it.
+ranked together, but a score does not mean the same for each: a text on a close subject
+can come before the image or the sound that answers. With the sample files, "How much
+water should I carry?" gives 0.75 to the passage on water treatment and 0.73 to the voice
+note that says three litres.
 
 `embedding_dimensions`, from 128 to 768, compares only the start of the vectors.
 EmbeddingGemma is trained for this (Matryoshka Representation Learning).
