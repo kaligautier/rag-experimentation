@@ -1,11 +1,12 @@
 """Validate offline RAG datasets, section labels and retrieval, with no model call."""
 
+import json
 import re
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 import yaml
 
@@ -214,7 +215,26 @@ def should_reject_invalid_retrieval_config(modules, config):
     assert result["error"].startswith("Retrieval failed (ValueError")
 
 
-def should_print_rank_labels_and_passages_from_the_search_tool(modules, monkeypatch):
+def _search_api(monkeypatch, retrievers, handler):
+    """Route the retriever's HTTP client to ``handler``; return the requests."""
+    requests = []
+
+    def record(request):
+        requests.append(request)
+        return handler(request)
+
+    client = httpx.AsyncClient
+
+    def mocked(**kwargs):
+        return client(transport=httpx.MockTransport(record), **kwargs)
+
+    monkeypatch.setattr(retrievers.httpx, "AsyncClient", mocked)
+    return requests
+
+
+def should_print_rank_labels_and_passages_from_the_search_endpoint(
+    modules, monkeypatch
+):
     hits = [
         {
             "content": "### Altitude\n- 2 706 m",
@@ -233,12 +253,14 @@ def should_print_rank_labels_and_passages_from_the_search_tool(modules, monkeypa
             },
         },
     ]
-    search = AsyncMock(
-        return_value={"status": "success", "result_count": 2, "results": hits}
+    monkeypatch.setenv("RAG_EVAL_API_URL", "http://api.test/")
+    requests = _search_api(
+        monkeypatch,
+        modules.retrievers,
+        lambda request: httpx.Response(
+            200, json={"status": "success", "result_count": 2, "results": hits}
+        ),
     )
-    release = AsyncMock()
-    monkeypatch.setattr(modules.retrievers, "search_documents", search)
-    monkeypatch.setattr(modules.retrievers, "release_loop_resources", release)
     result = modules.retrieve.call_api(
         "Question", {"config": {"top_k": 2, "hierarchical": True}}, {}
     )
@@ -246,15 +268,22 @@ def should_print_rank_labels_and_passages_from_the_search_tool(modules, monkeypa
         "#1\n[GR20 > Caractéristiques > Altitude]\n### Altitude\n- 2 706 m\n\n"
         "#2\n[GR20 > Statistiques]\n## Statistiques\n| a | b |"
     )
-    search.assert_awaited_once_with(
-        query="Question", top_k=2, similarity_threshold=0.0, hierarchical=True
-    )
-    release.assert_awaited_once()
+    assert [str(request.url) for request in requests] == ["http://api.test/rag/search"]
+    # The agent's tool searches text passages only: the same search is measured.
+    assert json.loads(requests[0].content) == {
+        "query": "Question",
+        "top_k": 2,
+        "similarity_threshold": 0.0,
+        "hierarchical": True,
+        "media_type": "text",
+    }
 
 
 def should_report_a_failed_search_as_a_provider_error(modules, monkeypatch):
-    search = AsyncMock(return_value={"status": "error", "error_code": 3002})
-    monkeypatch.setattr(modules.retrievers, "search_documents", search)
-    monkeypatch.setattr(modules.retrievers, "release_loop_resources", AsyncMock())
+    _search_api(
+        monkeypatch,
+        modules.retrievers,
+        lambda request: httpx.Response(503, json={"error_code": 3003}),
+    )
     result = modules.retrieve.call_api("Question", {}, {})
-    assert result["error"].startswith("Retrieval failed (RuntimeError")
+    assert result == {"error": "API returned HTTP 503"}

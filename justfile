@@ -88,8 +88,9 @@ run:
         $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
         adk-agent-template:latest local
 
-# Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.
-# Run `just eval-index` first. Every suite calls the RAG models and the judge behind LiteLLM.
+# Every suite calls the RAG models and the judge behind LiteLLM, through the API's
+# HTTP endpoints: run `just eval-index`, then `just eval-api` in another terminal.
+# Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus
 [group('eval')]
 eval:
     #!/usr/bin/env bash
@@ -134,6 +135,21 @@ eval-index: _check-uv
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
     PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
 
+# Serve the API on the rag_eval database for the suites (POST /run, POST /rag/search)
+[group('eval')]
+eval-api port="8001": _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ source_directory() }}
+    # The evaluation database, never the development one.
+    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
+    export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    # Pinned search settings, so a stale .env (e.g. an old 0.6 threshold) cannot filter
+    # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
+    export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
+    export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
+    cd src && uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port {{ port }}
+
 # Validate every Promptfoo configuration without calling a model
 [group('eval')]
 eval-check:
@@ -160,16 +176,12 @@ _promptfoo +args: _check-uv
     export PROMPTFOO_DISABLE_VAR_EXPANSION=true
     export PROMPTFOO_PYTHON="$PWD/.venv/bin/python"
     export PYTHONPATH="$PWD/src:$PWD"
-    # Suites read the dedicated evaluation database, never the development one.
-    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
-    # Pinned search settings, so a stale .env (e.g. an old 0.6 threshold) cannot filter
-    # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
-    export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
-    export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
+    # Suites call the API that `just eval-api` serves on the rag_eval database.
+    export RAG_EVAL_API_URL="${RAG_EVAL_API_URL:-http://127.0.0.1:8001}"
     # The judge goes through the LiteLLM proxy of LITELLM_API_BASE under these aliases,
-    # with its own key (PROMPTFOO_GRADER_API_KEY, e.g. a budget-capped team key); the RAG
-    # under test keeps LITELLM_API_KEY and its models from the settings. Without a judge
-    # key, the judge falls back to LITELLM_API_KEY.
+    # with its own key (PROMPTFOO_GRADER_API_KEY, e.g. a budget-capped team key); the API
+    # under test keeps LITELLM_API_KEY. Without a judge key, the judge falls back to
+    # LITELLM_API_KEY.
     export PROMPTFOO_GRADER_API_KEY="${PROMPTFOO_GRADER_API_KEY:-${LITELLM_API_KEY:-}}"
     export PROMPTFOO_GRADER_MODEL="${PROMPTFOO_GRADER_MODEL:-gemini-judge}"
     export PROMPTFOO_EMBEDDING_MODEL="${PROMPTFOO_EMBEDDING_MODEL:-gemini-embedding}"
@@ -182,6 +194,8 @@ _eval-suite suite *args:
     set -euo pipefail
     cd {{ source_directory() }}
     case "{{ suite }}" in generation|abstention|retrieval) ;; *) exit 2 ;; esac
+    api="${RAG_EVAL_API_URL:-http://127.0.0.1:8001}"
+    curl -fsS -o /dev/null "$api/health" || { echo "No API at $api: run just eval-api" >&2; exit 1; }
     # Delete only this campaign's generated report, so stale results cannot mask failure.
     rm -f "eval/.promptfoo/results/{{ suite }}.json"
     just _promptfoo eval -c eval/offline/{{ suite }}/promptfooconfig.yaml --no-cache --max-concurrency 1 -o "eval/.promptfoo/results/{{ suite }}.json" "${@:2}"

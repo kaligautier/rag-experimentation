@@ -1,4 +1,4 @@
-"""Check OTEL parent propagation and integrity of retrieved RAG evidence."""
+"""Check the HTTP agent provider: events read, passages kept, spans replayed."""
 
 import json
 from importlib import import_module
@@ -6,9 +6,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
-from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+PASSAGE = {
+    "document_id": "doc",
+    "chunk_id": "leaf",
+    "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
+    "metadata": {
+        "header_path": "/GR20/",
+        "section_title": "Caractéristiques",
+        "header_level": 2,
+    },
+}
 
 
 @pytest.fixture
@@ -24,65 +35,155 @@ def provider(monkeypatch):
         "get_tracer",
         lambda *args: module._tracer_provider_state.provider.get_tracer(*args),
     )
+    module.spans = exporter
     yield module
     if module._tracer_provider_state.provider:
         module._tracer_provider_state.provider.shutdown()
 
 
-def event(answer="Answer", partial=False, error_code=None):
-    return SimpleNamespace(
-        error_code=error_code,
-        error_message="fixture error",
-        author="agent",
-        usage_metadata=None,
-        partial=partial,
-        is_final_response=lambda: bool(answer),
-        content=SimpleNamespace(parts=[SimpleNamespace(text=answer, thought=False)]),
-    )
-
-
-def evidence(results=None, *, trace_id=42, schema="legacy"):
-    if results is None:
-        results = [{"document_id": "doc", "chunk_id": "leaf", "content": "Fact"}]
-    args_key, result_key = (
-        ("gcp.vertex.agent.tool_call_args", "gcp.vertex.agent.tool_response")
-        if schema == "legacy"
-        else ("gen_ai.tool.call.arguments", "gen_ai.tool.call.result")
-    )
-    return SimpleNamespace(
-        context=SimpleNamespace(trace_id=trace_id),
-        start_time=1,
-        status=SimpleNamespace(status_code=trace.StatusCode.OK),
-        attributes={
-            "gen_ai.tool.name": "search_documents",
-            "gen_ai.tool.call.id": "a",
-            args_key: json.dumps({"query": "Query"}),
-            result_key: json.dumps(
-                {"status": "success", "result_count": len(results), "results": results}
-            ),
+def search_call(call_id="call_1", query="Query"):
+    return {
+        "content": {
+            "role": "model",
+            "parts": [
+                {"text": "thinking", "thought": True},
+                {
+                    "functionCall": {
+                        "id": call_id,
+                        "name": "search_documents",
+                        "args": {"query": query},
+                    }
+                },
+            ],
         },
-    )
-
-
-@pytest.mark.parametrize("schema", ["legacy", "v2"])
-def should_capture_only_actual_passages_in_current_trace(provider, schema):
-    unrelated = evidence(trace_id=99)
-    result = provider._capture_documents([unrelated, evidence(schema=schema)], 42)
-    assert result == {
-        "documents": ["Fact"],
-        "searches": [{"call_id": "a", "query": "Query"}],
-        "sections": [],
+        "author": "template_agent",
+        "usageMetadata": {
+            "promptTokenCount": 100,
+            "candidatesTokenCount": 20,
+            "totalTokenCount": 120,
+            "cachedContentTokenCount": 10,
+        },
     }
 
 
-def should_accept_completed_empty_search(provider):
-    assert provider._capture_documents([evidence([])], 42)["documents"] == []
+def search_response(call_id="call_1", results=None, status="success"):
+    results = [PASSAGE] if results is None else results
+    return {
+        "content": {
+            "role": "user",
+            "parts": [
+                {
+                    "functionResponse": {
+                        "id": call_id,
+                        "name": "search_documents",
+                        "response": {
+                            "status": status,
+                            "result_count": len(results),
+                            "results": results,
+                        },
+                    }
+                }
+            ],
+        },
+        "author": "template_agent",
+    }
 
 
-def should_allow_no_search_only_when_not_required(provider):
+def answer(text="Answer"):
+    return {
+        "content": {
+            "role": "model",
+            "parts": [{"text": "thinking", "thought": True}, {"text": text}],
+        },
+        "author": "template_agent",
+        "usageMetadata": {"promptTokenCount": 200, "totalTokenCount": 230},
+    }
+
+
+def api(monkeypatch, module, run, *, session=None):
+    """Serve the ADK routes the provider calls; return the requests it sent."""
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.method == "POST" and request.url.path.endswith("/sessions"):
+            return httpx.Response(200, json={"id": "s"})
+        if request.url.path == "/run":
+            return run(request)
+        return httpx.Response(200, json=session or {"events": []})
+
+    client = httpx.Client
+
+    def mocked(**kwargs):
+        return client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(module.httpx, "Client", mocked)
+    return requests
+
+
+def should_send_the_question_to_run_in_a_new_session(provider, monkeypatch):
+    events = [search_call(), search_response(), answer()]
+    requests = api(
+        monkeypatch, provider, lambda request: httpx.Response(200, json=events)
+    )
+    context = {
+        "evaluationId": "eval-1",
+        "testCaseId": "case-1",
+        "vars": {"reference": "REFERENCE_ONLY"},
+    }
+
+    result = provider.call_api(
+        "Question", {"config": {"api_url": "http://api.test"}}, context
+    )
+
+    assert result["output"] == "Answer"
+    assert result["metadata"]["documents"] == [
+        "[GR20 > Caractéristiques]\n" + PASSAGE["content"]
+    ]
+    assert result["metadata"]["searches"] == [{"call_id": "call_1", "query": "Query"}]
+    assert result["metadata"]["sections"] == [
+        "[GR20 > Caractéristiques]",
+        "[GR20 > Caractéristiques > Altitude]",
+    ]
+    assert result["tokenUsage"] == {
+        "total": 350,
+        "prompt": 300,
+        "completion": 20,
+        "cached": 10,
+    }
+    session, run = requests
+    assert str(session.url) == "http://api.test/apps/root/users/promptfoo-user/sessions"
+    assert json.loads(session.content) == {"session_id": "rag-eval-1-case-1"}
+    body = json.loads(run.content)
+    assert body["session_id"] == "rag-eval-1-case-1"
+    assert body["new_message"] == {"role": "user", "parts": [{"text": "Question"}]}
+    assert "REFERENCE_ONLY" not in str(body)
+
+
+def should_replay_each_tool_call_as_a_span_under_the_case(provider, monkeypatch):
+    events = [search_call(), search_response(), answer()]
+    api(monkeypatch, provider, lambda request: httpx.Response(200, json=events))
+
+    provider.call_api("Question", {}, {})
+
+    spans = {span.name: span for span in provider.spans.get_finished_spans()}
+    tool, case = spans["execute_tool search_documents"], spans[provider.PROVIDER_SPAN]
+    assert tool.parent.span_id == case.context.span_id
+    assert tool.attributes["gen_ai.tool.name"] == "search_documents"
+    assert json.loads(tool.attributes["gen_ai.tool.call.arguments"]) == {
+        "query": "Query"
+    }
+
+
+def should_open_one_session_per_repeat(provider):
+    context = {"evaluationId": "e", "testCaseId": "t", "repeatIndex": 2}
+    assert provider._session_id(context) == "rag-e-t-repeat-2"
+
+
+def should_require_a_search_only_when_configured(provider):
     with pytest.raises(ValueError):
-        provider._capture_documents([], 42)
-    assert provider._capture_documents([], 42, require_search=False) == {
+        provider._capture_documents([])
+    assert provider._capture_documents([], require_search=False) == {
         "documents": [],
         "searches": [],
         "sections": [],
@@ -91,181 +192,80 @@ def should_allow_no_search_only_when_not_required(provider):
     assert provider._require_search({"config": {"require_search": False}}) is False
 
 
-def should_report_sections_covered_by_retrieved_passages(provider):
-    parent = {
-        "document_id": "doc",
-        "chunk_id": "parent",
-        "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
-        "metadata": {
-            "header_path": "/GR20/",
-            "section_title": "Caractéristiques",
-            "header_level": 2,
-        },
-    }
-    result = provider._capture_documents([evidence([parent])], 42)
-    assert result["sections"] == [
-        "[GR20 > Caractéristiques]",
-        "[GR20 > Caractéristiques > Altitude]",
-    ]
-    # The judge reads the heading path with the text, as the agent does.
-    assert result["documents"] == [
-        "[GR20 > Caractéristiques]\n## Caractéristiques\n\n### Altitude\n- 2 706 m"
-    ]
+def should_accept_a_completed_empty_search(provider):
+    calls = provider._tool_calls([search_call(), search_response(results=[])])
+    assert provider._capture_documents(calls)["documents"] == []
 
 
-def should_ignore_partial_final_text(provider):
-    assert (
-        provider._final_text_from_events([event(), event("Incomplete", partial=True)])
-        == "Answer"
-    )
+def should_ignore_tool_calls_other_than_search(provider):
+    calls = [{"id": "c", "name": "calculate", "args": {}, "response": {"result": 4}}]
+    assert provider._capture_documents(calls, require_search=False)["searches"] == []
 
 
 @pytest.mark.parametrize(
-    "broken",
-    ["missing", "args", "result", "count", "passage", "duplicate", "id", "error"],
+    "events",
+    [
+        [search_call()],
+        [search_response()],
+        [search_call(), search_response(), search_response()],
+        [search_call(), search_response(status="error")],
+        [search_call(query=" "), search_response()],
+        [search_call(), search_response(results=[{"content": "no ids"}])],
+    ],
 )
-def should_reject_missing_or_invalid_span_evidence(provider, broken):
-    item = evidence()
-    spans = [item]
-    if broken == "missing":
-        spans = []
-    elif broken == "args":
-        item.attributes["gcp.vertex.agent.tool_call_args"] = "{}"
-    elif broken == "result":
-        item.attributes["gcp.vertex.agent.tool_response"] = "{}"
-    elif broken == "count":
-        item.attributes["gcp.vertex.agent.tool_response"] = json.dumps(
-            {"status": "success", "result_count": 2, "results": []}
-        )
-    elif broken == "passage":
-        spans = [evidence([{"document_id": "doc", "chunk_id": "leaf", "content": ""}])]
-    elif broken == "duplicate":
-        spans.append(item)
-    elif broken == "id":
-        item.attributes.pop("gen_ai.tool.call.id")
-    elif broken == "error":
-        item.status.status_code = trace.StatusCode.ERROR
+def should_reject_missing_or_invalid_search_evidence(provider, events):
     with pytest.raises(ValueError):
-        provider._capture_documents(spans, 42)
+        provider._capture_documents(provider._tool_calls(events))
 
 
-@pytest.mark.parametrize("events", [[], [event(error_code="FAILED")]])
-def should_reject_missing_or_failed_answer(provider, events):
+@pytest.mark.parametrize(
+    "events",
+    [[], [search_call()], [{"errorCode": "MALFORMED_FUNCTION_CALL"}, answer()]],
+)
+def should_reject_a_missing_or_failed_answer(provider, events):
     with pytest.raises(RuntimeError):
-        provider._final_text_from_events(events)
+        provider._final_text(events)
 
 
-def should_reuse_exporter_and_refuse_endpoint_switch(provider, caplog):
-    first = provider._ensure_tracer_provider("http://localhost:4318/")
-    assert provider._ensure_tracer_provider("http://localhost:9999") is first
-    provider.OTLPSpanExporter.assert_called_once_with(
-        endpoint="http://localhost:4318/v1/traces"
-    )
-    provider.trace.set_tracer_provider.assert_called_once_with(first)
-    assert "ignoring request" in caplog.text
+def should_ignore_partial_and_thought_text(provider):
+    partial = {**answer("Partial"), "partial": True}
+    thought = {"content": {"parts": [{"text": "hidden", "thought": True}]}}
+    assert provider._final_text([answer(), partial, thought]) == "Answer"
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def should_link_parent_flush_and_clear_spans_between_rows(provider, fail):
-    exporter = provider.OTLPSpanExporter.return_value
-    previous = trace.get_current_span()
-    for index in range(2):
-        context = {
-            "traceparent": f"00-{index + 1:032x}-{7:016x}-01",
-            "evaluationId": "eval",
-            "testCaseId": str(index),
-        }
-        try:
-            with provider._provider_span(context, provider.DEFAULT_OTLP_ENDPOINT):
-                assert provider._tracer_provider_state.spans.get_finished_spans() == ()
-                if fail:
-                    raise RuntimeError("failure")
-        except RuntimeError:
-            pass
-        assert provider._tracer_provider_state.spans.get_finished_spans() == ()
-        assert trace.get_current_span() is previous
-    spans = exporter.get_finished_spans()
-    assert len(spans) == 2
-    for index, span in enumerate(spans):
-        assert span.context.trace_id == index + 1
-        assert span.parent.span_id == 7
-        assert span.attributes["promptfoo.eval.id"] == "eval"
-        assert span.attributes["promptfoo.test.id"] == str(index)
-        assert (span.status.status_code == trace.StatusCode.ERROR) == fail
-
-
-def should_report_provider_failure_without_raw_error(provider, monkeypatch):
-    monkeypatch.setattr(
+def should_report_the_cause_the_session_recorded_for_a_failed_run(
+    provider, monkeypatch
+):
+    session = {"events": [answer(), {"errorCode": "ContextWindowExceededError"}]}
+    api(
+        monkeypatch,
         provider,
-        "_run_workflow_provider",
-        AsyncMock(side_effect=RuntimeError("secret")),
+        lambda request: httpx.Response(500, json={"error_code": "GENERIC_ERROR"}),
+        session=session,
     )
     assert provider.call_api("Question", {}, {}) == {
-        "error": "ADK evaluation failed (RuntimeError)"
+        "error": "API returned HTTP 500 (ContextWindowExceededError)"
     }
 
 
-@pytest.mark.parametrize("fail", [False, True])
-async def should_run_adapter_keep_reference_out_and_close_database(
-    provider, monkeypatch, fail
-):
-    messages = []
-
-    class Runner:
-        def __init__(self, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def run_async(self, **kwargs):
-            messages.append(kwargs["new_message"])
-            assert kwargs["run_config"] is provider.RUN_CONFIG
-            if fail:
-                raise RuntimeError("synthetic failure")
-            with trace.get_tracer("test").start_as_current_span(
-                "execute_tool search_documents"
-            ) as span:
-                span.set_attributes(evidence().attributes)
-            yield event()
-
-    monkeypatch.setattr(provider, "Runner", Runner)
-    init_db, release = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(provider, "init_db", init_db)
-    monkeypatch.setattr(provider, "release_loop_resources", release)
-    with provider._provider_span({}, provider.DEFAULT_OTLP_ENDPOINT):
-        if fail:
-            with pytest.raises(RuntimeError):
-                await provider._run_workflow_provider("Question", {}, {})
-        else:
-            result = await provider._run_workflow_provider(
-                "Question", {}, {"vars": {"reference": "REFERENCE_ONLY"}}
-            )
-            assert result["output"] == "Answer"
-            assert result["metadata"]["documents"] == ["Fact"]
-            assert result["metadata"]["searches"] == [
-                {"call_id": "a", "query": "Query"}
-            ]
-            assert "REFERENCE_ONLY" not in str(result)
-    assert len(messages) == 1
-    assert messages[0].parts[0].text == "Question"
-    init_db.assert_awaited_once()
-    release.assert_awaited_once()
+def should_report_a_failure_without_its_raw_message(provider, monkeypatch):
+    monkeypatch.setattr(
+        provider, "_run_case", Mock(side_effect=RuntimeError("secret detail"))
+    )
+    assert provider.call_api("Question", {}, {}) == {
+        "error": "Agent evaluation failed (RuntimeError)"
+    }
 
 
-def should_capture_tool_content_in_spans_for_every_run(provider):
-    telemetry = provider.RUN_CONFIG.telemetry
-    assert telemetry.should_add_content_to_experimental_spans
-    assert telemetry.should_add_content_to_legacy_spans
+def should_reuse_exporter_and_refuse_endpoint_switch(provider, caplog):
+    first = provider._ensure_tracer_provider("http://one")
+    assert provider._ensure_tracer_provider("http://two") is first
+    assert "ignoring http://two" in caplog.text
 
 
 @pytest.mark.asyncio
-async def should_release_embeddings_client_and_database_after_each_call(
-    provider, monkeypatch
-):
+async def should_release_embeddings_client_and_database_after_each_call(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4]))
     lifecycle = import_module("eval.lifecycle")
     client = SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("closed")))
     close_db = AsyncMock()
@@ -277,3 +277,10 @@ async def should_release_embeddings_client_and_database_after_each_call(
 
     client.close.assert_awaited_once()
     close_db.assert_awaited_once()
+
+
+def should_keep_trace_assertions_on_the_provider_span(provider):
+    for suite in ("generation", "abstention"):
+        config = Path(__file__).resolve().parents[4] / "eval" / "offline" / suite
+        text = (config / "promptfooconfig.yaml").read_text(encoding="utf-8")
+        assert f"pattern: {provider.PROVIDER_SPAN}" in text

@@ -47,7 +47,7 @@ defaultTest:
   - type: trace-span-count
     metric: harness
     value:
-      pattern: promptfoo_google_adk_provider
+      pattern: rag_http_provider
       min: 1
       max: 1
   - type: trace-error-spans

@@ -23,14 +23,14 @@ dataset holds 52 answerable and 19 abstention cases over GR20, three distractor
 trails and one fictional trail; [`eval/README.md`](eval/README.md) gives the metrics, thresholds,
 confidence intervals, judge caveats and commands.
 
-## Google ADK provider
+## Agent provider
 
-[`eval/provider.py`](eval/provider.py) runs the Google ADK agent directly and
-returns its answer alongside the passages extracted from the agent's
-`search_documents` trace. The context assertions grade passages retrieved during
-that invocation, and the provider exports ADK traces to Promptfoo's local OTLP
-collector. It adapts Promptfoo's [Google ADK provider example](https://github.com/promptfoo/promptfoo/blob/main/examples/integration-google-adk/provider.py)
-to this project's retrieval evidence and evaluation suites.
+[`eval/provider.py`](eval/provider.py) asks the running API's agent each question
+over HTTP (`POST /run`, one ADK session per case) and returns its answer alongside
+the passages of the `search_documents` calls found in the returned events. The
+context assertions grade the passages retrieved during that run; the tool calls are
+replayed as spans for Promptfoo's trace and trajectory assertions. `just eval-api`
+serves the API on the evaluation database.
 
 Live runs call models and can incur costs; CI does not run them. The ADK
 reference-answer evaluation is documented in its [overview](eval/rag/correctness/OVERVIEW.md).

@@ -1,23 +1,24 @@
 """Retrievers compared by the retrieval suite, each returning ranked sections.
 
-``dense`` goes through the ``search_documents`` tool, the same contract the agent
-uses, so any change behind the tool (another index, a reranker, a new chunker)
-is evaluated without touching this file. ``random``, ``bm25`` and ``hybrid`` are
-reference columns computed here on the evaluation corpus: a floor to beat, a
-lexical family, and a reciprocal rank fusion of both families.
+``dense`` asks the running API (``POST /rag/search``, text passages only, as the
+agent's tool does), so any change behind the endpoint (another index, a reranker, a
+new chunker) is evaluated without touching this file. ``random``, ``bm25`` and
+``hybrid`` are reference columns computed here on the evaluation corpus: a floor to
+beat, a lexical family, and a reciprocal rank fusion of both families.
 """
 
 import hashlib
 import math
+import os
 import random
 import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
+import httpx
+
 from app.adapters.parsing.chunker import get_chunker
-from app.components.tools.custom.search_documents import search_documents
-from eval.lifecycle import release_loop_resources
 from eval.offline.manifest import CORPUS_FILES
 from eval.sections import (
     SEPARATOR,
@@ -36,6 +37,8 @@ BM25_K1 = 1.5
 BM25_B = 0.75
 RRF_K = 60
 HYBRID_DEPTH = 20
+DEFAULT_API_URL = "http://127.0.0.1:8001"
+SEARCH_TIMEOUT_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -111,20 +114,24 @@ async def bm25_sections(query: str, top_k: int) -> list[Section]:
 
 
 async def dense_sections(query: str, top_k: int, hierarchical: bool) -> list[Section]:
-    """Call the agent's search tool and read only its public result fields."""
-    try:
-        result = await search_documents(
-            query=query,
-            top_k=top_k,
-            similarity_threshold=0.0,
-            hierarchical=hierarchical,
+    """Ask the API's search endpoint and read only its public result fields."""
+    api_url = os.environ.get("RAG_EVAL_API_URL") or DEFAULT_API_URL
+    async with httpx.AsyncClient(
+        base_url=api_url.rstrip("/"), timeout=SEARCH_TIMEOUT_SECONDS
+    ) as client:
+        response = await client.post(
+            "/rag/search",
+            json={
+                "query": query,
+                "top_k": top_k,
+                "similarity_threshold": 0.0,
+                "hierarchical": hierarchical,
+                "media_type": "text",
+            },
         )
-    finally:
-        await release_loop_resources()
-    if result.get("status") != "success":
-        raise RuntimeError(f"search_documents failed: {result.get('error_code')}")
+    response.raise_for_status()
     sections = []
-    for hit in result["results"]:
+    for hit in response.json()["results"]:
         metadata = hit.get("metadata")
         labels = covered_section_labels(
             hit["content"], metadata if isinstance(metadata, dict) else {}

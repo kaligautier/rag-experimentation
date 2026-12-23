@@ -21,8 +21,8 @@ separate ADK `adk eval` path and is unchanged.
 
 ```
 eval/
-├── provider.py                    # Agent provider: runs root_agent, returns the answer and the retrieved passages
-├── lifecycle.py                   # Closes the embeddings client and DB pool after each case
+├── provider.py                    # Agent provider: POST /run, returns the answer and the retrieved passages
+├── lifecycle.py                   # Closes the embeddings client and DB pool after indexing
 ├── sections.py                    # Stable section labels from Markdown headings
 └── offline/
     ├── manifest.py                # Corpus files and corpus version
@@ -136,8 +136,8 @@ or two gold sections per case it is recall divided by k.
 | --- | --- |
 | `random-k5` | 5 leaf sections drawn at random, seeded by the query: the floor |
 | `bm25-k5` | Okapi BM25 (k1 = 1.5, b = 0.75) over heading path + text, accents folded, French stopwords |
-| `dense-k1` … `dense-k5` | The agent's `search_documents` tool, flat, `similarity_threshold` 0 |
-| `dense-k5-hierarchical` | The same tool with parent promotion, the agent's default |
+| `dense-k1` … `dense-k5` | `POST /rag/search`, text passages as the agent's tool, flat, `similarity_threshold` 0 |
+| `dense-k5-hierarchical` | The same endpoint with parent promotion, the agent's default |
 | `hybrid-rrf-k5` | Reciprocal rank fusion (k = 60) of dense and BM25 top 20 |
 
 **MRR@5 from the curve.** The dense columns are flat and exact, so top 3 is the
@@ -184,9 +184,9 @@ The goal is to judge the RAG's behaviour, not its algorithm. What each part reli
 
 | Part | Depends on | Survives a change of |
 | --- | --- | --- |
-| Generation and abstention suites | The agent's answer and its `search_documents` trace | Embeddings, chunking, ranking, index |
+| Generation and abstention suites | `POST /run`: the answer and the `search_documents` calls in its events | Embeddings, chunking, ranking, index, internal code |
 | `fact_at_k`, `exact_fact` | The retrieved or answered text only | Chunking, headings, retriever |
-| Dense columns | The `search_documents` tool contract (query, top_k) | Embedding model, distance, index, storage |
+| Dense columns | The `POST /rag/search` contract (query, top_k) | Embedding model, distance, index, storage, internal code |
 | `hit_at_k`, `recall_at_k` | Section labels built from Markdown headings | Retriever and embeddings, not a heading change |
 | BM25, hybrid and random columns | The chunker, to cut the same sections | Embeddings, database |
 
@@ -359,27 +359,31 @@ questions, and multi-turn evaluation (the agent runs in `single_turn` mode today
 Prerequisites: `just install`, Node >= 22.22.0, Docker for PostgreSQL, and the
 application set up as in [docs/SETUP.md](../docs/SETUP.md): Gemma 4 and
 EmbeddingGemma 2 behind the LiteLLM proxy. The proxy must also serve the two judge
-aliases above. Export `LITELLM_API_KEY` and `PROMPTFOO_GRADER_API_KEY` in the shell.
+aliases above. Export `LITELLM_API_KEY` (for the API) and `PROMPTFOO_GRADER_API_KEY`
+(for the judge) in the shell.
 
-The suites pin the search settings, so a stale `.env` cannot change what is
+The suites test the application through its HTTP endpoints, as a client would:
+`POST /run` for the agent (one ADK session per case) and `POST /rag/search` for the
+dense retrieval columns. `just eval-api` serves the API on `127.0.0.1:8001` on the
+`rag_eval` database; the suites refuse to start without it (`RAG_EVAL_API_URL`
+points elsewhere). A failed run reports its HTTP status and the error code the ADK
+session recorded, such as `ContextWindowExceededError`.
+
+`just eval-api` pins the search settings, so a stale `.env` cannot change what is
 measured: `RAG_TOP_K=5` and `RAG_SIMILARITY_THRESHOLD=0`, overridden with
 `RAG_EVAL_TOP_K` and `RAG_EVAL_SIMILARITY_THRESHOLD`. Chunking follows the
 application's settings (300 tokens, overlap 50); gold labels are heading paths, so
 they do not depend on it.
 
-Each case runs in its own event loop inside one Python process kept by Promptfoo.
-`eval/lifecycle.py` closes the embeddings client and the database pool after every
-call: the shared LiteLLM HTTP client otherwise fails the second case with "Event
-loop is closed".
-
 ```sh
 just eval-check        # Validate every config, no model call (PR-safe)
 just test test/unit/evaluation   # Provider and dataset tests, no model call (PR-safe)
 just eval-index        # Recreate rag_eval and index the corpus (RAG embedding model)
+just eval-api          # In another terminal: the API on rag_eval, port 8001
 just eval-generation   # 52 agent runs, each judged on every dimension (billable)
 just eval-abstention   # 19 agent runs (billable)
 just eval-retrieval    # 52 queries x 9 retrievers; dense and hybrid call the embedding model
-just eval-retrieval --filter-providers 'random-k5|bm25-k5'   # No model call
+just eval-retrieval --filter-providers 'random-k5|bm25-k5'   # No model call (API still checked)
 just eval              # The three suites in sequence; keeps a nonzero status on failure
 just eval-view         # Results and traces on port 15500
 ```
@@ -394,16 +398,11 @@ Promptfoo database stay local and are ignored by Git and Docker.
 
 ## Tracing
 
-`provider.py` follows Promptfoo's [Google ADK guide](https://www.promptfoo.dev/docs/guides/evaluate-google-adk/):
-it attaches the W3C `traceparent`, opens a `promptfoo_google_adk_provider` span and
-exports native ADK spans over OTLP HTTP to Promptfoo's receiver on port 4318. An
-in-memory exporter keeps the current invocation's spans so the context assertions
-grade the passages the agent actually retrieved.
-
-ADK 2.17 emits tool content under `gen_ai.tool.call.arguments` and
-`gen_ai.tool.call.result` only when content capture includes spans. The provider
-sets it per run through `RunConfig(telemetry=TelemetryConfig(capture_message_content=SPAN_ONLY))`,
-so the evaluation no longer depends on `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
-in `.env`, and the API keeps its default of no content in spans. The legacy
-`gcp.vertex.agent.*` attributes (`ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1`) are still
-read. Traces contain questions, tool payloads and passages; keep them local.
+Promptfoo opens a trace per case and passes its W3C `traceparent` to the provider,
+which opens a `rag_http_provider` span under it. The API's own spans do not reach
+Promptfoo, so the provider replays each tool call found in the `POST /run` events as
+an `execute_tool <name>` child span (`gen_ai.tool.name`, call id, arguments), exported
+over OTLP HTTP to Promptfoo's receiver on port 4318. The trace and trajectory
+assertions read these spans; the context assertions read the passages the provider
+returns in its metadata. Traces contain questions and tool arguments; keep them
+local.
