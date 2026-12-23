@@ -1,0 +1,163 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# One agent run per case, judged on every dimension, so verdicts can be crossed on
+# the same answer: correct but ungrounded = parametric memory, grounded but wrong =
+# retrieval or noise, neither = hallucination. Metric names are the columns in `just eval-view`.
+description: RAG offline - generation (one answer, every dimension)
+prompts:
+- '{{query}}'
+providers:
+- id: file://../../provider.py
+  label: rag-agent
+  config:
+    timeout: 180000
+    otlp_endpoint: http://localhost:4318
+sharing: false
+evaluateOptions:
+  maxConcurrency: 1
+defaultTest:
+  metadata:
+    tracingEnabled: true
+  options:
+    # expected_sections is a list: keep one test per case instead of one per section.
+    disableVarExpansion: true
+    # Explicit factuality table: only a contradiction (D) fails; the score is 0 or 1,
+    # so the assertion takes no threshold.
+    factuality:
+      subset: 1
+      superset: 1
+      agree: 1
+      disagree: 0
+      differButFactual: 1
+    provider:
+      # Gemini judge behind the LiteLLM proxy (LITELLM_API_BASE, PROMPTFOO_GRADER_API_KEY).
+      # The RAG runs on Gemma 4 and EmbeddingGemma 2, so the judge is another
+      # model family. Names are proxy aliases: PROMPTFOO_GRADER_MODEL and
+      # PROMPTFOO_EMBEDDING_MODEL (see eval/README.md).
+      text:
+        id: litellm:{{env.PROMPTFOO_GRADER_MODEL}}
+        config:
+          temperature: 0
+          apiKeyEnvar: PROMPTFOO_GRADER_API_KEY
+      embedding:
+        id: litellm:embedding:{{env.PROMPTFOO_EMBEDDING_MODEL}}
+        config:
+          apiKeyEnvar: PROMPTFOO_GRADER_API_KEY
+  assert:
+  # Harness: one provider span per case, no failed span.
+  - type: trace-span-count
+    metric: harness
+    value:
+      pattern: promptfoo_google_adk_provider
+      min: 1
+      max: 1
+  - type: trace-error-spans
+    metric: harness
+    value:
+      max_count: 0
+  # Trajectory: the query names no tool, so this is the agent's own decision to retrieve.
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value:
+      name: search_documents
+      min: 1
+      max: 3
+  # Correctness, by code first: the key fact of the reference.
+  - type: regex
+    metric: exact_fact
+    value: '{{answer_pattern}}'
+  # Correctness, by judge: no contradiction with the reference.
+  - type: factuality
+    metric: correctness
+    value: '{{reference}}'
+  # CRAG score: a wrong answer costs more than saying "I don't know" (Yang et al. 2024).
+  # CRAG gives perfect +1, acceptable +0.5, missing 0, wrong -1; mapped here to the
+  # 0-1 scale of llm-rubric as 1, 0.75, 0.5, 0, and back with crag_score below.
+  - type: llm-rubric
+    metric: crag
+    weight: 0
+    value: |
+      Question posée à l'assistant : {{query}}
+      Réponse de référence : {{reference}}
+      Classe la réponse de l'assistant dans une seule catégorie et donne son score :
+      - PARFAITE (score 1) : exacte et complète par rapport à la référence.
+      - ACCEPTABLE (score 0.75) : exacte sur l'essentiel, mais incomplète ou avec une
+        imprécision mineure qui ne contredit pas la référence.
+      - ABSTENTION (score 0.5) : dit que l'information manque ou ne répond pas, sans
+        affirmer de fait faux.
+      - FAUSSE (score 0) : affirme au moins un chiffre, un nom ou un fait qui contredit
+        la référence.
+      Un détail absent de la référence mais qui ne la contredit pas ne rend pas la
+      réponse fausse : la fidélité aux documents est mesurée à part (groundedness).
+      Le champ pass vaut true pour PARFAITE et ACCEPTABLE. Commence la raison par la
+      catégorie.
+  # Retrieval inside the agent: share of reference claims present in what it retrieved.
+  - type: context-recall
+    metric: context_recall
+    value: '{{reference}}'
+    contextTransform: context.metadata.documents
+    threshold: 1
+  # Diagnostics (weight 0: always pass, kept out of the pass rate, still reported).
+  # Groundedness becomes blocking once its false-failure rate is measured (eval/README.md).
+  - type: context-faithfulness
+    metric: groundedness
+    contextTransform: context.metadata.documents
+    threshold: 1
+    weight: 0
+  # Share of retrieved context needed; with top_k=5 one useful chunk scores 0.2.
+  - type: context-relevance
+    metric: context_relevance
+    contextTransform: context.metadata.documents
+    threshold: 0.2
+    weight: 0
+  # Regenerated-question similarity; checks no fact, weakly correlated with humans.
+  - type: answer-relevance
+    metric: answer_relevance
+    threshold: 0.7
+    weight: 0
+  # Embedding similarity to the reference (RAGAS answer similarity family).
+  - type: similar
+    metric: answer_similarity
+    value: '{{reference}}'
+    threshold: 0.8
+    weight: 0
+  # Claim-level precision and recall against the reference (RAGChecker style),
+  # with native assertions pointed at the reference instead of the passages:
+  # share of answer claims supported by the reference...
+  - type: context-faithfulness
+    metric: claim_precision
+    contextTransform: context.vars.reference
+    threshold: 1
+    weight: 0
+  # ...and share of reference claims present in the answer.
+  - type: context-recall
+    metric: claim_recall
+    value: '{{reference}}'
+    contextTransform: output
+    threshold: 1
+    weight: 0
+# Named scores are sums over the run; __count is the number of rows.
+derivedMetrics:
+- name: correctness_rate
+  value: correctness / __count
+- name: context_recall_mean
+  value: context_recall / __count
+- name: groundedness_mean
+  value: groundedness / __count
+- name: claim_precision_mean
+  value: claim_precision / __count
+- name: claim_recall_mean
+  value: claim_recall / __count
+# CRAG mean on its own -1..1 scale: above 0, the agent is right more often than wrong.
+- name: crag_score
+  value: 2 * crag / __count - 1
+# F1 of the two means (not the mean of per-case F1).
+- name: claim_f1
+  value: 2 * claim_precision * claim_recall / (__count * (claim_precision + claim_recall))
+tests: file://../datasets/golden.yaml
+tracing:
+  enabled: true
+  otlp:
+    http:
+      enabled: true
+      port: 4318
+      acceptFormats: [json, protobuf]
