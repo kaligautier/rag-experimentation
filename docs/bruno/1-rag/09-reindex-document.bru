@@ -1,0 +1,20 @@
+meta {
+  name: 09 Reindex the document
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/rag/documents/{{documentId}}/reindex
+  body: none
+  auth: none
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the document keeps its ID", function () {
+    expect(res.getBody().document_id).to.equal(bru.getVar("documentId"));
+  });
+}

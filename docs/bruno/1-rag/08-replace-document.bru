@@ -1,0 +1,25 @@
+meta {
+  name: 08 Replace the document
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/rag/documents/{{documentId}}
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(../fixtures/gr20.md) @contentType(text/markdown)
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the document keeps its ID and title", function () {
+    expect(res.getBody().document_id).to.equal(bru.getVar("documentId"));
+    expect(res.getBody().title).to.equal("GR20 Randonnée");
+  });
+}
