@@ -1,6 +1,7 @@
 """Error handling with structured exceptions and HTTP status mapping."""
 
 from enum import Enum
+from typing import ClassVar
 
 
 class ErrorCode(Enum):
@@ -112,48 +113,37 @@ class AppError(Exception):
         }
 
 
-class InvalidInputError(AppError, ValueError):
+class _CodedError(AppError):
+    """An error whose class decides its code: raise it with a message and details."""
+
+    code: ClassVar[ErrorCode]
+
+    def __init__(self, message: str | None = None, details: dict | None = None):
+        super().__init__(self.code, message, details)
+
+
+class InvalidInputError(_CodedError, ValueError):
     """Raised when input validation fails."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.INVALID_INPUT,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.INVALID_INPUT
 
 
-class ConfigurationError(AppError):
+class ConfigurationError(_CodedError):
     """Raised when configuration is invalid or missing."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.CONFIGURATION_ERROR,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.CONFIGURATION_ERROR
 
 
-class InstructionError(AppError):
+class InstructionError(_CodedError):
     """Raised when instruction loading or rendering fails."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.INSTRUCTION_ERROR,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.INSTRUCTION_ERROR
 
 
-class ToolExecutionError(AppError):
+class ToolExecutionError(_CodedError):
     """Raised when tool execution fails."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.TOOL_EXECUTION_ERROR,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.TOOL_EXECUTION_ERROR
 
 
 # --- RAG errors ---
@@ -162,111 +152,61 @@ class ToolExecutionError(AppError):
 # typed hierarchy (and tests using ``pytest.raises(ValueError)``) keep working.
 
 
-class UnsupportedDocumentError(AppError, ValueError):
+class UnsupportedDocumentError(_CodedError, ValueError):
     """Raised when the MIME type or file extension is not Markdown."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.UNSUPPORTED_DOCUMENT,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.UNSUPPORTED_DOCUMENT
 
 
-class UnsafeStoragePathError(AppError, ValueError):
+class UnsafeStoragePathError(_CodedError, ValueError):
     """A client-provided name or key would escape the configured storage root."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.UNSAFE_FILENAME,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.UNSAFE_FILENAME
 
 
-class DocumentLimitError(AppError, ValueError):
+class DocumentLimitError(_CodedError, ValueError):
     """The document exceeds a configured resource limit (bytes or chunks)."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.DOCUMENT_TOO_LARGE,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.DOCUMENT_TOO_LARGE
 
 
-class EmptyDocumentError(AppError, ValueError):
+class EmptyDocumentError(_CodedError, ValueError):
     """The document produced no indexable text."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.EMPTY_DOCUMENT,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.EMPTY_DOCUMENT
 
 
-class DocumentNotFoundError(AppError, ValueError):
+class DocumentNotFoundError(_CodedError, ValueError):
     """Raised when a document ID does not exist."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.DOCUMENT_NOT_FOUND,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.DOCUMENT_NOT_FOUND
 
 
-class EmbeddingError(AppError, ValueError):
+class EmbeddingError(_CodedError, ValueError):
     """The embedding provider returned an unusable response."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.EMBEDDING_ERROR,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.EMBEDDING_ERROR
 
 
-class EmbeddingUnavailableError(AppError):
+class EmbeddingUnavailableError(_CodedError):
     """The embedding provider cannot be reached or is overloaded; a retry may work."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.EMBEDDING_UNAVAILABLE,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.EMBEDDING_UNAVAILABLE
 
 
-class EmbeddingTimeoutError(AppError):
+class EmbeddingTimeoutError(_CodedError):
     """The embedding provider did not answer within the request timeout."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.EMBEDDING_TIMEOUT,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.EMBEDDING_TIMEOUT
 
 
-class EmbeddingSchemaMismatchError(AppError, RuntimeError):
+class EmbeddingSchemaMismatchError(_CodedError, RuntimeError):
     """Stored vectors must be migrated before embedding operations can run."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.EMBEDDING_SCHEMA_MISMATCH,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.EMBEDDING_SCHEMA_MISMATCH
 
 
-class DocumentNotIndexedError(AppError):
+class DocumentNotIndexedError(_CodedError):
     """An existing document needs forced reindexing before it can be reused."""
 
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(
-            error_code=ErrorCode.DOCUMENT_NOT_INDEXED,
-            message=message,
-            details=details,
-        )
+    code = ErrorCode.DOCUMENT_NOT_INDEXED
