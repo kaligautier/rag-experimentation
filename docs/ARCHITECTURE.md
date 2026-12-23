@@ -70,6 +70,28 @@ class AppError(Exception):
     details: dict
 ```
 
+### 6. Ports, Adapters and One Composition Root
+
+The RAG services are written against `ports/rag`. Only `dependencies.py` knows which
+adapter stands behind each port.
+
+```
+routes/rag.py ──┐                       ┌── services/rag ──> ports/rag
+                ├──> dependencies.py ───┤                        ▲
+tools/custom ───┘                       └── adapters ────────────┘
+```
+
+- **A service receives everything in its constructor**: the unit of work, the model, the
+  storage, the chunker, the settings. A test passes doubles, without patching a module.
+- **The service owns the transaction.** `RagUnitOfWork` holds the repository and the
+  commit; routes and tools call one method and never commit.
+- **Another storage or model** is a new adapter and one line in `dependencies.py`.
+- **The rule is checked**: `just lint` refuses an import of an adapter, SQLAlchemy,
+  FastAPI or ADK in `services/` and `ports/` (`banned-api` in `pyproject.toml`).
+
+**Why:** Indexing and search can be read, tested and reused without the database, the
+model or the web framework.
+
 ## File Organization
 
 ### Root Agent Pattern
