@@ -3,6 +3,7 @@
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import cache
 from uuid import UUID
 
 from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
@@ -28,6 +29,11 @@ class _Section:
     def content(self) -> str:
         return "\n\n".join([self.own_text, *(c.content for c in self.children)])
 
+    def prune(self) -> bool:
+        """Drop the headings without any text below, and say if this one remains."""
+        self.children = [child for child in self.children if child.prune()]
+        return self.has_body or bool(self.children)
+
 
 class HierarchicalChunker(TextChunkerPort):
     """Build a heading tree; split only oversized leaves with LlamaIndex."""
@@ -49,51 +55,50 @@ class HierarchicalChunker(TextChunkerPort):
 
     async def split(self, text: str) -> list[ParsedChunk]:
         """Return pre-order chunks with explicit parent and child identifiers."""
-        if not text:
-            return []
-
-        roots: list[_Section] = []
-        stack: list[_Section] = []
-        for node in self.parser.get_nodes_from_documents([Document(text=text)]):
-            content = node.get_content(metadata_mode=MetadataMode.NONE).strip()
-            if not content:
-                continue
-            heading, _, body = content.partition("\n")
-            match = re.match(r"^(#+)\s+(.+)$", heading)
-            metadata = {"header_path": node.metadata.get("header_path", "/")}
-            if match:
-                metadata.update(
-                    section_title=match.group(2).strip(),
-                    header_level=len(match.group(1)),
-                )
-            section = _Section(content, metadata, bool(body.strip()) if match else True)
-            level = metadata.get("header_level", 0)
-            while stack and stack[-1].metadata.get("header_level", 0) >= level:
-                stack.pop()
-            (stack[-1].children if stack else roots).append(section)
-            if match:
-                stack.append(section)
-
-        def prune(section: _Section) -> bool:
-            section.children = [child for child in section.children if prune(child)]
-            return section.has_body or bool(section.children)
-
         chunks = [
-            node
-            for root in roots
-            if prune(root)
-            for node in self._emit(root, parent_id=None, level=0)
+            chunk
+            for root in self._read_sections(text)
+            if root.prune()
+            for chunk in self._emit(root, parent_id=None, level=0)
         ]
         logger.info(
             "Split Markdown into %s nodes (%s leaves)",
             len(chunks),
-            sum(node.is_leaf for node in chunks),
+            sum(chunk.is_leaf for chunk in chunks),
         )
         return chunks
+
+    def _read_sections(self, text: str) -> list[_Section]:
+        """Nest each section under the closest heading of a higher level."""
+        roots: list[_Section] = []
+        ancestors: list[_Section] = []
+        for node in self.parser.get_nodes_from_documents([Document(text=text)]):
+            content = node.get_content(metadata_mode=MetadataMode.NONE).strip()
+            if not content:
+                continue
+            first_line, _, body = content.partition("\n")
+            heading = re.match(r"^(#+)\s+(.+)$", first_line)
+            metadata = {"header_path": node.metadata.get("header_path", "/")}
+            if heading:
+                metadata.update(
+                    section_title=heading.group(2).strip(),
+                    header_level=len(heading.group(1)),
+                )
+            section = _Section(
+                content, metadata, has_body=bool(body.strip()) or not heading
+            )
+            level = metadata.get("header_level", 0)
+            while ancestors and ancestors[-1].metadata["header_level"] >= level:
+                ancestors.pop()
+            (ancestors[-1].children if ancestors else roots).append(section)
+            if heading:
+                ancestors.append(section)
+        return roots
 
     def _emit(
         self, section: _Section, parent_id: UUID | None, level: int
     ) -> list[ParsedChunk]:
+        """Turn a section and everything below it into linked chunks."""
         content = section.content
         node = ParsedChunk(
             content=content,
@@ -104,45 +109,13 @@ class HierarchicalChunker(TextChunkerPort):
                 token_count=len(self.tokenizer(content)),
             ),
         )
-        children = list(section.children)
+        children = section.children
         if children and section.has_body:
             # Parent introductions also need a searchable vector of their own.
-            children.insert(
-                0,
-                _Section(section.own_text, dict(section.metadata), has_body=True),
-            )
+            introduction = _Section(section.own_text, section.metadata, has_body=True)
+            children = [introduction, *children]
         elif not children and node.hierarchy.token_count > self.chunk_size:
-            heading, _, body = content.partition("\n")
-            prefix = f"{heading}\n\n" if "header_level" in section.metadata else ""
-            heading_tokens = len(self.tokenizer(prefix))
-            budget = self.chunk_size - heading_tokens - 1
-            if budget < 1:
-                raise self._heading_limit_error(heading_tokens)
-            splitter = SentenceSplitter(
-                chunk_size=budget,
-                chunk_overlap=min(self.chunk_overlap, budget - 1),
-                tokenizer=self.tokenizer,
-            )
-            try:
-                parts = splitter.split_text(body if prefix else content)
-            except ValueError as e:
-                # A tiny budget cannot hold a multi-token character.
-                raise DocumentLimitError(
-                    "Section body cannot be split within the remaining token budget",
-                    details={
-                        "limit_tokens": self.chunk_size,
-                        "heading_tokens": heading_tokens,
-                        "body_budget_tokens": budget,
-                    },
-                ) from e
-            children = [
-                _Section(
-                    prefix + part,
-                    {**section.metadata, "section_part": i},
-                    has_body=True,
-                )
-                for i, part in enumerate(parts)
-            ]
+            children = self._divide(section)
 
         descendants = []
         for child in children:
@@ -151,23 +124,48 @@ class HierarchicalChunker(TextChunkerPort):
             descendants.extend(subtree)
         return [node, *descendants]
 
-    def _heading_limit_error(self, heading_tokens: int) -> DocumentLimitError:
-        return DocumentLimitError(
-            "Section heading exceeds the configured token budget",
-            details={
-                "limit_tokens": self.chunk_size,
-                "heading_tokens": heading_tokens,
-            },
+    def _divide(self, section: _Section) -> list[_Section]:
+        """Cut an oversized section into parts that each repeat its heading."""
+        heading, body = "", section.own_text
+        if "header_level" in section.metadata:
+            first_line, _, body = body.partition("\n")
+            heading = f"{first_line}\n\n"
+        heading_tokens = len(self.tokenizer(heading))
+        budget = self.chunk_size - heading_tokens - 1
+        if budget < 1:
+            raise DocumentLimitError(
+                "Section heading exceeds the configured token budget",
+                details={
+                    "limit_tokens": self.chunk_size,
+                    "heading_tokens": heading_tokens,
+                },
+            )
+        splitter = SentenceSplitter(
+            chunk_size=budget,
+            chunk_overlap=min(self.chunk_overlap, budget - 1),
+            tokenizer=self.tokenizer,
         )
+        try:
+            parts = splitter.split_text(body)
+        except ValueError as e:
+            # A tiny budget cannot hold a multi-token character.
+            raise DocumentLimitError(
+                "Section body cannot be split within the remaining token budget",
+                details={
+                    "limit_tokens": self.chunk_size,
+                    "heading_tokens": heading_tokens,
+                    "body_budget_tokens": budget,
+                },
+            ) from e
+        return [
+            _Section(
+                heading + part, {**section.metadata, "section_part": i}, has_body=True
+            )
+            for i, part in enumerate(parts)
+        ]
 
 
-# Singleton instance
-_chunker_instance: HierarchicalChunker | None = None
-
-
+@cache
 def get_chunker() -> HierarchicalChunker:
-    """Get or create the chunker configured from settings."""
-    global _chunker_instance
-    if _chunker_instance is None:
-        _chunker_instance = HierarchicalChunker()
-    return _chunker_instance
+    """The chunker configured from settings, shared by the whole process."""
+    return HierarchicalChunker()
