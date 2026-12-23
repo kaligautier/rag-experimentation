@@ -15,3 +15,6 @@ databaseChangeLog:
   - include:
       file: changelog/004-store-embeddinggemma-vectors.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog/005-add-chunk-media-type.yaml
+      relativeToChangelogFile: true

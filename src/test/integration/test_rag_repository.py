@@ -11,6 +11,7 @@ from app.services.rag.models import (
     ChunkHierarchy,
     Document,
     DocumentStatus,
+    MediaType,
     SearchParameters,
 )
 from app.utils.error import DocumentNotFoundError
@@ -173,6 +174,49 @@ async def should_filter_country_using_document_metadata(
     assert [hit.metadata for hit in hits] == [
         {"country_code": country_code, "page": 3}
     ] * len(expected_names)
+
+
+@pytest.mark.parametrize(
+    ("media_type", "expected"),
+    [
+        (None, [MediaType.IMAGE, MediaType.TEXT]),
+        (MediaType.TEXT, [MediaType.TEXT]),
+        (MediaType.IMAGE, [MediaType.IMAGE]),
+        (MediaType.AUDIO, []),
+    ],
+)
+async def should_search_every_media_type_or_only_the_requested_one(
+    repository, media_type, expected
+):
+    document = policy_document(status=DocumentStatus.INDEXED, chunk_count=2)
+    text_chunk = Chunk(
+        document_id=document.id,
+        content="Keep the receipt.",
+        embedding=vector(3.0, 4.0),
+        chunk_index=0,
+    )
+    image_chunk = Chunk(
+        document_id=document.id,
+        content="Photo of a receipt",
+        media_type=MediaType.IMAGE,
+        embedding=vector(2.0, 0.0),
+        chunk_index=1,
+    )
+    await repository.create_document(document)
+    await repository.add_chunks(document.id, [text_chunk, image_chunk])
+    await repository.session.commit()
+    repository.session.expunge_all()
+
+    hits = await repository.search(
+        SearchParameters(query="receipt", media_type=media_type), vector(2.0, 0.0)
+    )
+
+    assert [hit.media_type for hit in hits] == expected
+    stored = await repository.get_document(document.id)
+    assert [chunk.media_type for chunk in stored.chunks] == [
+        MediaType.TEXT,
+        MediaType.IMAGE,
+    ]
 
 
 async def should_return_no_hits_when_no_documents_are_indexed(repository):

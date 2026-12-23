@@ -10,6 +10,7 @@ embedded texts, which the proxy's own messages can contain (AIP-193).
 """
 
 import asyncio
+import base64
 import itertools
 import logging
 import math
@@ -70,11 +71,23 @@ TRUNCATION_MESSAGE = (
 # On a GPU, two computations of one text differ by about 1e-4 per value; two texts
 # that differ only at the end, by more than 1e-2 (EmbeddingGemma 2, 1,900 tokens).
 SAME_TEXT_TOLERANCE = 1e-3
+MEDIA_REFUSED_MESSAGE = (
+    "The embedding server did not read the file; check that it is started with the "
+    "model's image and audio part (llama.cpp: --mmproj) and, for a long voice note, "
+    "its batch size (--ubatch-size)"
+)
 INVALID_NORM_MESSAGE = "LiteLLM returned an embedding without a valid norm"
 DIMENSIONS_MISMATCH_MESSAGE = (
     "RAG_EMBEDDING_MODEL does not return the 768 values of EmbeddingGemma 2; check "
     "which model the proxy serves under that name"
 )
+
+
+# The names that OpenAI's audio input gives to the formats.
+AUDIO_FORMATS = {"audio/wav": "wav", "audio/mpeg": "mp3"}
+
+# A text, or the content parts that llama.cpp reads an image or a sound from.
+EmbeddingInput = str | dict[str, list[dict]]
 
 
 class _Embedding(BaseModel):
@@ -148,6 +161,16 @@ def _direct_mounts(address: str) -> dict[str, None] | None:
     return {address: None} if proxy_bypass(httpx.URL(address).host) else None
 
 
+def _media_input(content: bytes, mime_type: str) -> EmbeddingInput:
+    """Describe a file as OpenAI's chat API does; embeddings have no standard form."""
+    data = base64.b64encode(content).decode("ascii")
+    if mime_type in AUDIO_FORMATS:
+        audio = {"data": data, "format": AUDIO_FORMATS[mime_type]}
+        return {"content": [{"type": "input_audio", "input_audio": audio}]}
+    image = {"url": f"data:{mime_type};base64,{data}"}
+    return {"content": [{"type": "image_url", "image_url": image}]}
+
+
 def _truncation_probe(size: int) -> list[str]:
     """Two texts of about `size` tokens that differ only in their last twentieth."""
     tail = max(size // 20, 1)
@@ -201,7 +224,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         return self._client
 
     async def _request(
-        self, model: str, inputs: list[str], dimensions: int
+        self, model: str, inputs: list[EmbeddingInput], dimensions: int
     ) -> list[list[float]]:
         """Post the inputs and return one unit vector per input, in their order."""
         try:
@@ -244,35 +267,33 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         ]
 
     async def _embed(
-        self, texts: Sequence[str], prefix: str, dimensions: int
+        self, inputs: Sequence[EmbeddingInput], dimensions: int
     ) -> list[list[float]]:
-        """Embed the texts in one request and log its outcome and duration."""
+        """Embed the inputs in one request and log its outcome and duration."""
         model = settings.rag.EMBEDDING_MODEL
         started = time.perf_counter()
         try:
-            vectors = await self._request(
-                model, [prefix + text for text in texts], dimensions
-            )
+            vectors = await self._request(model, list(inputs), dimensions)
         except AppError as error:
             logger.warning(
-                "LiteLLM embedding failed: model=%s texts=%d elapsed_ms=%.0f "
+                "LiteLLM embedding failed: model=%s inputs=%d elapsed_ms=%.0f "
                 "error_code=%s details=%s",
                 model,
-                len(texts),
+                len(inputs),
                 _elapsed_ms(started),
                 error.error_code.name,
                 error.details,
             )
             raise
         logger.debug(
-            "LiteLLM embedded %d texts with %s in %.0f ms",
-            len(texts),
+            "LiteLLM embedded %d inputs with %s in %.0f ms",
+            len(inputs),
             model,
             _elapsed_ms(started),
         )
         return vectors
 
-    async def _embed_batch(self, batch: Sequence[str]) -> list[list[float]]:
+    async def _embed_batch(self, batch: Sequence[EmbeddingInput]) -> list[list[float]]:
         """Embed one batch, waiting for a proxy that limits or refuses the load.
 
         Nothing is stored before the last batch, so giving up on the first 429
@@ -282,11 +303,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         while True:
             attempt += 1
             try:
-                return await self._embed(
-                    batch,
-                    settings.rag.EMBEDDING_DOCUMENT_PREFIX,
-                    settings.rag.EMBEDDING_DIMENSIONS,
-                )
+                return await self._embed(batch, settings.rag.EMBEDDING_DIMENSIONS)
             except EmbeddingUnavailableError as error:
                 delay = _retry_delay(error, attempt)
                 if delay is None:
@@ -307,11 +324,11 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         if self._truncation_checked:
             return
         size = settings.rag.CHUNK_SIZE
+        prefix = settings.rag.EMBEDDING_DOCUMENT_PREFIX
+        probe = [prefix + text for text in _truncation_probe(size)]
         vectors: list[list[float]] = []
         try:
-            for batch in itertools.batched(
-                _truncation_probe(size), settings.rag.EMBEDDING_BATCH_SIZE
-            ):
+            for batch in itertools.batched(probe, settings.rag.EMBEDDING_BATCH_SIZE):
                 vectors += await self._embed_batch(batch)
         except (EmbeddingError, ConfigurationError) as error:
             logger.warning(
@@ -347,9 +364,37 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         embeddings: list[list[float]] = []
         if texts:
             await self._require_whole_texts()
-        for batch in itertools.batched(texts, settings.rag.EMBEDDING_BATCH_SIZE):
+        prefix = settings.rag.EMBEDDING_DOCUMENT_PREFIX
+        inputs = [prefix + text for text in texts]
+        for batch in itertools.batched(inputs, settings.rag.EMBEDDING_BATCH_SIZE):
             embeddings += await self._embed_batch(batch)
         return embeddings
+
+    async def embed_media(self, content: bytes, mime_type: str) -> list[float]:
+        """Embed one image or voice note, without a prefix: the model has none for them.
+
+        Args:
+            content: The file.
+            mime_type: Its MIME type, one of those of `app.adapters.parsing.media`.
+
+        Returns:
+            One unit vector of EMBEDDING_DIMENSIONS values, comparable to a text's.
+
+        Raises:
+            AppError: The same errors as embed_documents. A server without the image
+                and audio part of the model is the most likely one.
+        """
+        try:
+            [embedding] = await self._embed_batch([_media_input(content, mime_type)])
+        except (EmbeddingError, ConfigurationError) as error:
+            if error.details.get("upstream_status") in (
+                None,
+                HTTPStatus.UNAUTHORIZED,
+                HTTPStatus.FORBIDDEN,
+            ):
+                raise
+            raise type(error)(MEDIA_REFUSED_MESSAGE, details=error.details) from error
+        return embedding
 
     async def embed_query(
         self, text: str, dimensions: int | None = None
@@ -368,8 +413,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
             AppError: The same errors as embed_documents.
         """
         [embedding] = await self._embed(
-            [text],
-            settings.rag.EMBEDDING_QUERY_PREFIX,
+            [settings.rag.EMBEDDING_QUERY_PREFIX + text],
             settings.rag.EMBEDDING_DIMENSIONS if dimensions is None else dimensions,
         )
         return embedding

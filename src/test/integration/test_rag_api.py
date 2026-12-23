@@ -49,6 +49,9 @@ def rag_runtime(repository, monkeypatch):
     async def embed_documents(self, texts):
         return [vector(2.0, 0.0) for _ in texts]
 
+    async def embed_media(self, content, mime_type):
+        return vector(3.0, 4.0)
+
     class MemoryStorage:
         def __init__(self):
             self.objects = {}
@@ -82,6 +85,7 @@ def rag_runtime(repository, monkeypatch):
     )
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_query", embed_query)
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_documents", embed_documents)
+    monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_media", embed_media)
     monkeypatch.setattr(indexation_service, "get_storage", lambda: storage)
     event.listen(engine.sync_engine, "checkout", checkout)
     event.listen(engine.sync_engine, "checkin", checkin)
@@ -151,6 +155,61 @@ async def should_repair_by_upload_a_search_blocked_by_a_model_change(
     assert search.status_code == 200
 
 
+async def should_index_an_image_and_a_voice_note_and_search_each_medium(
+    repository, rag_runtime, rag_client
+):
+    _, _, storage = rag_runtime
+    files = {
+        "text": ("advice.md", b"# Water\nCarry three litres."),
+        "image": ("camp.PNG", b"\x89PNG\r\n\x1a\npixels"),
+        "audio": ("advice.wav", b"RIFF\x00\x00\x00\x00WAVEsound"),
+    }
+
+    uploads = {
+        media_type: await rag_client.post(
+            "/rag/index", data={"title": f"My {media_type}"}, files={"file": file}
+        )
+        for media_type, file in files.items()
+    }
+
+    assert {upload.status_code for upload in uploads.values()} == {200}
+    assert {upload.json()["chunk_count"] for upload in uploads.values()} == {1}
+    assert list(storage.objects.values()) == [content for _, content in files.values()]
+    for media_type, title in (("image", "My image"), ("audio", "My audio")):
+        search = await rag_client.post(
+            "/rag/search", json={"query": "water", "media_type": media_type}
+        )
+        [hit] = search.json()["results"]
+        assert (hit["media_type"], hit["content"]) == (media_type, title)
+        assert hit["document_id"] == uploads[media_type].json()["document_id"]
+        stored = await repository.get_document(UUID(hit["document_id"]))
+        assert (
+            stored.mime_type == {"image": "image/png", "audio": "audio/wav"}[media_type]
+        )
+    every = await rag_client.post("/rag/search", json={"query": "water"})
+    assert [hit["media_type"] for hit in every.json()["results"]][0] == "text"
+    assert every.json()["result_count"] == 3
+    # The agent cannot see or hear a file: it only receives texts.
+    agent = await search_tool("water")
+    assert [hit["document_title"] for hit in agent["results"]] == ["My text"]
+
+
+async def should_refuse_a_file_that_is_not_what_its_extension_says(
+    rag_runtime, rag_client
+):
+    _, _, storage = rag_runtime
+
+    response = await rag_client.post(
+        "/rag/index",
+        data={"title": "Not an image"},
+        files={"file": ("camp.png", b"# Markdown", "image/png")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "UNSUPPORTED_DOCUMENT"
+    assert storage.objects == {}
+
+
 async def should_release_http_sessions_on_success_and_errors(
     searchable_chunks, rag_runtime, rag_client
 ):
@@ -174,7 +233,12 @@ async def should_release_http_sessions_on_success_and_errors(
 
     response = await rag_client.post(
         "/rag/search",
-        json={"query": "return policy", "top_k": 10, "country_code": "GB"},
+        json={
+            "query": "return policy",
+            "top_k": 10,
+            "country_code": "GB",
+            "media_type": "text",
+        },
     )
 
     assert response.status_code == 200
@@ -183,6 +247,7 @@ async def should_release_http_sessions_on_success_and_errors(
     assert response.json()["results"][0]["chunk_id"] == str(
         searchable_chunks["british"].id
     )
+    assert response.json()["results"][0]["media_type"] == "text"
     assert embedded_queries == [("return policy", settings.rag.EMBEDDING_DIMENSIONS)]
     assert stats["checkouts"] > previous_checkouts
     assert stats["active"] == 0
@@ -274,6 +339,7 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "top_k": 101}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 127}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
+        ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
     ],

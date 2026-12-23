@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.llm import get_embeddings_client
+from app.adapters.parsing.media import get_media_format
 from app.adapters.persistence.database import get_async_session
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import validate_storage_filename
@@ -35,10 +36,11 @@ async def index_document(
     title: Annotated[str, Form(max_length=500)],
     force: Annotated[bool, Form()] = False,
 ):
-    """Index a Markdown document into the RAG system."""
-    if not file.filename or not file.filename.lower().endswith((".md", ".markdown")):
+    """Index a Markdown document, an image or a voice note into the RAG system."""
+    filename = validate_storage_filename(file.filename or "")
+    media = get_media_format(filename)
+    if media is None and not filename.lower().endswith((".md", ".markdown")):
         raise UnsupportedDocumentError(details={"filename": file.filename})
-    filename = validate_storage_filename(file.filename)
 
     max_upload_bytes = settings.rag.MAX_UPLOAD_BYTES
     content = await file.read(max_upload_bytes + 1)
@@ -56,7 +58,7 @@ async def index_document(
         content=content,
         title=title or filename,
         uri=filename,
-        mime_type="text/markdown",
+        mime_type="text/markdown" if media is None else media.mime_type,
         filename=filename,
         force=force,
     ) as result:
@@ -94,6 +96,7 @@ async def search_documents(
         top_k=params.top_k,
         similarity_threshold=params.similarity_threshold,
         country_code=params.country_code,
+        media_type=params.media_type,
         hierarchical=params.hierarchical,
         embedding_dimensions=params.embedding_dimensions,
     )
@@ -106,6 +109,7 @@ async def search_documents(
             "chunk_index": hit.chunk_index,
             "similarity_score": round(hit.similarity_score, 3),
             "content": hit.chunk_content,
+            "media_type": hit.media_type,
             "metadata": hit.metadata,
             "hierarchy": hit.hierarchy.model_dump(mode="json")
             if hit.hierarchy
@@ -178,6 +182,7 @@ async def get_document(document_id: UUID, session: RagSession):
                     "index": chunk.chunk_index,
                     "id": str(chunk.id),
                     "content": chunk.content,
+                    "media_type": chunk.media_type,
                     "metadata": chunk.metadata,
                     "is_leaf": chunk.is_leaf,
                     "hierarchy": (

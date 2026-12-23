@@ -1,0 +1,35 @@
+meta {
+  name: 05 Search every medium
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "How much water should I carry?",
+    "top_k": 10,
+    "hierarchical": false
+  }
+}
+
+docs {
+  The same question without a filter. With gr20.md indexed by 1-rag, the passage on water
+  treatment comes before the voice note, although only the voice note gives the quantity.
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("results are ranked together, whatever their medium", function () {
+    const scores = res.getBody().results.map((r) => r.similarity_score);
+    expect(scores.length).to.be.above(0);
+    expect(scores).to.eql([...scores].sort((a, b) => b - a));
+  });
+}

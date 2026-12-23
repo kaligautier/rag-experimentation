@@ -43,13 +43,20 @@ async def should_block_embeddings_and_only_warn_at_startup_when_dimensions_diffe
     assert "Document browsing remains available" in caplog.text
 
 
-@pytest.mark.parametrize("table", ["rag_chunks", "rag_documents"])
-async def should_refuse_to_start_before_migrations_create_the_tables(
-    schema_engine, monkeypatch, table
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "DROP TABLE rag_chunks CASCADE",
+        "DROP TABLE rag_documents CASCADE",
+        "ALTER TABLE rag_chunks DROP COLUMN media_type",
+    ],
+)
+async def should_refuse_to_start_before_migrations_complete_the_schema(
+    schema_engine, monkeypatch, missing
 ):
     schema = schema_engine.get_execution_options()["schema_translate_map"][None]
     async with schema_engine.begin() as connection:
-        await connection.execute(text(f"DROP TABLE {table} CASCADE"))
+        await connection.execute(text(missing))
     # Only the test schema: a migrated public.rag_chunks must not answer for it.
     isolated = create_async_engine(
         schema_engine.url,

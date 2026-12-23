@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.parsing.chunker import get_chunker
 from app.adapters.parsing.extractors import get_extractor
+from app.adapters.parsing.media import get_media_format
 from app.adapters.persistence.database import require_embedding_schema
 from app.adapters.storage.object_storage import get_storage, validate_storage_filename
 from app.config.settings import settings
@@ -22,7 +23,13 @@ from app.services.rag.embedding_space import (
     current_embedding_space,
     was_embedded_with_current_settings,
 )
-from app.services.rag.models import Chunk, Document, DocumentStatus, IndexationResult
+from app.services.rag.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    IndexationResult,
+    ParsedChunk,
+)
 from app.utils.error import (
     ConfigurationError,
     DocumentLimitError,
@@ -171,15 +178,22 @@ class IndexationService:
             ):
                 filename = "source.md"
 
-        # Extract text
-        extractor = get_extractor(mime_type, filename)
-        logger.info(f"Using {extractor.__class__.__name__} for extraction")
-        raw_text = await extractor.extract(content_bytes)
-        logger.info(f"Extracted {len(raw_text)} characters")
+        media = get_media_format(filename)
+        if media is not None:
+            media.require_signature(content_bytes)
+            mime_type = media.mime_type
+            # One chunk for the whole file; its title is the only text to show.
+            sections = [ParsedChunk(content=title, media_type=media.media_type)]
+        else:
+            # Extract text
+            extractor = get_extractor(mime_type, filename)
+            logger.info(f"Using {extractor.__class__.__name__} for extraction")
+            raw_text = await extractor.extract(content_bytes)
+            logger.info(f"Extracted {len(raw_text)} characters")
 
-        # Chunk text
-        sections = await self.chunker.split(raw_text)
-        logger.info(f"Created {len(sections)} chunks")
+            # Chunk text
+            sections = await self.chunker.split(raw_text)
+            logger.info(f"Created {len(sections)} chunks")
 
         if not sections:
             raise EmptyDocumentError()
@@ -195,9 +209,14 @@ class IndexationService:
         logger.info("Embedding %s leaves (%s total nodes)", len(leaves), len(sections))
         await self.session.rollback()
         embeddings_start = time.time()
-        embeddings = await self.embeddings_client.embed_documents(
-            [section.embedding_text for section in leaves]
-        )
+        if media is not None:
+            embeddings = [
+                await self.embeddings_client.embed_media(content_bytes, mime_type)
+            ]
+        else:
+            embeddings = await self.embeddings_client.embed_documents(
+                [section.embedding_text for section in leaves]
+            )
         leaf_embeddings = dict(
             zip((section.id for section in leaves), embeddings, strict=True)
         )
@@ -232,6 +251,7 @@ class IndexationService:
                 id=section.id,
                 document_id=doc_id,
                 content=section.content,
+                media_type=section.media_type,
                 embedding=leaf_embeddings.get(section.id),
                 chunk_index=idx,
                 metadata={"filename": filename, **section.metadata},

@@ -1,0 +1,33 @@
+meta {
+  name: 04 Search voice notes only
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "How much water should I carry?",
+    "media_type": "audio",
+    "top_k": 3
+  }
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("every result is a voice note", function () {
+    const results = res.getBody().results;
+    expect(results.length).to.be.above(0);
+    results.forEach((r) => expect(r.media_type).to.equal("audio"));
+  });
+  test("the sample voice note comes first", function () {
+    expect(res.getBody().results[0].document_id).to.equal(bru.getVar("voiceNoteId"));
+  });
+}

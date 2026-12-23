@@ -1,0 +1,35 @@
+meta {
+  name: 02 Index a voice note
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/rag/index
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(../fixtures/water-advice.wav) @contentType(audio/wav)
+  title: Sample voice note
+  force: true
+}
+
+docs {
+  The voice says: "Carry three litres of water for each day of the GR20. In August, many springs are dry."
+  There is no transcription: the vector comes from the sound.
+}
+
+script:post-response {
+  bru.setVar("voiceNoteId", res.getBody().document_id);
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the voice note is one chunk", function () {
+    expect(res.getBody().chunk_count).to.equal(1);
+  });
+}
