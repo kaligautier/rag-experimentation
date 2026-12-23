@@ -5,7 +5,7 @@ from app.instructions.instructions_manager import InstructionsManager
 instructions_manager = InstructionsManager()
 
 SINGLE_AGENT_DESCRIPTION = """
-Simple single-purpose agent that demonstrates basic ADK patterns.
+Agent that answers questions from the indexed documents.
 """
 
 SINGLE_AGENT_INSTRUCTION = instructions_manager.get_instructions("agent_instruction")

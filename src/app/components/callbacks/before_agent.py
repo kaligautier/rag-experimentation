@@ -1,12 +1,4 @@
-"""
-Before-agent callback examples.
-
-These callbacks are executed before agent execution begins.
-Use cases:
-- Log agent execution start
-- Initialize state
-- Validate prerequisites
-"""
+"""Callback that runs before the agent."""
 
 import logging
 

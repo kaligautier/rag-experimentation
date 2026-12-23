@@ -1,12 +1,4 @@
-"""
-After-agent callback examples.
-
-These callbacks are executed after agent execution completes.
-Use cases:
-- Log agent execution completion
-- Process agent outputs
-- Update workflow status
-"""
+"""Callback that runs after the agent."""
 
 import logging
 

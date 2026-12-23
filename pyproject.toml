@@ -1,7 +1,7 @@
 [project]
-name = "adk-agent-template"
+name = "rag-experimentation"
 version = "0.1.0"
-description = "Production-ready ADK agent template with best practices"
+description = "Ask questions about your documents with Gemma 4 and EmbeddingGemma 2"
 requires-python = ">=3.12,<4.0"
 dependencies = [
     "asyncpg>=0.30.0",
@@ -110,7 +110,6 @@ env = [
 [dependency-groups]
 dev = [
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
-    "faker>=37.4.0",
     "pytest>=8.4.1",
     "pytest-asyncio>=1.0.0",
     "pytest-cov>=7.0.0",

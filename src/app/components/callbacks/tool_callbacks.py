@@ -1,23 +1,4 @@
-"""
-Tool-level callbacks.
-
-These callbacks are configured on the AGENT, not as decorators.
-They run before/after EVERY tool call made by the agent.
-
-Configure on agent:
-    agent = LlmAgent(
-        name="my_agent",
-        tools=[tool1, tool2],
-        before_tool_callback=log_before_tool,
-        after_tool_callback=log_after_tool,
-    )
-
-Use cases:
-- Validate tool parameters
-- Log tool execution
-- Monitor performance
-- Cache tool results
-"""
+"""Callbacks that run before and after every tool call of the agent."""
 
 import logging
 from typing import Any, Dict, Optional
@@ -34,7 +15,6 @@ def log_before_tool(
     Log before tool execution.
 
     Args:
-        callback_context: Agent callback context
         tool: The tool being called
         args: Tool arguments
         tool_context: Tool execution context
@@ -55,11 +35,10 @@ def log_after_tool(
     Log after tool execution.
 
     Args:
-        callback_context: Agent callback context
         tool: The tool that was called
         args: Tool arguments
         tool_context: Tool execution context
-        response: Tool response
+        tool_response: Tool response
 
     Returns:
         None: Use original response
