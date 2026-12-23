@@ -1,30 +1,11 @@
 """Local storage must keep every generated path below its configured root."""
 
-import io
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from app.adapters.storage import object_storage
-from app.adapters.storage.object_storage import LocalFileStorageAdapter
+from app.adapters.storage.object_storage import LocalFileStorageAdapter, get_storage
 from app.utils.error import ConfigurationError, DocumentLimitError
-
-
-@pytest.mark.parametrize(
-    "filename",
-    [
-        "../outside.md",
-        "../../../../tmp/outside.md",
-        "nested/document.md",
-        r"nested\document.md",
-    ],
-)
-def should_reject_path_components_in_uploaded_filenames(tmp_path, filename):
-    storage = LocalFileStorageAdapter(str(tmp_path))
-
-    with pytest.raises(ValueError, match="filename"):
-        storage.generate_key("document-id", "content-hash", filename)
 
 
 def should_reject_storage_keys_that_escape_the_configured_root(tmp_path):
@@ -36,7 +17,7 @@ def should_reject_storage_keys_that_escape_the_configured_root(tmp_path):
 
 async def should_store_a_safe_basename_below_the_configured_root(tmp_path):
     storage = LocalFileStorageAdapter(str(tmp_path))
-    key = storage.generate_key("document-id", "content-hash", "guide.md")
+    key = "document-id/content-hash/guide.md"
 
     await storage.put(key, b"# Safe document")
 
@@ -47,9 +28,9 @@ async def should_store_a_safe_basename_below_the_configured_root(tmp_path):
 
 async def should_read_and_delete_stored_files(tmp_path):
     storage = LocalFileStorageAdapter(str(tmp_path))
-    key = storage.generate_key("document-id", "content-hash", "guide.md")
+    key = "document-id/content-hash/guide.md"
 
-    await storage.put(key, io.BytesIO(b"# Doc"))
+    await storage.put(key, b"# Doc")
 
     assert await storage.get(key) == b"# Doc"
     await storage.delete(key)
@@ -139,16 +120,21 @@ async def should_preserve_the_destination_and_clean_up_on_publish_failure(
     assert set(tmp_path.iterdir()) == ({target} if existing else set())
 
 
-def should_reject_unimplemented_storage_backends(monkeypatch, tmp_path):
-    monkeypatch.setattr(object_storage, "_storage_instance", None)
-    monkeypatch.setattr(
-        object_storage,
-        "settings",
-        SimpleNamespace(
-            rag=SimpleNamespace(STORAGE_TYPE="gcs", STORAGE_PATH=str(tmp_path))
-        ),
-    )
+def should_reject_unimplemented_storage_backends(monkeypatch):
+    monkeypatch.setenv("RAG_STORAGE_TYPE", "gcs")
+    get_storage.cache_clear()
 
     with pytest.raises(ConfigurationError) as caught:
-        object_storage.get_storage()
+        get_storage()
     assert caught.value.details == {"storage_type": "gcs"}
+
+
+def should_share_one_adapter_on_the_configured_directory(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAG_STORAGE_PATH", str(tmp_path / "sources"))
+    get_storage.cache_clear()
+
+    storage = get_storage()
+
+    assert storage is get_storage()
+    assert storage.base_path == tmp_path / "sources"
+    get_storage.cache_clear()

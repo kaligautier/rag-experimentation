@@ -1,7 +1,10 @@
-"""RAG port interfaces for hexagonal architecture."""
+"""What the RAG services need from the outside, whatever provides it.
+
+``app.dependencies`` connects each port to its adapter.
+"""
 
 from abc import ABC, abstractmethod
-from typing import Sequence
+from collections.abc import Callable, Sequence
 from uuid import UUID
 
 from app.services.rag.models import (
@@ -19,61 +22,74 @@ class RagRepositoryPort(ABC):
     @abstractmethod
     async def create_document(self, document: Document) -> Document:
         """Create a new document."""
-        pass
 
     @abstractmethod
     async def get_document(self, document_id: UUID) -> Document:
-        """Get document by ID."""
-        pass
+        """Get document by ID, with its chunks."""
 
     @abstractmethod
     async def get_document_by_hash(self, content_hash: str) -> Document | None:
-        """Find an existing document by its content hash."""
-        pass
+        """Find an existing document by its content hash, without its chunks."""
 
     @abstractmethod
     async def list_documents(
         self, limit: int = 100, offset: int = 0
     ) -> tuple[list[Document], int]:
-        """List documents with pagination."""
-        pass
+        """List documents with pagination, without their chunks."""
 
     @abstractmethod
     async def update_document(self, document: Document) -> Document:
         """Update document metadata."""
-        pass
 
     @abstractmethod
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document and its chunks."""
-        pass
 
     @abstractmethod
-    async def add_chunks(self, document_id: UUID, chunks: Sequence) -> None:
+    async def add_chunks(self, document_id: UUID, chunks: Sequence[Chunk]) -> None:
         """Add chunks to a document."""
-        pass
 
     @abstractmethod
-    async def replace_chunks(self, document_id: UUID, chunks: Sequence) -> None:
+    async def replace_chunks(self, document_id: UUID, chunks: Sequence[Chunk]) -> None:
         """Replace a document's chunks inside the caller's transaction."""
-        pass
 
     @abstractmethod
     async def get_chunks(self, chunk_ids: Sequence[UUID]) -> list[Chunk]:
         """Load linked parent contexts in a batch."""
-        pass
 
     @abstractmethod
     async def find_other_embedding_model(self, model: str) -> str | None:
         """Name a model, other than this one, that indexed documents were built with."""
-        pass
 
     @abstractmethod
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]
     ) -> list[SearchHit]:
         """Vector similarity search."""
-        pass
+
+
+class RagUnitOfWork(ABC):
+    """One transaction over the RAG data.
+
+    Whoever opens it closes it, which rolls back everything that was not committed.
+    """
+
+    @property
+    @abstractmethod
+    def rag(self) -> RagRepositoryPort:
+        """The repository whose reads and writes belong to this transaction."""
+
+    @abstractmethod
+    async def require_embedding_schema(self) -> None:
+        """Refuse to go on when the stored vectors cannot be used."""
+
+    @abstractmethod
+    async def commit(self) -> None:
+        """Make the changes durable."""
+
+    @abstractmethod
+    async def rollback(self) -> None:
+        """Undo the changes and give the connection back until the next query."""
 
 
 class EmbeddingsServicePort(ABC):
@@ -82,7 +98,6 @@ class EmbeddingsServicePort(ABC):
     @abstractmethod
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """Embed a list of documents."""
-        pass
 
     @abstractmethod
     async def embed_media(self, content: bytes, mime_type: str) -> list[float]:
@@ -94,12 +109,10 @@ class EmbeddingsServicePort(ABC):
         self, text: str, dimensions: int | None = None
     ) -> list[float]:
         """Embed a query."""
-        pass
 
     @abstractmethod
     async def close(self) -> None:
         """Release the provider's network resources."""
-        pass
 
 
 class ObjectStoragePort(ABC):
@@ -107,24 +120,23 @@ class ObjectStoragePort(ABC):
 
     @abstractmethod
     async def get(self, key: str, *, max_bytes: int | None = None) -> bytes:
-        """Get a file, rejecting oversized content before an unbounded read."""
-        pass
+        """Get a file, rejecting oversized content before an unbounded read.
+
+        Raises:
+            FileNotFoundError: If the key does not exist.
+        """
 
     @abstractmethod
     async def put(self, key: str, content: bytes) -> str:
         """Put file to storage, return path."""
-        pass
 
     @abstractmethod
     async def delete(self, key: str) -> None:
-        """Delete file from storage."""
-        pass
+        """Delete file from storage.
 
-    @staticmethod
-    @abstractmethod
-    def generate_key(document_id: str, content_hash: str, filename: str = "") -> str:
-        """Build the storage key of a document source."""
-        pass
+        Raises:
+            FileNotFoundError: If the key does not exist.
+        """
 
 
 class TextExtractorPort(ABC):
@@ -133,7 +145,10 @@ class TextExtractorPort(ABC):
     @abstractmethod
     async def extract(self, content: bytes) -> str:
         """Extract text from document content."""
-        pass
+
+
+# Picks the extractor of a MIME type and a filename, or refuses the format.
+ExtractorSelector = Callable[[str, str], TextExtractorPort]
 
 
 class TextChunkerPort(ABC):
@@ -142,34 +157,3 @@ class TextChunkerPort(ABC):
     @abstractmethod
     async def split(self, text: str) -> list[ParsedChunk]:
         """Split text into chunks."""
-        pass
-
-
-class RagUnitOfWork(ABC):
-    """Port for transaction management."""
-
-    @abstractmethod
-    async def __aenter__(self):
-        """Enter async context."""
-        pass
-
-    @abstractmethod
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Exit async context."""
-        pass
-
-    @abstractmethod
-    async def commit(self) -> None:
-        """Commit transaction."""
-        pass
-
-    @abstractmethod
-    async def rollback(self) -> None:
-        """Rollback transaction."""
-        pass
-
-    @property
-    @abstractmethod
-    def rag(self) -> RagRepositoryPort:
-        """Get RAG repository."""
-        pass

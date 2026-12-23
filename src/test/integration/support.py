@@ -7,13 +7,29 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.adapters.parsing.chunker import get_chunker
+from app.adapters.parsing.extractors import get_extractor
 from app.adapters.persistence.entities import Base
 from app.config.settings import settings
+from app.ports.rag import RagUnitOfWork
+from app.services.rag.indexation_service import IndexationService
 
 
 def vector(x: float, y: float) -> list[float]:
     """Use the real storage dimension while keeping cosine scores transparent."""
     return [x, y] + [0.0] * (settings.rag.EMBEDDING_DIMENSIONS - 2)
+
+
+def indexation_service(uow: RagUnitOfWork, embeddings, storage) -> IndexationService:
+    """The real service on this database, with the model and storage of the test."""
+    return IndexationService(
+        uow=uow,
+        embeddings=embeddings,
+        storage=storage,
+        select_extractor=get_extractor,
+        chunker=get_chunker(),
+        config=settings.rag,
+    )
 
 
 @asynccontextmanager

@@ -75,11 +75,6 @@ class RagSettings(BaseSettings):
         ge=0,
         description="Token overlap when subdividing a long Markdown section",
     )
-    MIN_CHUNK_SIZE: int = Field(
-        default=200,
-        ge=1,
-        description="Minimum chunk size (smaller chunks are merged)",
-    )
     MAX_CHUNKS_PER_DOC: int = Field(
         default=2000,
         ge=1,
@@ -113,15 +108,11 @@ class RagSettings(BaseSettings):
     # Storage configuration
     STORAGE_TYPE: str = Field(
         default="local",
-        description="Storage backend: 'local' or 'gcs'",
+        description="Storage backend; only 'local' is implemented",
     )
     STORAGE_PATH: str = Field(
         default="/tmp/rag_storage",
-        description="Local file storage path (used if STORAGE_TYPE='local')",
-    )
-    STORAGE_BUCKET_NAME: str = Field(
-        default="",
-        description="GCS bucket name (used if STORAGE_TYPE='gcs')",
+        description="Directory of the source files",
     )
 
 

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.config.settings import settings
+from app.config.settings import RagSettings, settings
 
 
 def naive_utcnow() -> datetime:
@@ -104,6 +104,13 @@ class Document(BaseModel):
         default_factory=list, description="Nested chunks (optional)"
     )
 
+    @property
+    def leaf_count(self) -> int:
+        """Searchable chunks, counted at indexing when the chunks are not loaded."""
+        if self.chunks:
+            return sum(chunk.is_leaf for chunk in self.chunks)
+        return self.metadata.get("leaf_count", self.chunk_count)
+
 
 class SearchHit(BaseModel):
     """A search result hit from vector similarity search."""
@@ -160,12 +167,17 @@ class SearchParameters(BaseModel):
     embedding_dimensions: int | None = Field(
         default=None,
         ge=128,
-        le=768,
+        le=RagSettings.EMBEDDING_DIMENSIONS,
         description=(
             "MRL prefix dimension used for this search; defaults to the full "
             "stored embedding dimension"
         ),
     )
+
+    @property
+    def compared_dimensions(self) -> int:
+        """How many dimensions of the stored vectors this search compares."""
+        return self.embedding_dimensions or RagSettings.EMBEDDING_DIMENSIONS
 
     @field_validator("query")
     @classmethod

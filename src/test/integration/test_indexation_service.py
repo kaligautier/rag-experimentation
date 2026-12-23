@@ -9,28 +9,27 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
 from app.adapters.persistence.rag_repository import RagRepository
+from app.adapters.persistence.unit_of_work import SqlAlchemyRagUnitOfWork
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
-from app.services.rag.indexation_service import IndexationService
+from app.services.rag.document_source import source_key
 from app.services.rag.models import Chunk, Document, DocumentStatus
 from app.utils.error import (
     ConfigurationError,
     DocumentLimitError,
     DocumentNotFoundError,
 )
-from test.integration.support import vector
+from test.integration.support import indexation_service, vector
 
 CONTENT = b"# Source\n\nKeep this original document."
 
 
 @pytest.fixture
-def source_service(repository, monkeypatch, tmp_path):
+def source_service(repository, tmp_path):
     storage = LocalFileStorageAdapter(str(tmp_path))
     embeddings = AsyncMock()
     embeddings.embed_documents.side_effect = lambda texts: [vector(1, 0) for _ in texts]
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: storage
-    )
-    service = IndexationService(embeddings, repository, repository.session)
+    uow = SqlAlchemyRagUnitOfWork(repository.session)
+    service = indexation_service(uow, embeddings, storage)
     return service, storage, embeddings
 
 
@@ -42,16 +41,14 @@ async def stored_document(repository, document_id):
         return await RagRepository(session).get_document(document_id)
 
 
-async def upload(service, repository):
-    async with service.indexing_document(
+async def upload(service):
+    return await service.index_document(
         CONTENT,
         title="Original",
         uri="https://example.test/original",
         mime_type="text/markdown",
         filename="original.md",
-    ) as result:
-        await repository.session.commit()
-    return result
+    )
 
 
 @pytest.mark.parametrize("filename", ["renamed.md", ""])
@@ -59,7 +56,7 @@ async def should_reindex_in_place_and_preserve_source_identity(
     repository, source_service, tmp_path, filename
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     before = await stored_document(repository, original.document.id)
     original_files = {path for path in tmp_path.rglob("*") if path.is_file()}
 
@@ -71,7 +68,6 @@ async def should_reindex_in_place_and_preserve_source_identity(
         filename=filename,
         force=True,
     )
-    await repository.session.commit()
     persisted = await stored_document(repository, original.document.id)
 
     assert updated.created is False
@@ -94,14 +90,13 @@ async def should_reuse_duplicate_upload_without_new_source_or_embeddings(
     repository, source_service, tmp_path
 ):
     service, storage, embeddings = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     embeddings.embed_documents.reset_mock()
 
     duplicate = await service.index_document(
         CONTENT, title="Duplicate", mime_type="text/markdown", filename="duplicate.md"
     )
-    await repository.session.commit()
 
     assert duplicate.document.id == original.document.id
     assert duplicate.created is False
@@ -145,10 +140,9 @@ async def should_remove_new_source_when_index_commit_fails_or_is_cancelled(
     service, _, _ = source_service
     monkeypatch.setattr(repository.session, "commit", AsyncMock(side_effect=error))
     with pytest.raises(type(error)):
-        async with service.indexing_document(
+        await service.index_document(
             CONTENT, title="Original", mime_type="text/markdown", filename="original.md"
-        ):
-            await repository.session.commit()
+        )
     await repository.session.rollback()
 
     async with async_sessionmaker(repository.session.bind)() as session:
@@ -166,7 +160,7 @@ async def should_preserve_source_and_chunks_when_forced_index_commit_fails(
     repository, source_service, monkeypatch, tmp_path
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     before = await stored_document(repository, original.document.id)
     files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     monkeypatch.setattr(
@@ -176,14 +170,13 @@ async def should_preserve_source_and_chunks_when_forced_index_commit_fails(
     )
 
     with pytest.raises(RuntimeError, match="Commit failed"):
-        async with service.indexing_document(
+        await service.index_document(
             CONTENT,
             title="Updated",
             mime_type="text/markdown",
             filename="renamed.md",
             force=True,
-        ):
-            await repository.session.commit()
+        )
     await repository.session.rollback()
 
     persisted = await stored_document(repository, original.document.id)
@@ -200,10 +193,9 @@ async def should_delete_committed_document_chunks_and_original(
     repository, source_service, tmp_path
 ):
     service, _, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
 
-    async with service.deleting_document(original.document.id):
-        await repository.session.commit()
+    await service.delete_document(original.document.id)
 
     with pytest.raises(DocumentNotFoundError):
         await stored_document(repository, original.document.id)
@@ -221,15 +213,18 @@ async def should_restore_source_when_delete_commit_fails_or_is_cancelled(
     repository, source_service, monkeypatch, error
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     key = original.document.metadata["storage_key"]
-    monkeypatch.setattr(repository.session, "commit", AsyncMock(side_effect=error))
+
+    async def commit():
+        with pytest.raises(FileNotFoundError):
+            await storage.get(key)
+        raise error
+
+    monkeypatch.setattr(repository.session, "commit", commit)
 
     with pytest.raises(type(error)):
-        async with service.deleting_document(original.document.id):
-            with pytest.raises(FileNotFoundError):
-                await storage.get(key)
-            await repository.session.commit()
+        await service.delete_document(original.document.id)
     await repository.session.rollback()
 
     assert await storage.get(key) == CONTENT
@@ -242,11 +237,10 @@ async def should_delete_database_rows_when_original_is_already_missing(
     repository, source_service
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     await storage.delete(original.document.metadata["storage_key"])
 
-    async with service.deleting_document(original.document.id):
-        await repository.session.commit()
+    await service.delete_document(original.document.id)
     with pytest.raises(DocumentNotFoundError):
         await stored_document(repository, original.document.id)
 
@@ -254,14 +248,15 @@ async def should_delete_database_rows_when_original_is_already_missing(
 async def should_refuse_delete_when_source_backup_exceeds_the_limit(
     repository, source_service, monkeypatch
 ):
-    service, storage, _ = source_service
-    original = await upload(service, repository)
+    service, storage, embeddings = source_service
+    original = await upload(service)
     key = original.document.metadata["storage_key"]
     monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "4")
+    uow = SqlAlchemyRagUnitOfWork(repository.session)
+    service = indexation_service(uow, embeddings, storage)
 
     with pytest.raises(DocumentLimitError):
-        async with service.deleting_document(original.document.id):
-            await repository.session.commit()
+        await service.delete_document(original.document.id)
     await repository.session.rollback()
     assert await storage.get(key) == CONTENT
     assert (await stored_document(repository, original.document.id)).chunks
@@ -271,15 +266,14 @@ async def should_delete_legacy_source_using_validated_chunk_filename(
     repository, source_service
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     document = await repository.get_document(original.document.id)
     key = document.metadata.pop("storage_key")
     document.metadata.pop("source_filename", None)
     await repository.update_document(document)
     await repository.session.commit()
 
-    async with service.deleting_document(document.id):
-        await repository.session.commit()
+    await service.delete_document(document.id)
     with pytest.raises(FileNotFoundError):
         await storage.get(key)
 
@@ -315,19 +309,18 @@ async def should_reuse_legacy_source_paths_across_filename_transitions(
             )
         ],
     )
-    key = storage.generate_key(str(document.id), document.content_hash, legacy_filename)
+    key = source_key(document.id, document.content_hash, legacy_filename)
     await storage.put(key, CONTENT)
     await repository.session.commit()
     files = {path for path in tmp_path.rglob("*") if path.is_file()}
 
-    async with service.indexing_document(
+    result = await service.index_document(
         CONTENT,
         title="Reindexed",
         mime_type="text/plain",
         filename=new_filename,
         force=True,
-    ) as result:
-        await repository.session.commit()
+    )
 
     assert result.document.uri == ""
     assert result.document.mime_type == "text/markdown"
@@ -340,19 +333,19 @@ async def should_reuse_legacy_source_paths_across_filename_transitions(
 
 
 async def should_restore_deleted_source_before_cancellation_finishes(
-    repository, source_service
+    repository, source_service, monkeypatch
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     key = original.document.metadata["storage_key"]
     deleting = asyncio.Event()
 
-    async def delete_then_wait():
-        async with service.deleting_document(original.document.id):
-            deleting.set()
-            await asyncio.Event().wait()
+    async def wait_forever():
+        deleting.set()
+        await asyncio.Event().wait()
 
-    task = asyncio.create_task(delete_then_wait())
+    monkeypatch.setattr(repository.session, "commit", wait_forever)
+    task = asyncio.create_task(service.delete_document(original.document.id))
     await deleting.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -367,7 +360,7 @@ async def should_refuse_unidentifiable_legacy_source_without_reading_uri(
     repository, source_service, tmp_path
 ):
     service, storage, _ = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     document = await repository.get_document(original.document.id)
     key = document.metadata.pop("storage_key")
     document.metadata.pop("source_filename", None)
@@ -378,8 +371,7 @@ async def should_refuse_unidentifiable_legacy_source_without_reading_uri(
     await repository.session.commit()
 
     with pytest.raises(ConfigurationError, match="source"):
-        async with service.deleting_document(document.id):
-            await repository.session.commit()
+        await service.delete_document(document.id)
     await repository.session.rollback()
     assert await storage.get(key) == CONTENT
     assert (
@@ -391,21 +383,19 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
     repository, source_service, monkeypatch, tmp_path
 ):
     service, storage, embeddings = source_service
-    original = await upload(service, repository)
+    original = await upload(service)
     key = original.document.metadata["storage_key"]
     index_holds_row_lock = asyncio.Event()
     delete_started = asyncio.Event()
     sessions = async_sessionmaker(repository.session.bind, expire_on_commit=False)
 
     async with sessions() as index_session, sessions() as delete_session:
-        index_repository = RagRepository(index_session)
-        delete_repository = RagRepository(delete_session)
-        index_service = IndexationService(embeddings, index_repository, index_session)
-        delete_service = IndexationService(
-            embeddings, delete_repository, delete_session
-        )
-        update_document = index_repository.update_document
-        delete_document = delete_repository.delete_document
+        index_uow = SqlAlchemyRagUnitOfWork(index_session)
+        delete_uow = SqlAlchemyRagUnitOfWork(delete_session)
+        index_service = indexation_service(index_uow, embeddings, storage)
+        delete_service = indexation_service(delete_uow, embeddings, storage)
+        update_document = index_uow.rag.update_document
+        delete_document = delete_uow.rag.delete_document
 
         async def update_and_hold_row_lock(document):
             updated = await update_document(document)
@@ -417,28 +407,24 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
             delete_started.set()
             await delete_document(document_id)
 
-        monkeypatch.setattr(
-            index_repository, "update_document", update_and_hold_row_lock
-        )
-        monkeypatch.setattr(delete_repository, "delete_document", signal_delete_attempt)
-
-        async def force_reindex():
-            async with index_service.indexing_document(
-                CONTENT,
-                title="Concurrent reindex",
-                mime_type="text/markdown",
-                filename="renamed.md",
-                force=True,
-            ):
-                await index_session.commit()
+        monkeypatch.setattr(index_uow.rag, "update_document", update_and_hold_row_lock)
+        monkeypatch.setattr(delete_uow.rag, "delete_document", signal_delete_attempt)
 
         async def delete():
             await index_holds_row_lock.wait()
-            async with delete_service.deleting_document(original.document.id):
-                await delete_session.commit()
+            await delete_service.delete_document(original.document.id)
 
         async with asyncio.timeout(30):
-            await asyncio.gather(force_reindex(), delete())
+            await asyncio.gather(
+                index_service.index_document(
+                    CONTENT,
+                    title="Concurrent reindex",
+                    mime_type="text/markdown",
+                    filename="renamed.md",
+                    force=True,
+                ),
+                delete(),
+            )
 
     with pytest.raises(DocumentNotFoundError):
         await stored_document(repository, original.document.id)

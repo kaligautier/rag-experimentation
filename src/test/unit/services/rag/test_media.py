@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.adapters.parsing.media import get_media_format
+from app.services.rag.media import get_media_format
 from app.services.rag.models import MediaType
 from app.utils.error import UnsupportedDocumentError
 
