@@ -1,0 +1,129 @@
+"""Where the original file of a document is stored, and how a change to it is undone."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Coroutine
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from uuid import UUID
+
+from app.ports.rag import ObjectStoragePort
+from app.services.rag.models import Document
+from app.utils.error import ConfigurationError, UnsafeStoragePathError
+
+
+def is_markdown(filename: str) -> bool:
+    """Whether the name has the extension of the only supported text format."""
+    return filename.lower().endswith((".md", ".markdown"))
+
+
+def validate_filename(filename: str) -> str:
+    """Accept a plain filename only, never a path from an external caller."""
+    if not filename:
+        return ""
+    if (
+        filename in {".", ".."}
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or Path(filename).name != filename
+    ):
+        raise UnsafeStoragePathError("Uploaded filename must not contain a path")
+    return filename
+
+
+def source_key(document_id: UUID, content_hash: str, filename: str = "") -> str:
+    """Build a storage key: ``{document_id}/{content_hash}[/{filename}]``."""
+    key = f"{document_id}/{content_hash}"
+    return f"{key}/{validate_filename(filename)}" if filename else key
+
+
+def source_filename(key: str) -> str:
+    """Read the filename back from a storage key; the oldest keys have none."""
+    return key.partition("/")[2].partition("/")[2]
+
+
+def records_source_key(document: Document) -> bool:
+    """Whether the document says where its source is; the oldest ones do not."""
+    return isinstance(document.metadata.get("storage_key"), str)
+
+
+def stored_source_key(document: Document) -> str:
+    """Resolve a source only from its stored key or unambiguous chunk metadata.
+
+    Legacy documents without a stored key must come with their chunks. Those without
+    either need manual source reconciliation; their URI is never a filesystem
+    authority. Historical orphan copies created by older force-index behavior cannot
+    be discovered safely from these fields.
+    """
+    if records_source_key(document):
+        key = document.metadata["storage_key"]
+        folder = source_key(document.id, document.content_hash)
+        if key == folder or (
+            key.startswith(f"{folder}/")
+            and validate_filename(key.removeprefix(f"{folder}/"))
+        ):
+            return key
+        raise ConfigurationError("Document source key is invalid")
+
+    filenames = {
+        chunk.metadata["filename"]
+        for chunk in document.chunks
+        if isinstance(chunk.metadata.get("filename"), str)
+    }
+    if len(filenames) != 1:
+        raise ConfigurationError(
+            "Legacy document source cannot be identified; reconcile its source key",
+            details={"document_id": str(document.id)},
+        )
+    return source_key(document.id, document.content_hash, filenames.pop())
+
+
+@asynccontextmanager
+async def changing_source(
+    storage: ObjectStoragePort, key: str, content: bytes | None, *, max_bytes: int
+) -> AsyncGenerator[None]:
+    """Replace a source, or delete it when ``content`` is None, for one transaction.
+
+    Commit inside the block: an exception or a cancellation there restores the
+    previous source, or removes a new one. This is local compensation, not
+    crash/distributed atomicity: failed restoration or an ambiguous database commit
+    needs manual recovery. A failing restoration is propagated, chained to the
+    original failure.
+    """
+    try:
+        original = await storage.get(key, max_bytes=max_bytes)
+    except FileNotFoundError:
+        original = None
+
+    if original == content:
+        # Same-hash force indexing does not need to rewrite unchanged bytes.
+        yield
+        return
+
+    try:
+        await _write(storage, key, content)
+        yield
+    except BaseException:
+        await _finish(_write(storage, key, original))
+        raise
+
+
+async def _write(storage: ObjectStoragePort, key: str, content: bytes | None) -> None:
+    """Bring the source to this content; None means that there is no source."""
+    if content is not None:
+        await storage.put(key, content)
+        return
+    with suppress(FileNotFoundError):
+        await storage.delete(key)
+
+
+async def _finish(cleanup: Coroutine[None, None, None]) -> None:
+    """Wait for the cleanup even if a second cancellation arrives.
+
+    It must never go on in the background after the session is closed.
+    """
+    task = asyncio.create_task(cleanup)
+    while not task.done():
+        with suppress(asyncio.CancelledError):
+            await asyncio.shield(task)
+    task.result()

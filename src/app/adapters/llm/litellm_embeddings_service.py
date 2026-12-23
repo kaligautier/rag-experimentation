@@ -15,8 +15,8 @@ import itertools
 import logging
 import math
 import time
+from collections.abc import Sequence
 from http import HTTPStatus
-from typing import Sequence
 from urllib.request import proxy_bypass
 
 import httpx
@@ -197,17 +197,11 @@ def _elapsed_ms(started: float) -> float:
 
 
 class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
-    """Shared, lazily initialized HTTP client for the proxy's embeddings endpoint."""
+    """HTTP client for the proxy's embeddings endpoint, opened by the first request."""
 
-    _instance: "LiteLLMEmbeddingsClient | None" = None
-    _client: httpx.AsyncClient | None = None
-    _truncation_checked = False
-
-    def __new__(cls) -> "LiteLLMEmbeddingsClient":
-        """Reuse connections without opening one until the first request."""
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
+    def __init__(self) -> None:
+        self._client: httpx.AsyncClient | None = None
+        self._truncation_checked = False
 
     def _get_client(self) -> httpx.AsyncClient:
         """Use the proxy address and key configured for the agent's model."""
@@ -375,7 +369,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
 
         Args:
             content: The file.
-            mime_type: Its MIME type, one of those of `app.adapters.parsing.media`.
+            mime_type: Its MIME type, one of those of `app.services.rag.media`.
 
         Returns:
             One unit vector of EMBEDDING_DIMENSIONS values, comparable to a text's.

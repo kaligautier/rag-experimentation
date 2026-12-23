@@ -3,14 +3,13 @@
 import logging
 
 from google.adk.tools import ToolContext
+from pydantic import ValidationError
 
-from app.adapters.llm import get_embeddings_client
-from app.adapters.persistence.database import get_session
-from app.adapters.persistence.rag_repository import RagRepository
 from app.components.tools.custom._errors import tool_error_result
-from app.config.settings import settings
-from app.services.rag.interrogation_service import InterrogationService
-from app.services.rag.models import MediaType
+from app.dependencies import open_interrogation_service
+from app.models.rag import SearchResponse
+from app.services.rag.models import MediaType, SearchParameters
+from app.utils.error import InvalidInputError
 
 logger = logging.getLogger(__name__)
 
@@ -38,58 +37,37 @@ async def search_documents(
     """
     try:
         logger.info("Searching documents with a query of %d characters", len(query))
-
-        # Initialize services
-        embeddings_client = get_embeddings_client()
-        async with await get_session() as session:
-            repository = RagRepository(session)
-            interrogation_service = InterrogationService(
-                embeddings_client, repository, session
-            )
-
-            # Search
-            hits = await interrogation_service.search(
-                query=query,
-                top_k=top_k,
-                similarity_threshold=similarity_threshold,
-                # The agent answers from passages: it cannot see an image or hear a
-                # voice note, of which a result only holds the title.
-                media_type=MediaType.TEXT,
-                hierarchical=hierarchical,
-                embedding_dimensions=embedding_dimensions,
-            )
-
-            # Format results
-            results = [
-                {
-                    "document_id": str(hit.document_id),
-                    "document_title": hit.document_title,
-                    "chunk_id": str(hit.chunk_id),
-                    "chunk_index": hit.chunk_index,
-                    "similarity_score": round(hit.similarity_score, 3),
-                    "content": hit.chunk_content,
-                    "metadata": hit.metadata,
-                    "hierarchy": hit.hierarchy.model_dump(mode="json")
-                    if hit.hierarchy
-                    else None,
-                    "matched_chunk_ids": [
-                        str(chunk_id) for chunk_id in hit.matched_chunk_ids
-                    ],
-                    "score_type": hit.score_type,
-                }
-                for hit in hits
-            ]
-
-            return {
-                "status": "success",
-                "query": query,
-                "embedding_dimensions": (
-                    settings.rag.EMBEDDING_DIMENSIONS
-                    if embedding_dimensions is None
-                    else embedding_dimensions
-                ),
-                "result_count": len(results),
-                "results": results,
-            }
+        parameters = _search_parameters(
+            query=query,
+            top_k=top_k,
+            similarity_threshold=similarity_threshold,
+            # The agent answers from passages: it cannot see an image or hear a voice
+            # note, of which a result only holds the title.
+            media_type=MediaType.TEXT,
+            hierarchical=hierarchical,
+            embedding_dimensions=embedding_dimensions,
+        )
+        async with open_interrogation_service() as service:
+            hits = await service.search(parameters)
+        return SearchResponse.of(parameters, hits).model_dump(
+            mode="json", exclude={"results": {"__all__": {"media_type"}}}
+        )
     except Exception as e:
         return tool_error_result(e, "Document search", logger)
+
+
+def _search_parameters(**arguments: object) -> SearchParameters:
+    """Leave the default of each argument the model did not set.
+
+    A wrong one is named in the error, so that the model can correct its call.
+    """
+    given = {name: value for name, value in arguments.items() if value is not None}
+    try:
+        return SearchParameters.model_validate(given)
+    except ValidationError as error:
+        raise InvalidInputError(
+            "; ".join(
+                f"{'.'.join(map(str, problem['loc']))}: {problem['msg']}"
+                for problem in error.errors(include_url=False)
+            )
+        ) from error

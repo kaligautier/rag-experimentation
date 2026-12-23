@@ -1,28 +1,31 @@
 """Document indexation service for RAG."""
 
-import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import BinaryIO, TypedDict
-from uuid import UUID, uuid4
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.adapters.parsing.chunker import get_chunker
-from app.adapters.parsing.extractors import get_extractor
-from app.adapters.parsing.media import get_media_format
-from app.adapters.persistence.database import require_embedding_schema
-from app.adapters.storage.object_storage import get_storage, validate_storage_filename
-from app.config.settings import settings
-from app.ports.rag import EmbeddingsServicePort, RagRepositoryPort
-from app.services.rag.embedding_space import (
-    current_embedding_space,
-    was_embedded_with_current_settings,
+from app.config.settings import RagSettings
+from app.ports.rag import (
+    EmbeddingsServicePort,
+    ExtractorSelector,
+    ObjectStoragePort,
+    RagUnitOfWork,
+    TextChunkerPort,
 )
+from app.services.rag.document_source import (
+    changing_source,
+    is_markdown,
+    records_source_key,
+    source_filename,
+    source_key,
+    stored_source_key,
+    validate_filename,
+)
+from app.services.rag.embedding_space import embedding_space, was_embedded_with
+from app.services.rag.media import MediaFormat, get_media_format
 from app.services.rag.models import (
     Chunk,
     Document,
@@ -31,7 +34,6 @@ from app.services.rag.models import (
     ParsedChunk,
 )
 from app.utils.error import (
-    ConfigurationError,
     DocumentLimitError,
     DocumentNotIndexedError,
     EmptyDocumentError,
@@ -40,80 +42,44 @@ from app.utils.error import (
 logger = logging.getLogger(__name__)
 
 
-class _PreservedFields(TypedDict, total=False):
-    """Document fields a forced reindex keeps from the stored document."""
-
-    created_at: datetime
-
-
 class IndexationService:
     """Service for indexing documents (extract → chunk → embed → persist)."""
 
     def __init__(
         self,
-        embeddings_client: EmbeddingsServicePort,
-        repository: RagRepositoryPort,
-        session: AsyncSession,
+        uow: RagUnitOfWork,
+        embeddings: EmbeddingsServicePort,
+        storage: ObjectStoragePort,
+        select_extractor: ExtractorSelector,
+        chunker: TextChunkerPort,
+        config: RagSettings,
     ):
-        """Initialize indexation service.
-
-        Args:
-            embeddings_client: Embeddings service
-            repository: RAG repository
-            session: AsyncSQLAlchemy session
-        """
-        self.embeddings_client = embeddings_client
-        self.repository = repository
-        self.session = session
-        self.storage = get_storage()
-        self.chunker = get_chunker()
+        self._uow = uow
+        self._embeddings = embeddings
+        self._storage = storage
+        self._select_extractor = select_extractor
+        self._chunker = chunker
+        self._config = config
 
     async def index_document(
         self,
-        content: bytes | BinaryIO,
+        content: bytes,
         title: str,
         uri: str = "",
         mime_type: str = "application/octet-stream",
         filename: str = "",
         force: bool = False,
     ) -> IndexationResult:
-        """Stage indexing; the caller owns commit and rollback.
+        """Index a document and commit it together with its source file.
 
-        Use ``indexing_document`` around the caller's commit to compensate source
-        writes if that commit fails. This lower-level method only compensates
-        failures occurring before it returns.
-        """
-        async with self.indexing_document(
-            content, title, uri, mime_type, filename, force
-        ) as result:
-            return result
+        Identical content is reused, unless it was embedded with another model or
+        document prefix: its chunks are then rebuilt, as with force.
 
-    @asynccontextmanager
-    async def indexing_document(
-        self,
-        content: bytes | BinaryIO,
-        title: str,
-        uri: str = "",
-        mime_type: str = "application/octet-stream",
-        filename: str = "",
-        force: bool = False,
-    ) -> AsyncGenerator[IndexationResult]:
-        """Index and compensate source changes if the caller's commit fails.
-
-        Commit inside this block; rollback remains the caller's responsibility.
-        Exceptions and cancellation restore the previous source, or remove a new
-        source. This is local compensation, not crash/distributed atomicity:
-        failed restoration or an ambiguous database commit needs manual recovery.
-        A failing storage restore is propagated, chained to the original failure.
-
-        Identical content is reused, unless it was embedded with another provider,
-        model or document prefix: its chunks are then rebuilt, as with force.
-
-        The session must have no pending changes: its read-only transaction ends
+        The unit of work must have no pending changes: its read-only transaction ends
         before the embedding calls, so that they do not hold a pooled connection.
 
         Args:
-            content: Document content (bytes or file-like)
+            content: Document content
             title: Document title
             uri: Original URI/path
             mime_type: MIME type
@@ -123,263 +89,199 @@ class IndexationService:
         Returns:
             IndexationResult with created flag and chunk count
         """
-        start_time = time.time()
-        filename = validate_storage_filename(filename)
-        max_upload_bytes = settings.rag.MAX_UPLOAD_BYTES
+        started = time.perf_counter()
+        validate_filename(filename)
+        self._require_upload_size(content)
+        await self._uow.require_embedding_schema()
 
-        if isinstance(content, bytes):
-            content_bytes = content
-        else:
-            content_bytes = content.read(max_upload_bytes + 1)
-        if len(content_bytes) > max_upload_bytes:
-            raise DocumentLimitError(
-                f"Document exceeds the maximum upload size of {max_upload_bytes} bytes",
-                details={"limit_bytes": max_upload_bytes},
-            )
-
-        await require_embedding_schema(self.session)
-
-        # Calculate content hash for idempotence
-        content_hash = hashlib.sha256(content_bytes).hexdigest()
-        logger.info(f"Indexing document: {title} (hash: {content_hash})")
-
-        existing = await self.repository.get_document_by_hash(content_hash)
+        content_hash = hashlib.sha256(content).hexdigest()
+        logger.info("Indexing document: %s (hash: %s)", title, content_hash)
+        existing = await self._uow.rag.get_document_by_hash(content_hash)
         if existing is not None and not force:
-            if existing.status != DocumentStatus.INDEXED:
-                raise DocumentNotIndexedError(
-                    details={
-                        "document_id": str(existing.id),
-                        "status": existing.status.value,
-                    }
+            _require_indexed(existing)
+            if was_embedded_with(self._config, existing.metadata):
+                return IndexationResult(
+                    document=existing, created=False, chunk_count=existing.chunk_count
                 )
-            if was_embedded_with_current_settings(existing.metadata):
-                yield IndexationResult(
-                    document=existing,
-                    created=False,
-                    chunk_count=existing.chunk_count,
-                )
-                return
             logger.info("Embedding settings changed; indexing %s again", existing.id)
 
-        # Rebuilding the index retains the original source's location and media
-        # type, even when the incoming display name changes.
-        doc_id = existing.id if existing is not None else uuid4()
-        storage_key = (
-            await self._source_key(existing)
-            if existing is not None
-            else self.storage.generate_key(str(doc_id), content_hash, filename)
-        )
-        if existing is not None:
-            uri = existing.uri
-            mime_type = existing.mime_type
-            filename = filename or storage_key.rsplit("/", 1)[-1]
-            if storage_key == f"{doc_id}/{content_hash}" and not filename.endswith(
-                (".md", ".markdown")
-            ):
-                filename = "source.md"
+        if existing is None:
+            document = Document(
+                title=title,
+                uri=uri or f"file://{filename}",
+                mime_type=mime_type,
+                content_hash=content_hash,
+            )
+            key = source_key(document.id, content_hash, filename)
+        else:
+            # Rebuilding the index retains the original source's location and media
+            # type, even when the incoming display name changes.
+            document = existing.model_copy(update={"title": title})
+            key = await self._source_key(existing)
+            filename = _reindexed_filename(key, filename)
 
         media = get_media_format(filename)
-        if media is not None:
-            media.require_signature(content_bytes)
-            mime_type = media.mime_type
+        if media is None:
+            sections = await self._parse(content, document.mime_type, filename)
+        else:
+            media.require_signature(content)
+            document.mime_type = media.mime_type
             # One chunk for the whole file; its title is the only text to show.
             sections = [ParsedChunk(content=title, media_type=media.media_type)]
-        else:
-            # Extract text
-            extractor = get_extractor(mime_type, filename)
-            logger.info(f"Using {extractor.__class__.__name__} for extraction")
-            raw_text = await extractor.extract(content_bytes)
-            logger.info(f"Extracted {len(raw_text)} characters")
+        vectors, embedding_time_ms = await self._embed(sections, content, media)
+        document = self._as_indexed(document, key, len(sections), len(vectors))
+        chunks = _build_chunks(document, filename, sections, vectors)
 
-            # Chunk text
-            sections = await self.chunker.split(raw_text)
-            logger.info(f"Created {len(sections)} chunks")
-
-        if not sections:
-            raise EmptyDocumentError()
-        max_chunks = settings.rag.MAX_CHUNKS_PER_DOC
-        if len(sections) > max_chunks:
-            raise DocumentLimitError(
-                f"Document exceeds the maximum chunk count of {max_chunks}",
-                details={"limit_chunks": max_chunks, "chunks": len(sections)},
-            )
-
-        # Embed chunks
-        leaves = [section for section in sections if section.is_leaf]
-        logger.info("Embedding %s leaves (%s total nodes)", len(leaves), len(sections))
-        await self.session.rollback()
-        embeddings_start = time.time()
-        if media is not None:
-            embeddings = [
-                await self.embeddings_client.embed_media(content_bytes, mime_type)
-            ]
-        else:
-            embeddings = await self.embeddings_client.embed_documents(
-                [section.embedding_text for section in leaves]
-            )
-        leaf_embeddings = dict(
-            zip((section.id for section in leaves), embeddings, strict=True)
-        )
-        embedding_time_ms = (time.time() - embeddings_start) * 1000
-        logger.info(f"Embeddings completed in {embedding_time_ms:.0f}ms")
-
-        # Create domain models; a new document takes the model's default timestamp.
-        preserved: _PreservedFields = (
-            {"created_at": existing.created_at} if existing is not None else {}
-        )
-        document = Document(
-            id=doc_id,
-            title=title,
-            uri=existing.uri if existing is not None else uri or f"file://{filename}",
-            mime_type=mime_type,
-            content_hash=content_hash,
-            status=DocumentStatus.INDEXED,
-            chunk_count=len(sections),
-            metadata={
-                **(existing.metadata if existing is not None else {}),
-                **current_embedding_space(),
-                "embedding_dimensions": settings.rag.EMBEDDING_DIMENSIONS,
-                "hierarchy_version": 1,
-                "leaf_count": len(leaves),
-                "storage_key": storage_key,
-            },
-            **preserved,
-        )
-
-        chunks = [
-            Chunk(
-                id=section.id,
-                document_id=doc_id,
-                content=section.content,
-                media_type=section.media_type,
-                embedding=leaf_embeddings.get(section.id),
-                chunk_index=idx,
-                metadata={"filename": filename, **section.metadata},
-                hierarchy=section.hierarchy,
-            )
-            for idx, section in enumerate(sections)
-        ]
-
-        # Persist
         if existing is None:
-            await self.repository.create_document(document)
-            await self.repository.add_chunks(doc_id, chunks)
+            await self._uow.rag.create_document(document)
+            await self._uow.rag.add_chunks(document.id, chunks)
         else:
-            document = await self.repository.update_document(document)
-            await self.repository.replace_chunks(doc_id, chunks)
+            document = await self._uow.rag.update_document(document)
+            await self._uow.rag.replace_chunks(document.id, chunks)
+        async with self._changing_source(key, content):
+            await self._uow.commit()
 
-        async with self._changing_source(storage_key, content_bytes):
-            logger.info(
-                "Document indexation completed in %.2fs", time.time() - start_time
-            )
-            yield IndexationResult(
-                document=document,
-                created=existing is None,
-                chunk_count=len(chunks),
-                embedding_time_ms=embedding_time_ms,
-            )
+        logger.info(
+            "Document indexation completed in %.2fs", time.perf_counter() - started
+        )
+        return IndexationResult(
+            document=document,
+            created=existing is None,
+            chunk_count=len(chunks),
+            embedding_time_ms=embedding_time_ms,
+        )
 
-    async def get_document(self, document_id) -> Document:
-        """Get document with chunks."""
-        return await self.repository.get_document(document_id)
+    async def delete_document(self, document_id: UUID) -> None:
+        """Delete a document, its chunks and its source; a missing source is harmless.
 
-    async def list_documents(
-        self, limit: int = 100, offset: int = 0
-    ) -> tuple[list[Document], int]:
-        """List documents."""
-        return await self.repository.list_documents(limit, offset)
-
-    @asynccontextmanager
-    async def deleting_document(self, document_id: UUID) -> AsyncGenerator[None]:
-        """Remove rows and source; the caller must commit inside this block.
-
-        Failure/cancellation restores the source while caller rollback restores
-        the rows. Missing sources are harmless. As for indexing, compensation
-        cannot guarantee recovery from process crashes or failed storage writes.
+        Raises:
+            DocumentNotFoundError: No document has this ID.
         """
-        document = await self.repository.get_document(document_id)
-        storage_key = await self._source_key(document)
+        document = await self._uow.rag.get_document(document_id)
+        key = await self._source_key(document)
         # Match indexing: hold the row lock before changing source bytes so a
         # concurrent forced reindex cannot recreate a source after deletion.
-        await self.repository.delete_document(document_id)
-        async with self._changing_source(storage_key, None):
-            yield
+        await self._uow.rag.delete_document(document_id)
+        async with self._changing_source(key, None):
+            await self._uow.commit()
 
-    async def _source_key(self, document: Document) -> str:
-        """Resolve a source only from its stored key or unambiguous chunk metadata.
-
-        Legacy documents without either need manual source reconciliation; their
-        URI is never a filesystem authority. Historical orphan copies created by
-        older force-index behavior cannot be discovered safely from these fields.
-        """
-        prefix = f"{document.id}/{document.content_hash}"
-        key = document.metadata.get("storage_key")
-        if isinstance(key, str):
-            if key == prefix:
-                return key
-            if key.startswith(prefix + "/"):
-                filename = validate_storage_filename(key[len(prefix) + 1 :])
-                if filename:
-                    return key
-            raise ConfigurationError("Document source key is invalid")
-
-        if not document.chunks:
-            document = await self.repository.get_document(document.id)
-        filenames = {
-            chunk.metadata["filename"]
-            for chunk in document.chunks
-            if isinstance(chunk.metadata.get("filename"), str)
-        }
-        if len(filenames) != 1:
-            raise ConfigurationError(
-                "Legacy document source cannot be identified; reconcile its source key",
-                details={"document_id": str(document.id)},
+    def _require_upload_size(self, content: bytes) -> None:
+        limit = self._config.MAX_UPLOAD_BYTES
+        if len(content) > limit:
+            raise DocumentLimitError(
+                f"Document exceeds the maximum upload size of {limit} bytes",
+                details={"limit_bytes": limit},
             )
-        filename = validate_storage_filename(filenames.pop())
-        return self.storage.generate_key(
-            str(document.id), document.content_hash, filename
+
+    async def _parse(
+        self, content: bytes, mime_type: str, filename: str
+    ) -> list[ParsedChunk]:
+        """Extract the text and split it into sections, within the chunk limit."""
+        text = await self._select_extractor(mime_type, filename).extract(content)
+        sections = await self._chunker.split(text)
+        if not sections:
+            raise EmptyDocumentError()
+        limit = self._config.MAX_CHUNKS_PER_DOC
+        if len(sections) > limit:
+            raise DocumentLimitError(
+                f"Document exceeds the maximum chunk count of {limit}",
+                details={"limit_chunks": limit, "chunks": len(sections)},
+            )
+        return sections
+
+    async def _embed(
+        self, sections: Sequence[ParsedChunk], content: bytes, media: MediaFormat | None
+    ) -> tuple[dict[UUID, list[float]], float]:
+        """Give each leaf its vector, and say how many milliseconds it took.
+
+        The vector of an image or a voice note comes from the file, not from its title.
+        No database connection is held meanwhile.
+        """
+        leaves = [section for section in sections if section.is_leaf]
+        logger.info("Embedding %s leaves (%s total nodes)", len(leaves), len(sections))
+        await self._uow.rollback()
+        started = time.perf_counter()
+        if media is None:
+            vectors = await self._embeddings.embed_documents(
+                [leaf.embedding_text for leaf in leaves]
+            )
+        else:
+            vectors = [await self._embeddings.embed_media(content, media.mime_type)]
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        logger.info("Embeddings completed in %.0fms", elapsed_ms)
+        return dict(zip((leaf.id for leaf in leaves), vectors, strict=True)), elapsed_ms
+
+    def _as_indexed(
+        self, document: Document, key: str, chunk_count: int, leaf_count: int
+    ) -> Document:
+        """Record what the index of this document now holds and how it was built."""
+        return document.model_copy(
+            update={
+                "status": DocumentStatus.INDEXED,
+                "chunk_count": chunk_count,
+                "metadata": {
+                    **document.metadata,
+                    **embedding_space(self._config),
+                    "embedding_dimensions": self._config.EMBEDDING_DIMENSIONS,
+                    "hierarchy_version": 1,
+                    "leaf_count": leaf_count,
+                    "storage_key": key,
+                },
+            }
         )
 
-    @asynccontextmanager
-    async def _changing_source(
+    async def _source_key(self, document: Document) -> str:
+        """Find the source, loading the chunks when only they can name it."""
+        if not records_source_key(document) and not document.chunks:
+            document = await self._uow.rag.get_document(document.id)
+        return stored_source_key(document)
+
+    def _changing_source(
         self, key: str, content: bytes | None
-    ) -> AsyncGenerator[None]:
-        """Compensate one bounded source change, including caller cancellation."""
-        try:
-            original = await self.storage.get(
-                key, max_bytes=settings.rag.MAX_UPLOAD_BYTES
-            )
-        except FileNotFoundError:
-            original = None
+    ) -> AbstractAsyncContextManager[None]:
+        return changing_source(
+            self._storage, key, content, max_bytes=self._config.MAX_UPLOAD_BYTES
+        )
 
-        if original == content:
-            # Same-hash force indexing does not need to rewrite unchanged bytes.
-            yield
-            return
 
-        async def restore():
-            if original is not None:
-                await self.storage.put(key, original)
-            else:
-                try:
-                    await self.storage.delete(key)
-                except FileNotFoundError:
-                    pass
+def _require_indexed(document: Document) -> None:
+    """Refuse to reuse a document whose earlier indexing did not finish."""
+    if document.status != DocumentStatus.INDEXED:
+        raise DocumentNotIndexedError(
+            details={
+                "document_id": str(document.id),
+                "status": document.status.value,
+            }
+        )
 
-        try:
-            if content is None:
-                await self.storage.delete(key)
-            else:
-                await self.storage.put(key, content)
-            yield
-        except BaseException:
-            # Shield cleanup and wait for it even if a second cancellation arrives.
-            # Never leave a background restore running after the session exits.
-            restoration = asyncio.create_task(restore())
-            while not restoration.done():
-                try:
-                    await asyncio.shield(restoration)
-                except asyncio.CancelledError:
-                    continue
-            restoration.result()
-            raise
+
+def _reindexed_filename(key: str, filename: str) -> str:
+    """Prefer the new name, then the stored one."""
+    stored = source_filename(key)
+    filename = filename or stored
+    if stored or is_markdown(filename):
+        return filename
+    # The oldest sources were stored without a name; they are Markdown too.
+    return "source.md"
+
+
+def _build_chunks(
+    document: Document,
+    filename: str,
+    sections: Sequence[ParsedChunk],
+    vectors: Mapping[UUID, list[float]],
+) -> list[Chunk]:
+    """Attach the sections to their document; only the leaves have a vector."""
+    return [
+        Chunk(
+            id=section.id,
+            document_id=document.id,
+            content=section.content,
+            media_type=section.media_type,
+            embedding=vectors.get(section.id),
+            chunk_index=index,
+            metadata={"filename": filename, **section.metadata},
+            hierarchy=section.hierarchy,
+        )
+        for index, section in enumerate(sections)
+    ]

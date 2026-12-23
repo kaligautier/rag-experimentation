@@ -1,7 +1,7 @@
 """RAG repository implementation using SQLAlchemy."""
 
 import logging
-from typing import Sequence
+from collections.abc import Sequence
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
@@ -63,14 +63,7 @@ class RagRepository(RagRepositoryPort):
             .execution_options(populate_existing=True)
         )
         result = await self.session.execute(stmt)
-        entity = result.scalar_one_or_none()
-
-        if not entity:
-            raise DocumentNotFoundError(
-                f"Document not found: {document_id}",
-                details={"document_id": str(document_id)},
-            )
-
+        entity = self._require_found(result.scalar_one_or_none(), document_id)
         return self._entity_to_model(entity, entity.chunks)
 
     async def list_documents(
@@ -107,13 +100,9 @@ class RagRepository(RagRepositoryPort):
 
     async def update_document(self, document: Document) -> Document:
         """Update document metadata and return it with the stored timestamp."""
-        entity = await self.session.get(RagDocumentEntity, document.id)
-        if not entity:
-            raise DocumentNotFoundError(
-                f"Document not found: {document.id}",
-                details={"document_id": str(document.id)},
-            )
-
+        entity = self._require_found(
+            await self.session.get(RagDocumentEntity, document.id), document.id
+        )
         entity.title = document.title
         entity.doc_metadata = document.metadata
         entity.status = document.status.value
@@ -125,13 +114,9 @@ class RagRepository(RagRepositoryPort):
 
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document; the foreign key cascade deletes its chunks."""
-        entity = await self.session.get(RagDocumentEntity, document_id)
-        if not entity:
-            raise DocumentNotFoundError(
-                f"Document not found: {document_id}",
-                details={"document_id": str(document_id)},
-            )
-
+        entity = self._require_found(
+            await self.session.get(RagDocumentEntity, document_id), document_id
+        )
         await self.session.delete(entity)
         await self.session.flush()
         logger.info("Deleted document: %s", document_id)
@@ -258,6 +243,17 @@ class RagRepository(RagRepositoryPort):
             delete(RagChunkEntity).where(RagChunkEntity.document_id == document_id)
         )
         await self.add_chunks(document_id, chunks)
+
+    @staticmethod
+    def _require_found(
+        entity: RagDocumentEntity | None, document_id: UUID
+    ) -> RagDocumentEntity:
+        if entity is None:
+            raise DocumentNotFoundError(
+                f"Document not found: {document_id}",
+                details={"document_id": str(document_id)},
+            )
+        return entity
 
     @staticmethod
     def _require_owner(document_id: UUID, chunks: Sequence[Chunk]) -> None:

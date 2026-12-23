@@ -1,9 +1,9 @@
 """Object storage adapter for persisting documents."""
 
 import logging
+from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import BinaryIO
 
 from app.config.settings import settings
 from app.ports.rag import ObjectStoragePort
@@ -16,31 +16,12 @@ from app.utils.error import (
 logger = logging.getLogger(__name__)
 
 
-def validate_storage_filename(filename: str) -> str:
-    """Accept a plain filename only, never a path from an external caller."""
-    if not filename:
-        return ""
-    if (
-        filename in {".", ".."}
-        or "/" in filename
-        or "\\" in filename
-        or "\x00" in filename
-        or Path(filename).name != filename
-    ):
-        raise UnsafeStoragePathError("Uploaded filename must not contain a path")
-    return filename
-
-
 class LocalFileStorageAdapter(ObjectStoragePort):
     """Local file system storage for documents."""
 
-    def __init__(self, base_path: str | None = None):
-        """Initialize local file storage.
-
-        Args:
-            base_path: Base directory for storage (defaults to RAG_STORAGE_PATH)
-        """
-        self.base_path = Path(base_path or settings.rag.STORAGE_PATH)
+    def __init__(self, base_path: str):
+        """Store the files below this directory, created when it is missing."""
+        self.base_path = Path(base_path)
         self.base_path.mkdir(parents=True, exist_ok=True)
         logger.info("Local file storage initialized at: %s", self.base_path)
 
@@ -81,18 +62,12 @@ class LocalFileStorageAdapter(ObjectStoragePort):
             )
         return content
 
-    async def put(
-        self,
-        key: str,
-        content: bytes | BinaryIO,
-        content_type: str | None = None,
-    ) -> str:
+    async def put(self, key: str, content: bytes) -> str:
         """Atomically publish a complete file in storage.
 
         Args:
             key: Storage key (path-like identifier)
-            content: File contents (bytes or file-like object)
-            content_type: MIME type (for metadata, not used locally)
+            content: File contents
 
         Returns:
             Storage URL/path (file:// scheme for local)
@@ -107,9 +82,7 @@ class LocalFileStorageAdapter(ObjectStoragePort):
                 dir=file_path.parent, prefix=".rag-", delete=False
             ) as temporary:
                 temporary_path = Path(temporary.name)
-                temporary.write(
-                    content if isinstance(content, bytes) else content.read()
-                )
+                temporary.write(content)
             temporary_path.replace(file_path)
         finally:
             if temporary_path is not None:
@@ -133,38 +106,14 @@ class LocalFileStorageAdapter(ObjectStoragePort):
         file_path.unlink()
         logger.info("Deleted file: %s", key)
 
-    @staticmethod
-    def generate_key(document_id: str, content_hash: str, filename: str = "") -> str:
-        """Generate a storage key from document metadata.
 
-        Args:
-            document_id: Unique document identifier
-            content_hash: SHA256 hash of content (for idempotence)
-            filename: Original filename (optional)
-
-        Returns:
-            Storage key
-        """
-        # Format: {document_id}/{content_hash}/{filename}
-        key_parts = [document_id, content_hash]
-        if filename:
-            key_parts.append(validate_storage_filename(filename))
-        return "/".join(key_parts)
-
-
-# Singleton instance
-_storage_instance: ObjectStoragePort | None = None
-
-
+@cache
 def get_storage() -> ObjectStoragePort:
-    """Get or create the storage adapter selected by RAG_STORAGE_TYPE."""
-    global _storage_instance
-    if _storage_instance is None:
-        storage_type = settings.rag.STORAGE_TYPE
-        if storage_type != "local":
-            raise ConfigurationError(
-                "Only the local storage backend is implemented",
-                details={"storage_type": storage_type},
-            )
-        _storage_instance = LocalFileStorageAdapter()
-    return _storage_instance
+    """The storage adapter selected by RAG_STORAGE_TYPE."""
+    storage_type = settings.rag.STORAGE_TYPE
+    if storage_type != "local":
+        raise ConfigurationError(
+            "Only the local storage backend is implemented",
+            details={"storage_type": storage_type},
+        )
+    return LocalFileStorageAdapter(settings.rag.STORAGE_PATH)
