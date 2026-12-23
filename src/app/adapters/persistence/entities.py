@@ -37,6 +37,9 @@ class RagDocumentEntity(Base):
     leaf_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     embedding_model: Mapped[str | None] = mapped_column(Text)
     embedding_document_prefix: Mapped[str | None] = mapped_column(Text)
+    chunk_size: Mapped[int | None] = mapped_column(Integer)
+    chunk_overlap: Mapped[int | None] = mapped_column(Integer)
+    chunker_version: Mapped[int | None] = mapped_column(Integer)
     storage_key: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=naive_utcnow
