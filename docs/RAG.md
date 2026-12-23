@@ -37,7 +37,10 @@ EmbeddingGemma is trained for this (Matryoshka Representation Learning).
 The agent calls `search_documents` before it answers a question about facts, uses only
 the passages it receives, names the document, and says so when the documents do not
 hold the answer. It searches texts only, because it cannot see an image or hear a voice
-note. Its instruction is
+note. The tool takes `query` and `top_k`, and returns only the document title, the section
+(`GR20 > Conseils Pratiques > Refuges`) and the text of each passage: the identifiers,
+scores and other options of `POST /rag/search` would fill the context of a small model.
+Its instruction is
 [`agent_instruction.j2`](../src/app/instructions/templates/agent_instruction.j2).
 
 ## Embeddings

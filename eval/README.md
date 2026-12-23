@@ -136,8 +136,8 @@ or two gold sections per case it is recall divided by k.
 | --- | --- |
 | `random-k5` | 5 leaf sections drawn at random, seeded by the query: the floor |
 | `bm25-k5` | Okapi BM25 (k1 = 1.5, b = 0.75) over heading path + text, accents folded, French stopwords |
-| `dense-k1` … `dense-k5` | The agent's `search_documents` tool, flat, `similarity_threshold` 0 |
-| `dense-k5-hierarchical` | The same tool with parent promotion, the agent's default |
+| `dense-k1` … `dense-k5` | The search service behind the agent's `search_documents` tool, flat, `similarity_threshold` 0 |
+| `dense-k5-hierarchical` | The same service with parent promotion, the agent's default |
 | `hybrid-rrf-k5` | Reciprocal rank fusion (k = 60) of dense and BM25 top 20 |
 
 **MRR@5 from the curve.** The dense columns are flat and exact, so top 3 is the
@@ -186,7 +186,7 @@ The goal is to judge the RAG's behaviour, not its algorithm. What each part reli
 | --- | --- | --- |
 | Generation and abstention suites | The agent's answer and its `search_documents` trace | Embeddings, chunking, ranking, index |
 | `fact_at_k`, `exact_fact` | The retrieved or answered text only | Chunking, headings, retriever |
-| Dense columns | The `search_documents` tool contract (query, top_k) | Embedding model, distance, index, storage |
+| Dense columns | The search service contract (`SearchParameters`, `SearchHit`) | Embedding model, distance, index, storage |
 | `hit_at_k`, `recall_at_k` | Section labels built from Markdown headings | Retriever and embeddings, not a heading change |
 | BM25, hybrid and random columns | The chunker, to cut the same sections | Embeddings, database |
 
