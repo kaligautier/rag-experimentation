@@ -1,7 +1,6 @@
 """Async SQLAlchemy engine and sessions for the Liquibase-managed RAG schema."""
 
 import logging
-from typing import AsyncGenerator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -73,18 +72,12 @@ _async_session_factory = async_sessionmaker(
 )
 
 
-async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency: release the session on success, errors or cancellation.
+def open_session() -> AsyncSession:
+    """Create a session for one ``async with`` block.
 
-    Write handlers commit explicitly before returning. Closing the session rolls
-    back unfinished transactions, including failed writes and read transactions.
+    Closing it rolls back unfinished transactions, including failed writes and read
+    transactions.
     """
-    async with _async_session_factory() as session:
-        yield session
-
-
-async def get_session() -> AsyncSession:
-    """Create a new async session (one-shot, caller responsible for close)."""
     return _async_session_factory()
 
 

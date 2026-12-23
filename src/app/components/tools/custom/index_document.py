@@ -4,11 +4,8 @@ import logging
 
 from google.adk.tools import ToolContext
 
-from app.adapters.llm import get_embeddings_client
-from app.adapters.persistence.database import get_session
-from app.adapters.persistence.rag_repository import RagRepository
 from app.components.tools.custom._errors import tool_error_result
-from app.services.rag.indexation_service import IndexationService
+from app.dependencies import open_indexation_service
 
 logger = logging.getLogger(__name__)
 
@@ -33,32 +30,20 @@ async def index_document(
         Result with document ID, chunk count, and status
     """
     try:
-        logger.info(f"Indexing document: {title}")
-
-        # Initialize services
-        embeddings_client = get_embeddings_client()
-        async with await get_session() as session:
-            repository = RagRepository(session)
-            indexation_service = IndexationService(
-                embeddings_client, repository, session
-            )
-
-            # Index document
-            async with indexation_service.indexing_document(
+        async with open_indexation_service() as service:
+            result = await service.index_document(
                 content=content.encode("utf-8"),
                 title=title,
                 uri=uri,
                 mime_type=mime_type,
                 filename=title,
-            ) as result:
-                await session.commit()
-
-            return {
-                "status": "success",
-                "document_id": str(result.document.id),
-                "title": result.document.title,
-                "chunk_count": result.chunk_count,
-                "message": f"Indexed {result.chunk_count} chunks from '{title}'",
-            }
+            )
     except Exception as e:
         return tool_error_result(e, "Document indexation", logger)
+    return {
+        "status": "success",
+        "document_id": str(result.document.id),
+        "title": result.document.title,
+        "chunk_count": result.chunk_count,
+        "message": f"Indexed {result.chunk_count} chunks from '{title}'",
+    }

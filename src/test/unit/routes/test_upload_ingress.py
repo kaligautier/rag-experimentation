@@ -8,8 +8,8 @@ from fastapi.responses import StreamingResponse
 from httpx import ASGITransport, AsyncClient
 from starlette import formparsers
 
-from app.adapters.persistence.database import get_async_session
 from app.application import register_error_handlers
+from app.dependencies import get_indexation_service
 from app.routes import rag
 
 
@@ -18,11 +18,7 @@ async def upload_client():
     app = FastAPI()
     app.include_router(rag.router)
     register_error_handlers(app)
-
-    async def session():
-        yield AsyncMock()
-
-    app.dependency_overrides[get_async_session] = session
+    app.dependency_overrides[get_indexation_service] = lambda: AsyncMock()
 
     @app.post("/run_sse")
     async def stream(request: Request):

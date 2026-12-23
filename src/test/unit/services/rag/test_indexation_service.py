@@ -1,50 +1,174 @@
 """Regression coverage for repeated uploads of the same document."""
 
+import asyncio
 import hashlib
-from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from unittest.mock import AsyncMock
 
 import pytest
 
-from app.config.settings import settings
-from app.services.rag.embedding_space import current_embedding_space
+from app.adapters.parsing.extractors import get_extractor
+from app.config.settings import RagSettings
+from app.ports.rag import EmbeddingsServicePort, ObjectStoragePort, TextChunkerPort
+from app.services.rag.embedding_space import embedding_space
 from app.services.rag.indexation_service import IndexationService
-from app.services.rag.models import Document, DocumentStatus, ParsedChunk
+from app.services.rag.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    MediaType,
+    ParsedChunk,
+)
+from app.utils.error import (
+    DocumentNotIndexedError,
+    EmptyDocumentError,
+    UnsupportedDocumentError,
+)
+from test.unit.fakes import fake_unit_of_work
+
+TEXT = "# GR20\nDocument already indexed."
+CONTENT = TEXT.encode()
+UPLOAD = {"title": "GR20", "mime_type": "text/markdown", "filename": "gr20.md"}
 
 
-async def should_reuse_an_indexed_document_without_reembedding(monkeypatch):
-    content = b"# GR20\nDocument already indexed."
-    document = Document(
-        title="GR20",
-        uri="gr20.md",
-        mime_type="text/markdown",
-        content_hash=hashlib.sha256(content).hexdigest(),
-        status=DocumentStatus.INDEXED,
-        chunk_count=26,
-        metadata=current_embedding_space(),
-    )
-    repository = AsyncMock()
-    repository.get_document_by_hash.return_value = document
-    embeddings = AsyncMock()
-    embeddings.embed_documents.side_effect = AssertionError("Must reuse stored chunks")
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: Mock()
-    )
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_chunker", lambda: AsyncMock()
-    )
-    session = AsyncMock()
-    session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
-    service = IndexationService(embeddings, repository, session)
+class Indexing:
+    """The service, with a double for each of its ports."""
 
-    result = await service.index_document(
-        content, title="New upload title", mime_type="text/markdown", filename="gr20.md"
+    def __init__(self, sections=(TEXT,), **config):
+        self.uow = fake_unit_of_work()
+        self.embeddings = AsyncMock(spec=EmbeddingsServicePort)
+        self.embeddings.embed_documents.side_effect = lambda texts: [
+            [1.0] for _ in texts
+        ]
+        self.embeddings.embed_media.return_value = [2.0]
+        self.storage = AsyncMock(spec=ObjectStoragePort)
+        self.storage.get.side_effect = FileNotFoundError
+        self.chunker = AsyncMock(spec=TextChunkerPort)
+        self.chunker.split.return_value = [ParsedChunk(content=s) for s in sections]
+        self.config = RagSettings(**config)
+        self.service = IndexationService(
+            uow=self.uow,
+            embeddings=self.embeddings,
+            storage=self.storage,
+            select_extractor=get_extractor,
+            chunker=self.chunker,
+            config=self.config,
+        )
+
+
+def stored_document(**fields) -> Document:
+    return Document(
+        **{
+            "title": "GR20",
+            "uri": "gr20.md",
+            "mime_type": "text/markdown",
+            "content_hash": hashlib.sha256(CONTENT).hexdigest(),
+            "status": DocumentStatus.INDEXED,
+            "chunk_count": 26,
+            **fields,
+        }
+    )
+
+
+async def should_commit_a_new_document_with_its_source():
+    indexing = Indexing()
+
+    async def commit():
+        # The source is in place, and can still be removed if this fails.
+        indexing.storage.put.assert_awaited_once()
+
+    indexing.uow.commit.side_effect = commit
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD)
+
+    document = result.document
+    key = f"{document.id}/{document.content_hash}/gr20.md"
+    assert result.created is True
+    assert (document.status, document.uri) == (DocumentStatus.INDEXED, "file://gr20.md")
+    assert document.metadata == {
+        **embedding_space(indexing.config),
+        "embedding_dimensions": 768,
+        "hierarchy_version": 1,
+        "leaf_count": 1,
+        "storage_key": key,
+    }
+    indexing.storage.put.assert_awaited_once_with(key, CONTENT)
+    indexing.uow.commit.assert_awaited_once()
+    document_id, [chunk] = indexing.uow.rag.add_chunks.await_args.args
+    assert document_id == chunk.document_id == document.id
+    assert (chunk.embedding, chunk.metadata) == ([1.0], {"filename": "gr20.md"})
+
+
+async def should_index_an_image_as_one_chunk_embedded_from_its_file():
+    indexing = Indexing()
+    image = b"\x89PNG\r\n\x1a\npixels"
+
+    async def embed_media(content, mime_type):
+        # The pooled connection is released during the call.
+        indexing.uow.rollback.assert_awaited_once()
+        return [2.0]
+
+    indexing.embeddings.embed_media.side_effect = embed_media
+
+    result = await indexing.service.index_document(
+        image, title="Campsite", filename="camp.PNG"
+    )
+
+    assert result.document.mime_type == "image/png"
+    assert (result.chunk_count, result.document.metadata["leaf_count"]) == (1, 1)
+    indexing.embeddings.embed_media.assert_awaited_once_with(image, "image/png")
+    indexing.embeddings.embed_documents.assert_not_awaited()
+    _, [chunk] = indexing.uow.rag.add_chunks.await_args.args
+    assert (chunk.content, chunk.media_type) == ("Campsite", MediaType.IMAGE)
+    assert chunk.embedding == [2.0]
+
+
+async def should_refuse_a_file_that_is_not_the_image_it_claims_to_be():
+    indexing = Indexing()
+
+    with pytest.raises(UnsupportedDocumentError):
+        await indexing.service.index_document(CONTENT, "Campsite", filename="camp.png")
+
+    indexing.embeddings.embed_media.assert_not_awaited()
+    indexing.storage.put.assert_not_awaited()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("Lost"), asyncio.CancelledError()])
+async def should_remove_the_source_when_the_commit_fails(error):
+    indexing = Indexing()
+    indexing.uow.commit.side_effect = error
+
+    with pytest.raises(type(error)):
+        await indexing.service.index_document(CONTENT, **UPLOAD)
+
+    [key, _] = indexing.storage.put.await_args.args
+    indexing.storage.delete.assert_awaited_once_with(key)
+
+
+async def should_reuse_an_indexed_document_without_reembedding():
+    indexing = Indexing()
+    document = stored_document(metadata=embedding_space(indexing.config))
+    indexing.uow.rag.get_document_by_hash.return_value = document
+
+    result = await indexing.service.index_document(
+        CONTENT, **{**UPLOAD, "title": "New upload title"}
     )
 
     assert result.document.id == document.id
     assert result.created is False
     assert result.chunk_count == 26
     assert result.embedding_time_ms == 0
+    indexing.embeddings.embed_documents.assert_not_awaited()
+
+
+async def should_refuse_to_reuse_a_document_that_is_not_indexed():
+    indexing = Indexing()
+    document = stored_document(status=DocumentStatus.FAILED)
+    indexing.uow.rag.get_document_by_hash.return_value = document
+
+    with pytest.raises(DocumentNotIndexedError) as caught:
+        await indexing.service.index_document(CONTENT, **UPLOAD)
+
+    assert caught.value.details == {"document_id": str(document.id), "status": "failed"}
 
 
 @pytest.mark.parametrize(
@@ -56,108 +180,122 @@ async def should_reuse_an_indexed_document_without_reembedding(monkeypatch):
         {},
     ],
 )
-async def should_embed_again_when_the_embedding_settings_changed(monkeypatch, previous):
-    content = b"# GR20\nDocument already indexed."
-    content_hash = hashlib.sha256(content).hexdigest()
-    document_id = uuid4()
-    document = Document(
-        id=document_id,
-        title="GR20",
-        uri="gr20.md",
-        mime_type="text/markdown",
-        content_hash=content_hash,
-        status=DocumentStatus.INDEXED,
-        chunk_count=1,
-        metadata={"storage_key": f"{document_id}/{content_hash}/gr20.md", **previous},
-    )
-    repository = AsyncMock()
-    repository.get_document_by_hash.return_value = document
-    repository.update_document.side_effect = lambda updated: updated
-    storage = AsyncMock()
-    storage.get.return_value = content
-    chunker = AsyncMock()
-    chunker.split.return_value = [ParsedChunk(content=content.decode())]
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: storage
-    )
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_chunker", lambda: chunker
-    )
-    session = AsyncMock()
-    session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
+async def should_embed_again_when_the_embedding_settings_changed(previous):
+    indexing = Indexing()
+    document = stored_document(chunk_count=1, metadata=previous)
+    key = f"{document.id}/{document.content_hash}/gr20.md"
+    document.metadata["storage_key"] = key
+    indexing.uow.rag.get_document_by_hash.return_value = document
+    indexing.storage.get.side_effect = None
+    indexing.storage.get.return_value = CONTENT
 
     async def embed_documents(texts):
         # The pooled connection is released during the call.
-        session.rollback.assert_awaited_once()
-        return [[1.0] + [0.0] * (settings.rag.EMBEDDING_DIMENSIONS - 1) for _ in texts]
+        indexing.uow.rollback.assert_awaited_once()
+        return [[1.0] for _ in texts]
 
-    embeddings = AsyncMock()
-    embeddings.embed_documents.side_effect = embed_documents
-    service = IndexationService(embeddings, repository, session)
+    indexing.embeddings.embed_documents.side_effect = embed_documents
 
-    result = await service.index_document(
-        content, title="GR20", mime_type="text/markdown", filename="gr20.md"
-    )
+    result = await indexing.service.index_document(CONTENT, **UPLOAD)
 
-    assert result.document.id == document_id
+    assert result.document.id == document.id
     assert result.created is False
-    assert result.document.metadata.items() >= current_embedding_space().items()
-    repository.replace_chunks.assert_awaited_once()
+    assert result.document.metadata.items() >= embedding_space(indexing.config).items()
+    indexing.uow.rag.replace_chunks.assert_awaited_once()
+    indexing.storage.put.assert_not_awaited()
 
 
-async def should_reject_oversized_content_before_database_or_embeddings(monkeypatch):
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "8")
-    repository = AsyncMock()
-    embeddings = AsyncMock()
-    session = AsyncMock()
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: Mock()
+@pytest.mark.parametrize(
+    ("stored", "uploaded", "expected"),
+    [
+        ("old.md", "", "old.md"),
+        ("old.md", "new.md", "new.md"),
+        ("", "new.md", "new.md"),
+        # The oldest sources have no name.
+        ("", "", "source.md"),
+        ("", "notes", "source.md"),
+    ],
+)
+async def should_name_a_rebuilt_document_after_the_upload_then_the_source(
+    stored, uploaded, expected
+):
+    indexing = Indexing()
+    document = stored_document()
+    key = f"{document.id}/{document.content_hash}"
+    document.metadata["storage_key"] = f"{key}/{stored}" if stored else key
+    indexing.uow.rag.get_document_by_hash.return_value = document
+
+    await indexing.service.index_document(
+        CONTENT, title="GR20", filename=uploaded, force=True
     )
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_chunker", lambda: AsyncMock()
+
+    _, [chunk] = indexing.uow.rag.replace_chunks.await_args.args
+    assert chunk.metadata["filename"] == expected
+
+
+async def should_load_the_chunks_only_to_find_a_legacy_source():
+    indexing = Indexing()
+    legacy = stored_document()
+    chunk = Chunk(
+        document_id=legacy.id,
+        content="Body",
+        chunk_index=0,
+        metadata={"filename": "old.md"},
     )
-    service = IndexationService(embeddings, repository, session)
+    indexing.uow.rag.get_document_by_hash.return_value = legacy
+    indexing.uow.rag.get_document.return_value = legacy.model_copy(
+        update={"chunks": [chunk]}
+    )
+
+    result = await indexing.service.index_document(CONTENT, title="GR20", force=True)
+
+    indexing.uow.rag.get_document.assert_awaited_once_with(legacy.id)
+    assert result.document.metadata["storage_key"].endswith("/old.md")
+
+
+async def should_reject_oversized_content_before_database_or_embeddings():
+    indexing = Indexing(MAX_UPLOAD_BYTES=8)
 
     with pytest.raises(ValueError, match="maximum upload size"):
-        await service.index_document(
-            b"123456789",
-            title="oversized.md",
-            mime_type="text/markdown",
-            filename="oversized.md",
-        )
+        await indexing.service.index_document(b"123456789", **UPLOAD)
 
-    session.scalar.assert_not_awaited()
-    repository.get_document_by_hash.assert_not_awaited()
-    embeddings.embed_documents.assert_not_awaited()
+    indexing.uow.require_embedding_schema.assert_not_awaited()
+    indexing.uow.rag.get_document_by_hash.assert_not_awaited()
+    indexing.embeddings.embed_documents.assert_not_awaited()
 
 
-async def should_reject_too_many_chunks_before_embeddings(monkeypatch):
-    monkeypatch.setenv("RAG_MAX_CHUNKS_PER_DOC", "1")
-    repository = AsyncMock()
-    repository.get_document_by_hash.return_value = None
-    embeddings = AsyncMock()
-    session = AsyncMock()
-    session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
-    chunker = AsyncMock()
-    chunker.split.return_value = [
-        ParsedChunk(content="# First\nBody"),
-        ParsedChunk(content="# Second\nBody"),
-    ]
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: Mock()
+async def should_reject_too_many_chunks_before_embeddings():
+    indexing = Indexing(
+        sections=["# First\nBody", "# Second\nBody"], MAX_CHUNKS_PER_DOC=1
     )
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_chunker", lambda: chunker
-    )
-    service = IndexationService(embeddings, repository, session)
 
     with pytest.raises(ValueError, match="maximum chunk count"):
-        await service.index_document(
-            b"# First\nBody\n# Second\nBody",
-            title="many-sections.md",
-            mime_type="text/markdown",
-            filename="many-sections.md",
-        )
+        await indexing.service.index_document(CONTENT, **UPLOAD)
 
-    embeddings.embed_documents.assert_not_awaited()
-    repository.create_document.assert_not_awaited()
+    indexing.embeddings.embed_documents.assert_not_awaited()
+    indexing.uow.rag.create_document.assert_not_awaited()
+
+
+async def should_reject_a_document_without_text():
+    indexing = Indexing(sections=[])
+
+    with pytest.raises(EmptyDocumentError):
+        await indexing.service.index_document(CONTENT, **UPLOAD)
+
+    indexing.embeddings.embed_documents.assert_not_awaited()
+
+
+async def should_delete_the_document_then_its_source():
+    indexing = Indexing()
+    document = stored_document()
+    key = f"{document.id}/{document.content_hash}/gr20.md"
+    document.metadata["storage_key"] = key
+    indexing.uow.rag.get_document.return_value = document
+    indexing.storage.get.side_effect = None
+    indexing.storage.get.return_value = CONTENT
+
+    await indexing.service.delete_document(document.id)
+
+    indexing.uow.rag.delete_document.assert_awaited_once_with(document.id)
+    indexing.storage.delete.assert_awaited_once_with(key)
+    indexing.uow.commit.assert_awaited_once()

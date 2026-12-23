@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app import dependencies
 from app.adapters.llm.litellm_embeddings_service import LiteLLMEmbeddingsClient
 from app.adapters.persistence import database
 from app.adapters.persistence.rag_repository import RagRepository
@@ -20,7 +21,6 @@ from app.components.tools.custom.index_document import index_document as index_t
 from app.components.tools.custom.search_documents import search_documents as search_tool
 from app.config.settings import settings
 from app.routes import rag
-from app.services.rag import indexation_service
 from app.services.rag.models import Chunk, Document, DocumentStatus
 from app.utils.error import DocumentLimitError, DocumentNotFoundError
 from test.integration.support import vector
@@ -56,10 +56,6 @@ def rag_runtime(repository, monkeypatch):
         def __init__(self):
             self.objects = {}
 
-        @staticmethod
-        def generate_key(document_id, content_hash, filename):
-            return f"{document_id}/{content_hash}/{filename}"
-
         async def put(self, key, content):
             self.objects[key] = content
             return f"memory://{key}"
@@ -86,7 +82,7 @@ def rag_runtime(repository, monkeypatch):
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_query", embed_query)
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_documents", embed_documents)
     monkeypatch.setattr(LiteLLMEmbeddingsClient, "embed_media", embed_media)
-    monkeypatch.setattr(indexation_service, "get_storage", lambda: storage)
+    monkeypatch.setattr(dependencies, "get_storage", lambda: storage)
     event.listen(engine.sync_engine, "checkout", checkout)
     event.listen(engine.sync_engine, "checkin", checkin)
     try:
@@ -660,7 +656,7 @@ async def should_return_413_for_a_heading_larger_than_the_token_budget(
     from app.adapters.parsing.chunker import HierarchicalChunker
 
     monkeypatch.setattr(
-        indexation_service,
+        dependencies,
         "get_chunker",
         lambda: HierarchicalChunker(chunk_size=16, chunk_overlap=0),
     )
@@ -717,7 +713,7 @@ async def should_return_conflict_and_allow_forced_reindex_of_unindexed_document(
 @pytest.fixture
 def local_sources(rag_runtime, monkeypatch, tmp_path):
     storage = LocalFileStorageAdapter(str(tmp_path))
-    monkeypatch.setattr(indexation_service, "get_storage", lambda: storage)
+    monkeypatch.setattr(dependencies, "get_storage", lambda: storage)
     return storage, tmp_path
 
 

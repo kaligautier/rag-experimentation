@@ -1,49 +1,55 @@
 """Exercise the JSON tool boundary with the real indexing service."""
 
 import hashlib
-from importlib import import_module
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
+import pytest
 from google.adk.tools import FunctionTool
 
+from app import dependencies
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
-from app.config.settings import settings
+from app.components.tools.custom.index_document import index_document
+from test.unit.fakes import fake_unit_of_work
 
 
-async def should_index_json_markdown_and_enforce_utf8_byte_limit(
-    monkeypatch, tmp_path, mock_tool_context
-):
-    tool_module = import_module("app.components.tools.custom.index_document")
-    session = AsyncMock()
-    session.__aenter__.return_value = session
-    session.scalar.return_value = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
-    repository = AsyncMock()
-    repository.get_document_by_hash.return_value = None
+@pytest.fixture
+def uow(monkeypatch, tmp_path):
+    """Replace the database, the model and the storage where they are chosen."""
+    uow = fake_unit_of_work()
     embeddings = AsyncMock()
     embeddings.embed_documents.side_effect = lambda texts: [[1.0] for _ in texts]
     storage = LocalFileStorageAdapter(str(tmp_path))
-    monkeypatch.setattr(tool_module, "get_session", AsyncMock(return_value=session))
-    monkeypatch.setattr(tool_module, "RagRepository", lambda _: repository)
-    monkeypatch.setattr(tool_module, "get_embeddings_client", lambda: embeddings)
-    monkeypatch.setattr(
-        "app.services.rag.indexation_service.get_storage", lambda: storage
-    )
+
+    @asynccontextmanager
+    async def open_unit_of_work():
+        yield uow
+
+    monkeypatch.setattr(dependencies, "open_unit_of_work", open_unit_of_work)
+    monkeypatch.setattr(dependencies, "get_embeddings_client", lambda: embeddings)
+    monkeypatch.setattr(dependencies, "get_storage", lambda: storage)
+    return uow
+
+
+async def should_index_json_markdown_and_enforce_utf8_byte_limit(
+    uow, monkeypatch, tmp_path, mock_tool_context
+):
     content = "# Été\nRandonnée à vélo."
     raw = content.encode("utf-8")
-    tool = FunctionTool(tool_module.index_document)
+    tool = FunctionTool(index_document)
     args = {"title": "été.md", "content": content}
     result = await tool.run_async(args=args, tool_context=mock_tool_context)
 
     assert result["status"] == "success"
-    document = repository.create_document.call_args.args[0]
+    document = uow.rag.create_document.call_args.args[0]
     assert document.content_hash == hashlib.sha256(raw).hexdigest()
     assert next(tmp_path.rglob("été.md")).read_bytes() == raw
-    session.commit.assert_awaited_once()
+    uow.commit.assert_awaited_once()
 
     monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", str(len(content)))
-    session.commit.reset_mock()
+    uow.commit.reset_mock()
     result = await tool.run_async(args=args, tool_context=mock_tool_context)
 
     assert result["status"] == "error"
     assert "maximum upload size" in result["error"]
-    session.commit.assert_not_awaited()
+    uow.commit.assert_not_awaited()

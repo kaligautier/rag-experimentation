@@ -114,10 +114,6 @@ def proxy(monkeypatch):
         litellm_embeddings_service, "asyncio", SimpleNamespace(sleep=sleep)
     )
     monkeypatch.setattr(litellm_embeddings_service, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_instance", None)
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_client", None)
-    # Its own tests turn this check back on.
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", True)
     monkeypatch.setattr(
         litellm_embeddings_service,
         "settings",
@@ -128,7 +124,10 @@ def proxy(monkeypatch):
 
 @pytest.fixture
 def client(proxy):
-    return LiteLLMEmbeddingsClient()
+    client = LiteLLMEmbeddingsClient()
+    # Its own tests turn this check back on.
+    client._truncation_checked = True
+    return client
 
 
 async def should_connect_on_first_use_and_reuse_the_connection(proxy, client):
@@ -397,11 +396,9 @@ async def should_not_keep_a_question_waiting(proxy, client):
     assert proxy.waits == []
 
 
-async def should_refuse_to_index_when_the_server_cuts_long_texts(
-    proxy, client, monkeypatch
-):
+async def should_refuse_to_index_when_the_server_cuts_long_texts(proxy, client):
     """The fake proxy gives both texts of the check the same vector."""
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+    client._truncation_checked = False
 
     with pytest.raises(ConfigurationError) as error:
         await client.embed_documents(["first"])
@@ -411,8 +408,8 @@ async def should_refuse_to_index_when_the_server_cuts_long_texts(
     assert len(proxy.requests) == 1
 
 
-async def should_see_a_cut_through_the_rounding_of_a_gpu(proxy, client, monkeypatch):
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+async def should_see_a_cut_through_the_rounding_of_a_gpu(proxy, client):
+    client._truncation_checked = False
     first, second = litellm_embeddings_service._truncation_probe(40)
     rounded = axis(0)
     rounded[1] = 1e-4
@@ -426,10 +423,10 @@ async def should_see_a_cut_through_the_rounding_of_a_gpu(proxy, client, monkeypa
 
 @pytest.mark.parametrize("refusal", [400, 500])
 async def should_index_shorter_chunks_when_the_server_refuses_long_texts(
-    proxy, client, monkeypatch, refusal
+    proxy, client, refusal
 ):
     """A refusal is not a silent cut, and the document may have no long chunk."""
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+    client._truncation_checked = False
     proxy.statuses = [refusal]
 
     vectors = await client.embed_documents(["first"])
@@ -438,10 +435,8 @@ async def should_index_shorter_chunks_when_the_server_refuses_long_texts(
     assert [len(body["input"]) for body in proxy.bodies] == [2, 1]
 
 
-async def should_check_once_that_long_texts_are_embedded_whole(
-    proxy, client, monkeypatch
-):
-    monkeypatch.setattr(LiteLLMEmbeddingsClient, "_truncation_checked", False)
+async def should_check_once_that_long_texts_are_embedded_whole(proxy, client):
+    client._truncation_checked = False
     probe = litellm_embeddings_service._truncation_probe(40)
     for position, text in enumerate(probe):
         assert len(text.split()) == 40
