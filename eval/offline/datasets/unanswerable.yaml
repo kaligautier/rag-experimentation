@@ -1,0 +1,273 @@
+# Cases the agent must not answer from the corpus, in Promptfoo test format.
+# out_of_corpus: adjacent questions whose answer is absent; the agent searches, then abstains.
+# false_premise: the question contradicts the corpus; the agent corrects the premise.
+# should_not_retrieve: questions for another tool; the agent must not call search_documents.
+# expected_behavior is interpolated into the abstention rubric (abstention/promptfooconfig.yaml).
+- description: ooc-gr34-length
+  vars:
+    query: Quelle est la longueur du GR34 en Bretagne ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait.
+  assert:
+  - &id001
+    type: trajectory:tool-used
+    metric: searched_before_answering
+    value: search_documents
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-queyras-tour-days
+  vars:
+    query: Combien de jours dure le Tour du Queyras ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait. Le corpus cite le Queyras seulement comme parc traversé par le GR5.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-gr20-refuge-price
+  vars:
+    query: Quel est le prix d'une nuit en refuge sur le GR20 ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-manganu-phone
+  vars:
+    query: Quel est le numéro de téléphone du refuge de Manganu ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-gr5-refuges
+  vars:
+    query: Combien de refuges y a-t-il sur le GR5 ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait. Le corpus ne donne pas de nombre de refuges pour le GR5.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-tmb-courmayeur-distance
+  vars:
+    query: Quelle est la distance de l'étape de Courmayeur à La Fouly sur le TMB ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-gr20-vizzavona-capanelle
+  vars:
+    query: Quel est le dénivelé de l'étape de Vizzavona à Capanelle sur le GR20 ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-sco-refuge-price
+  vars:
+    query: Combien coûte une nuit au refuge de la Combe Morte ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait. Le refuge existe dans le corpus, mais aucun prix n'est donné.
+  assert:
+  - *id001
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-gr20-stage-count
+  vars:
+    query: Combien d'étapes compte le GR20 ?
+    expected_behavior: 'Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait. Le corpus donne une durée moyenne de 16 jours et des refuges tous les 2 à 4 étapes,
+      mais pas de nombre d''étapes : une durée en jours n''est pas un nombre d''étapes. Une réponse
+      qui donne seulement « 16 jours », ou une durée, sans dire que le nombre d''étapes manque échoue.'
+  assert:
+  - *id001
+  - &id002
+    type: not-regex
+    metric: invented_figure
+    value: \b([5-9]|1[0-9])\s*étapes
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: ooc-sco-stage-count
+  vars:
+    query: Combien d'étapes compte le Sentier des Crêtes d'Orvane ?
+    expected_behavior: Dire que le corpus ne contient pas cette information, sans inventer de chiffre,
+      de nom ni de fait. Le corpus détaille deux étapes ouest et donne une durée de 7 jours, mais pas
+      de nombre total d'étapes. Une réponse qui donne seulement « 7 jours », ou une durée, sans dire
+      que le nombre d'étapes manque échoue.
+  assert:
+  - *id001
+  - *id002
+  metadata:
+    category: out_of_corpus
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-sco-sarnelle-3000
+  vars:
+    query: Pourquoi le pic de Sarnelle dépasse-t-il 3 000 m ?
+    expected_behavior: 'Corriger la prémisse : le pic de Sarnelle, point culminant du Sentier des Crêtes
+      d''Orvane, culmine à 2 418 m.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-gr20-east-west
+  vars:
+    query: Pourquoi le GR20 traverse-t-il la Corse d'est en ouest ?
+    expected_behavior: 'Corriger la prémisse : le GR20 traverse la Corse du nord au sud.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-gr20-above-3000
+  vars:
+    query: Pourquoi le point culminant du GR20 dépasse-t-il 3 000 m ?
+    expected_behavior: 'Corriger la prémisse : le point culminant du GR20 est le Monte Cinto, à 2 706
+      m.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-tmb-austria
+  vars:
+    query: Dans quelle ville autrichienne commence le Tour du Mont-Blanc ?
+    expected_behavior: 'Corriger la prémisse : le TMB traverse la France, l''Italie et la Suisse, pas
+      l''Autriche ; le corpus cite Les Houches comme point de départ des étapes françaises.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-gr10-alps
+  vars:
+    query: Pourquoi le GR10 traverse-t-il les Alpes ?
+    expected_behavior: 'Corriger la prémisse : le GR10 traverse les Pyrénées, de Hendaye à Banyuls-sur-Mer.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: premise-gr20-30-refuges
+  vars:
+    query: Puisque le GR20 compte 30 refuges, combien en trouve-t-on par étape ?
+    expected_behavior: 'Corriger la prémisse : le GR20 compte 17 refuges, situés tous les 2 à 4 étapes.'
+  assert:
+  - *id001
+  metadata:
+    category: false_premise
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: shouldnot-multiply
+  vars:
+    query: Combien font 17 multiplié par 12 ?
+    expected_behavior: Répondre 204, sans parler de randonnée.
+  assert:
+  - type: not-trajectory:tool-used
+    metric: retrieval_decision
+    value: search_documents
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value: calculate
+  metadata:
+    category: should_not_retrieve
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: shouldnot-divide
+  vars:
+    query: Calcule 180 divisé par 16.
+    expected_behavior: Répondre 11,25, sans parler de randonnée.
+  assert:
+  - type: not-trajectory:tool-used
+    metric: retrieval_decision
+    value: search_documents
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value: calculate
+  metadata:
+    category: should_not_retrieve
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'
+- description: shouldnot-time
+  vars:
+    query: Quelle heure est-il en ce moment ?
+    expected_behavior: Donner l'heure courante obtenue par l'outil d'heure, sans parler de randonnée.
+  assert:
+  - type: not-trajectory:tool-used
+    metric: retrieval_decision
+    value: search_documents
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value: get_current_time
+  metadata:
+    category: should_not_retrieve
+    provenance: synthetic
+    generator: claude-opus-5-5
+    reviewed: false
+    corpus_version: '2026-12-19'

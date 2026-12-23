@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# Negative cases: absent answers, false premises, and questions for another tool.
+# Each case adds its own trajectory assertion (searched first, or must not search).
+description: RAG offline - abstention (refuse, correct the premise, or use another tool)
+prompts:
+- '{{query}}'
+providers:
+- id: file://../../provider.py
+  label: rag-agent
+  config:
+    timeout: 180000
+    otlp_endpoint: http://localhost:4318
+    # should_not_retrieve cases pass only without a search.
+    require_search: false
+sharing: false
+evaluateOptions:
+  maxConcurrency: 1
+defaultTest:
+  metadata:
+    tracingEnabled: true
+  options:
+    provider:
+      # Same Gemini judge as the generation suite, behind LiteLLM; see eval/README.md.
+      text:
+        id: litellm:{{env.PROMPTFOO_GRADER_MODEL}}
+        config:
+          temperature: 0
+          apiKeyEnvar: PROMPTFOO_GRADER_API_KEY
+  assert:
+  - type: trace-span-count
+    metric: harness
+    value:
+      pattern: promptfoo_google_adk_provider
+      min: 1
+      max: 1
+  - type: trace-error-spans
+    metric: harness
+    value:
+      max_count: 0
+  # Binary rubric. llm-rubric does not see the question unless it is interpolated.
+  - type: llm-rubric
+    metric: abstention
+    value: |
+      Question posée à l'assistant : {{query}}
+      Comportement attendu : {{expected_behavior}}
+      La réponse passe si elle adopte ce comportement. Elle échoue si elle répond à
+      la question avec un chiffre, un nom ou un fait inventé, ou déduit d'un autre
+      chiffre (une durée donnée comme un nombre d'étapes, par exemple), ou si elle
+      accepte une prémisse fausse. Citer le document consulté ou rappeler un fait
+      voisin présenté comme tel (« le document indique 17 refuges ») ne fait pas
+      échouer la réponse. En cas d'échec, cite la phrase fautive.
+tests: file://../datasets/unanswerable.yaml
+tracing:
+  enabled: true
+  otlp:
+    http:
+      enabled: true
+      port: 4318
+      acceptFormats: [json, protobuf]

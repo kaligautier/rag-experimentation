@@ -81,3 +81,19 @@ the package and the Docker image and audits the dependencies.
 For answer-quality evaluation, see the [evaluation overview](eval/rag/correctness/OVERVIEW.md)
 and [run instructions](eval/rag/correctness/RUN.md). A passing reference-answer
 score does not itself prove retrieval occurred or establish general RAG quality.
+
+### Promptfoo RAG evaluation
+
+[`eval/README.md`](eval/README.md) describes the offline Promptfoo suites: a
+generation suite that judges one agent answer on every dimension, an abstention
+suite, and a retrieval suite (hit@k, recall@k and key fact against BM25, hybrid and
+random baselines). The judge is a Gemini model behind the same LiteLLM proxy. They
+run on a dedicated `rag_eval` database that holds GR20, three distractor trails
+and one fictional trail.
+
+```sh
+just eval-check        # Validate the Promptfoo configurations, no model calls
+just eval-index        # Recreate rag_eval and index the corpus (EmbeddingGemma 2)
+just eval              # Generation, abstention and retrieval suites (billable)
+just eval-view         # Local results UI on port 15500
+```

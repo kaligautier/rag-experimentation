@@ -1,0 +1,68 @@
+"""Promptfoo provider that runs retrieval alone and prints what it retrieved.
+
+Modes (see ``retrievers.py``): ``dense`` calls the agent's ``search_documents``
+tool and embeds the query with the configured embedding model, so this suite
+is not a PR check;
+``random``, ``bm25`` and ``hybrid`` are reference columns.
+
+The output is one block per rank: a ``#rank`` line, one line per bracketed label
+of every section the hit covers, then the passage text. ``contains`` assertions on
+labels give hit@k and recall@k; the ``answer_pattern`` regex on the passages gives
+a chunker-independent "key fact retrieved in the top k".
+"""
+
+import asyncio
+from typing import Any
+
+from eval.offline.retrieval.retrievers import (
+    Section,
+    bm25_sections,
+    dense_sections,
+    hybrid_sections,
+    random_sections,
+)
+
+MODES = {"dense", "random", "bm25", "hybrid"}
+
+
+def _config(options: dict[str, Any]) -> tuple[str, int, bool]:
+    config = options.get("config", {})
+    mode = str(config.get("mode", "dense"))
+    if mode not in MODES:
+        raise ValueError(f"Unknown retrieval mode: {mode}")
+    top_k = config.get("top_k", 5)
+    if type(top_k) is not int or top_k < 1:
+        raise ValueError("top_k must be a positive integer")
+    return mode, top_k, config.get("hierarchical", False) is True
+
+
+async def _retrieve(prompt: str, options: dict[str, Any]) -> list[Section]:
+    mode, top_k, hierarchical = _config(options)
+    if mode == "random":
+        return await random_sections(prompt, top_k)
+    if mode == "bm25":
+        return await bm25_sections(prompt, top_k)
+    if mode == "hybrid":
+        return await hybrid_sections(prompt, top_k)
+    return await dense_sections(prompt, top_k, hierarchical)
+
+
+def render(sections: list[Section]) -> str:
+    return "\n\n".join(
+        "\n".join([f"#{rank}", *section.labels, section.content])
+        for rank, section in enumerate(sections, start=1)
+    )
+
+
+def call_api(prompt, options, context):
+    """Return the ranked sections; the reference never reaches retrieval."""
+    try:
+        sections = asyncio.run(_retrieve(prompt, options))
+    except Exception as error:
+        return {"error": f"Retrieval failed ({type(error).__name__}: {error})"}
+    if not sections:
+        return {"error": "Retrieval returned no section"}
+    return {
+        "output": render(sections),
+        "metadata": {"ranking": [list(section.labels) for section in sections]},
+    }
