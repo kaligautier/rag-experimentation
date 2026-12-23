@@ -44,7 +44,7 @@ Talk to the agent at <http://127.0.0.1:8000/dev-ui>.
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | `/health` | HTTP availability |
-| POST | `/rag/index` | Upload a Markdown file: `file`, `title`, optional `force` |
+| POST | `/rag/index` | Upload a Markdown file, an image or a voice note: `file`, `title`, optional `force` |
 | GET | `/rag/documents` | List, with `limit` and `offset` |
 | GET | `/rag/documents/{id}` | One document and its chunks |
 | POST | `/rag/search` | Search: `query`, optional `top_k`, `similarity_threshold`, `country_code`, `media_type`, `embedding_dimensions` |

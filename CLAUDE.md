@@ -245,6 +245,9 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
 
 ### Data flow
 - `MarkdownExtractor` decodes UTF-8 `.md` / `.markdown` files.
+- `get_media_format` recognises images and voice notes by extension and first bytes.
+  Each is one chunk whose content is its title and whose vector comes from the file
+  (`embed_media`). The agent's search tool keeps `media_type=text`.
 - `HierarchicalChunker` returns complete sections as `ParsedChunk` objects.
   Heading-only nodes are omitted; ancestors are retained in `metadata.header_path`.
 - `IndexationService` embeds the ancestor context plus source content, then stores
@@ -255,7 +258,7 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
   while keeping the document ID.
 - `RagRepository.search` uses cosine distance `<=>`, descending similarity,
   `top_k`, an optional positive threshold, document metadata `country_code`, and the
-  chunk's `media_type` (`text`, `image`, `audio`, `video`; only `text` is indexed).
+  chunk's `media_type` (`text`, `image`, `audio`, `video`; nothing indexes `video`).
 - FastAPI sessions use a yield dependency. Agent tools use session context
   managers; write handlers commit inside the source compensation contexts before
   reporting success. Upload ingress is bounded before multipart parsing; ADK SSE
@@ -264,8 +267,8 @@ gives the commands, `docs/RAG.md` explains the behaviour, and
 ### Checks and limitations
 - `just lint`, `just test test/unit`, `just test-integration`.
 - Integration tests use explicitly qualified, unique PostgreSQL schemas.
-- Only Markdown extraction and local filesystem storage are implemented.
-  Oversized sections are split according to `RAG_CHUNK_SIZE` and
+- Only Markdown extraction, whole images and voice notes, and local filesystem
+  storage are implemented. Oversized sections are split according to `RAG_CHUNK_SIZE` and
   `RAG_CHUNK_OVERLAP`. Upload byte and chunk-count limits are enforced before
   embeddings; path-bearing filenames are rejected. DELETE removes database
   documents/chunks and their stored source, compensating on commit failure.

@@ -1,0 +1,33 @@
+meta {
+  name: 03 Search images only
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "a tent below snowy mountains",
+    "media_type": "image",
+    "top_k": 3
+  }
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("every result is an image", function () {
+    const results = res.getBody().results;
+    expect(results.length).to.be.above(0);
+    results.forEach((r) => expect(r.media_type).to.equal("image"));
+  });
+  test("the sample image comes first", function () {
+    expect(res.getBody().results[0].document_id).to.equal(bru.getVar("imageId"));
+  });
+}

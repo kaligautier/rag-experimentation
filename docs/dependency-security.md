@@ -9,7 +9,7 @@ that advisory ID to `pip-audit --ignore-vuln` in `.github/workflows/ci.yml`.
 
 | Exception | Package | Why the application is not exposed | Reviewed | Reassess by |
 | --- | --- | --- | --- | --- |
-| CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) | `pillow` 13.0.0, through `llama-index-core` | A crafted image crashes `ImageMath` divisions. Neither the application nor any installed Python package calls `ImageMath`, and only Markdown is accepted. No fixed version exists yet. | 2026-12-22 | 2027-01-22, or the next `pillow` release |
+| CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) | `pillow` 13.0.0, through `llama-index-core` | A crafted image crashes `ImageMath` divisions. Neither the application nor any installed Python package calls `ImageMath`, and the images it receives go to the embedding server without being opened. No fixed version exists yet. | 2026-12-22 | 2027-01-22, or the next `pillow` release |
 
 The NLTK exception for CVE-2026-81726 was removed on 2026-11-19: NLTK 3.10.4
 fixes it.

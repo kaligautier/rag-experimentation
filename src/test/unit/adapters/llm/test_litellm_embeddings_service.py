@@ -83,9 +83,13 @@ class FakeProxy:
             {
                 "object": "embedding",
                 "index": index,
-                "embedding": self.vectors.get(text, DEFAULT_VECTOR),
+                "embedding": (
+                    self.vectors.get(item, DEFAULT_VECTOR)
+                    if isinstance(item, str)
+                    else DEFAULT_VECTOR
+                ),
             }
-            for index, text in enumerate(inputs)
+            for index, item in enumerate(inputs)
         ]
         # json.dumps writes NaN and Infinity, which a faulty server could send.
         return httpx.Response(200, content=json.dumps({"data": self.arrange(data)}))
@@ -206,6 +210,63 @@ async def should_order_vectors_by_index_whatever_the_response_order(proxy, clien
 async def should_embed_no_documents_without_calling_the_proxy(proxy, client):
     assert await client.embed_documents([]) == []
     assert proxy.connections == 0
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "part"),
+    [
+        (
+            "image/png",
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,ZmlsZQ=="},
+            },
+        ),
+        (
+            "audio/wav",
+            {
+                "type": "input_audio",
+                "input_audio": {"data": "ZmlsZQ==", "format": "wav"},
+            },
+        ),
+        (
+            "audio/mpeg",
+            {
+                "type": "input_audio",
+                "input_audio": {"data": "ZmlsZQ==", "format": "mp3"},
+            },
+        ),
+    ],
+)
+async def should_send_an_image_or_a_sound_as_a_content_part_without_a_prefix(
+    proxy, client, mime_type, part
+):
+    result = await client.embed_media(b"file", mime_type)
+
+    assert proxy.bodies == [
+        {"model": "embeddinggemma-2", "input": [{"content": [part]}]}
+    ]
+    assert result == pytest.approx([0.6, 0.8] + [0.0] * (MODEL_DIMENSIONS - 2))
+
+
+@pytest.mark.parametrize(
+    ("status", "error_class", "hint"),
+    [
+        # llama.cpp without --mmproj answers 500.
+        (500, EmbeddingError, "--mmproj"),
+        (400, ConfigurationError, "--mmproj"),
+        (401, ConfigurationError, "LITELLM_API_KEY"),
+    ],
+)
+async def should_name_the_missing_model_part_when_the_server_refuses_a_file(
+    proxy, client, status, error_class, hint
+):
+    proxy.status = status
+
+    with pytest.raises(error_class, match=hint) as caught:
+        await client.embed_media(b"file", "image/png")
+
+    assert caught.value.details == {"upstream_status": status}
 
 
 async def should_keep_a_unit_prefix_when_fewer_dimensions_are_requested(proxy, client):

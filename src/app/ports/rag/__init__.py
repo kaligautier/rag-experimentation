@@ -77,11 +77,16 @@ class RagRepositoryPort(ABC):
 
 
 class EmbeddingsServicePort(ABC):
-    """Port for text embeddings."""
+    """Port for embeddings: texts, images and sounds share one vector space."""
 
     @abstractmethod
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """Embed a list of documents."""
+        pass
+
+    @abstractmethod
+    async def embed_media(self, content: bytes, mime_type: str) -> list[float]:
+        """Embed one image or audio file."""
         pass
 
     @abstractmethod

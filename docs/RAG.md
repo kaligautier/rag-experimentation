@@ -12,6 +12,10 @@ the commands; this page explains what they do.
 3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
 4. The document, its chunks and their vectors are saved in one transaction.
 
+An image (`.png`, `.jpg`) or a voice note (`.wav`, `.mp3`) is one chunk. Its vector comes
+from the file itself, sent whole to EmbeddingGemma 2: there is no caption and no
+transcription. The chunk's text is the title of the upload, only there to be displayed.
+
 Uploading the same content again changes nothing, unless the embedding model or its
 prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
 
@@ -21,19 +25,25 @@ prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
 2. pgvector ranks the chunks by cosine similarity and keeps the best `RAG_TOP_K`.
 3. When most chunks of a section match, the whole section replaces them.
 
+`media_type` keeps one medium: `text`, `image` or `audio`. Without it, all of them are
+ranked together, and texts tend to come first: a question is a text, and is often closer
+to another text than to the image or the sound that answers it.
+
 `embedding_dimensions`, from 128 to 768, compares only the start of the vectors.
 EmbeddingGemma is trained for this (Matryoshka Representation Learning).
 
 The agent calls `search_documents` before it answers a question about facts, uses only
 the passages it receives, names the document, and says so when the documents do not
-hold the answer. Its instruction is
+hold the answer. It searches texts only, because it cannot see an image or hear a voice
+note. Its instruction is
 [`agent_instruction.j2`](../src/app/instructions/templates/agent_instruction.j2).
 
 ## Embeddings
 
 EmbeddingGemma expects a prefix before each text, which the application adds:
 `task: search result | query: ` before a question, `title: none | text: ` before a
-chunk. It returns 768 values. These are constants of the model, not settings.
+chunk. An image or a sound takes none. The model returns 768 values. These are
+constants of the model, not settings.
 
 Chunks are sent `RAG_EMBEDDING_BATCH_SIZE` per request. A 429 or a 503 is retried up
 to five times while indexing.
@@ -50,8 +60,7 @@ vectors are the same.
   `vector(768)`, and the documents that held vectors of another width are **deleted**.
   Index their files again.
 - All chunks share one table. `rag_chunks.media_type` says what a vector represents:
-  `text`, `image`, `audio` or `video`. Only `text` is indexed today; `media_type` in a
-  search keeps one of them.
+  `text`, `image`, `audio`, or `video`, which nothing indexes yet.
 - Each document records the model that embedded it. A search is refused while a
   document records another one, because vectors of two models are not comparable.
 
@@ -75,7 +84,7 @@ Neither the errors nor the logs quote the embedded texts or the key.
 
 ## Limits
 
-- Markdown only, and source files on the local disk only.
+- Markdown, images and voice notes only, and source files on the local disk only.
 - Chunk sizes are counted with LlamaIndex's tokenizer, not Gemma's, and leave out the
   titles added to each chunk.
 - The agent answers each message on its own and does not see the earlier ones: write

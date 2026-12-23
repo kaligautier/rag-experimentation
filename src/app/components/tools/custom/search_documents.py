@@ -10,6 +10,7 @@ from app.adapters.persistence.rag_repository import RagRepository
 from app.components.tools.custom._errors import tool_error_result
 from app.config.settings import settings
 from app.services.rag.interrogation_service import InterrogationService
+from app.services.rag.models import MediaType
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ async def search_documents(
                 query=query,
                 top_k=top_k,
                 similarity_threshold=similarity_threshold,
+                # The agent answers from passages: it cannot see an image or hear a
+                # voice note, of which a result only holds the title.
+                media_type=MediaType.TEXT,
                 hierarchical=hierarchical,
                 embedding_dimensions=embedding_dimensions,
             )

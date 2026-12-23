@@ -46,10 +46,11 @@ class ChunkHierarchy(BaseModel):
 
 
 class ParsedChunk(BaseModel):
-    """A Markdown context or a searchable leaf section."""
+    """A Markdown context, a searchable leaf section, or a whole media file."""
 
     id: UUID = Field(default_factory=uuid4)
     content: str
+    media_type: MediaType = MediaType.TEXT
     metadata: dict = Field(default_factory=dict)
     hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
 
@@ -71,7 +72,7 @@ class Chunk(BaseModel):
 
     id: UUID = Field(default_factory=uuid4, description="Unique chunk identifier")
     document_id: UUID = Field(description="Parent document identifier")
-    content: str = Field(description="Chunk text content")
+    content: str = Field(description="Chunk text; the title for an image or a sound")
     media_type: MediaType = MediaType.TEXT
     embedding: list[float] | None = Field(
         default=None, description="Leaf vector; parent contexts have no embedding"
@@ -148,7 +149,7 @@ class SearchParameters(BaseModel):
     )
     media_type: MediaType | None = Field(
         default=None,
-        description="Optional media type filter; only text is indexed today",
+        description="Optional media type filter",
     )
     hierarchical: bool = Field(
         default=True,
