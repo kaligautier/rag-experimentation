@@ -261,10 +261,16 @@ class AgentRunError(RuntimeError):
         )
 
 
-def _recorded_error(client: httpx.Client, session_path: str) -> str | None:
-    """The run's error code: a 500 body hides it, the stored session keeps it."""
+def _recorded_error(options: dict[str, Any], session_path: str) -> str | None:
+    """The run's error code: a 500 body hides it, the stored session keeps it.
+
+    A new client, because the server closes the connection that served the 500.
+    """
     try:
-        response = client.get(session_path)
+        with httpx.Client(
+            base_url=_api_url(options), timeout=_timeout(options)
+        ) as client:
+            response = client.get(session_path)
         response.raise_for_status()
         events = response.json().get("events") or []
     except (httpx.HTTPError, ValueError, AttributeError):
@@ -290,9 +296,9 @@ def _ask_agent(prompt: str, options: dict[str, Any], session_id: str) -> list[di
                 "new_message": {"role": "user", "parts": [{"text": prompt}]},
             },
         )
-        if response.is_error:
-            cause = _recorded_error(client, f"{sessions}/{session_id}")
-            raise AgentRunError(response.status_code, cause)
+    if response.is_error:
+        cause = _recorded_error(options, f"{sessions}/{session_id}")
+        raise AgentRunError(response.status_code, cause)
     events = response.json()
     if not isinstance(events, list):
         raise ValueError("POST /run did not return an event list")

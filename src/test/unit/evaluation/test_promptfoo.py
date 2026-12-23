@@ -115,7 +115,18 @@ def api(monkeypatch, module, run, *, session=None):
     client = httpx.Client
 
     def mocked(**kwargs):
-        return client(transport=httpx.MockTransport(handler), **kwargs)
+        failed = []
+
+        def per_client(request):
+            # Like uvicorn, a connection that served a 500 is closed.
+            if failed:
+                raise httpx.RemoteProtocolError("connection closed", request=request)
+            response = handler(request)
+            if response.status_code >= 500:
+                failed.append(response)
+            return response
+
+        return client(transport=httpx.MockTransport(per_client), **kwargs)
 
     monkeypatch.setattr(module.httpx, "Client", mocked)
     return requests
