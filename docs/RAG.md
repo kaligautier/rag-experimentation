@@ -63,6 +63,8 @@ vectors are the same.
   Index their files again.
 - All chunks share one table. `rag_chunks.media_type` says what a vector represents:
   `text`, `image`, `audio`, or `video`, which nothing indexes yet.
+- Every value has its own typed column. A chunk keeps the titles above it
+  (`header_path`), its own title and level, and `parent_id`, the section it belongs to.
 - Each document records the model that embedded it. A search is refused while a
   document records another one, because vectors of two models are not comparable.
 

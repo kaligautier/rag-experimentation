@@ -42,40 +42,25 @@ def source_filename(key: str) -> str:
     return key.partition("/")[2].partition("/")[2]
 
 
-def records_source_key(document: Document) -> bool:
-    """Whether the document says where its source is; the oldest ones do not."""
-    return isinstance(document.metadata.get("storage_key"), str)
-
-
 def stored_source_key(document: Document) -> str:
-    """Resolve a source only from its stored key or unambiguous chunk metadata.
+    """Read where the source is, and refuse a key outside the document's own folder.
 
-    Legacy documents without a stored key must come with their chunks. Those without
-    either need manual source reconciliation; their URI is never a filesystem
-    authority. Historical orphan copies created by older force-index behavior cannot
-    be discovered safely from these fields.
+    A document without a key needs manual source reconciliation: its URI is never a
+    filesystem authority.
     """
-    if records_source_key(document):
-        key = document.metadata["storage_key"]
-        folder = source_key(document.id, document.content_hash)
-        if key == folder or (
-            key.startswith(f"{folder}/")
-            and validate_filename(key.removeprefix(f"{folder}/"))
-        ):
-            return key
-        raise ConfigurationError("Document source key is invalid")
-
-    filenames = {
-        chunk.metadata["filename"]
-        for chunk in document.chunks
-        if isinstance(chunk.metadata.get("filename"), str)
-    }
-    if len(filenames) != 1:
+    key = document.storage_key
+    if key is None:
         raise ConfigurationError(
-            "Legacy document source cannot be identified; reconcile its source key",
+            "Document source cannot be identified; reconcile its source key",
             details={"document_id": str(document.id)},
         )
-    return source_key(document.id, document.content_hash, filenames.pop())
+    folder = source_key(document.id, document.content_hash)
+    if key == folder or (
+        key.startswith(f"{folder}/")
+        and validate_filename(key.removeprefix(f"{folder}/"))
+    ):
+        return key
+    raise ConfigurationError("Document source key is invalid")
 
 
 @asynccontextmanager

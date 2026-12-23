@@ -1,19 +1,22 @@
 """RAG repository implementation using SQLAlchemy."""
 
 import logging
+from collections import defaultdict
 from collections.abc import Sequence
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import cast, delete, desc, func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
     Chunk,
     ChunkHierarchy,
+    ChunkMetadata,
     Document,
     DocumentStatus,
     SearchHit,
@@ -42,9 +45,12 @@ class RagRepository(RagRepositoryPort):
             uri=document.uri,
             mime_type=document.mime_type,
             content_hash=document.content_hash,
-            doc_metadata=document.metadata,
             status=document.status.value,
             chunk_count=document.chunk_count,
+            leaf_count=document.leaf_count,
+            embedding_model=document.embedding_model,
+            embedding_document_prefix=document.embedding_document_prefix,
+            storage_key=document.storage_key,
             created_at=document.created_at,
             updated_at=document.updated_at,
         )
@@ -99,14 +105,17 @@ class RagRepository(RagRepositoryPort):
         return self._entity_to_model(entity) if entity is not None else None
 
     async def update_document(self, document: Document) -> Document:
-        """Update document metadata and return it with the stored timestamp."""
+        """Update what indexing changes and return it with the stored timestamp."""
         entity = self._require_found(
             await self.session.get(RagDocumentEntity, document.id), document.id
         )
         entity.title = document.title
-        entity.doc_metadata = document.metadata
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
+        entity.leaf_count = document.leaf_count
+        entity.embedding_model = document.embedding_model
+        entity.embedding_document_prefix = document.embedding_document_prefix
+        entity.storage_key = document.storage_key
 
         await self.session.flush()
         logger.info("Updated document: %s", document.id)
@@ -122,7 +131,7 @@ class RagRepository(RagRepositoryPort):
         logger.info("Deleted document: %s", document_id)
 
     async def add_chunks(self, document_id: UUID, chunks: Sequence[Chunk]) -> None:
-        """Add chunks to document."""
+        """Add chunks to a document, each parent before its children."""
         self._require_owner(document_id, chunks)
         chunk_entities = [
             RagChunkEntity(
@@ -132,14 +141,10 @@ class RagRepository(RagRepositoryPort):
                 media_type=chunk.media_type.value,
                 embedding=chunk.embedding,
                 chunk_index=chunk.chunk_index,
-                chunk_metadata={
-                    **chunk.metadata,
-                    **(
-                        {"hierarchy": chunk.hierarchy.model_dump(mode="json")}
-                        if chunk.hierarchy
-                        else {}
-                    ),
-                },
+                **chunk.metadata.model_dump(),
+                parent_id=chunk.hierarchy.parent_id,
+                level=chunk.hierarchy.level,
+                token_count=chunk.hierarchy.token_count,
                 created_at=chunk.created_at,
             )
             for chunk in chunks
@@ -152,17 +157,23 @@ class RagRepository(RagRepositoryPort):
         """Load linked parent contexts in a batch."""
         if not chunk_ids:
             return []
-        entities = await self.session.scalars(
-            select(RagChunkEntity).where(RagChunkEntity.id.in_(chunk_ids))
+        child = aliased(RagChunkEntity)
+        child_ids = (
+            select(func.array_agg(aggregate_order_by(child.id, child.chunk_index)))
+            .where(child.parent_id == RagChunkEntity.id)
+            .scalar_subquery()
         )
-        return [self._chunk_to_model(entity) for entity in entities]
+        rows = await self.session.execute(
+            select(RagChunkEntity, child_ids).where(RagChunkEntity.id.in_(chunk_ids))
+        )
+        return [self._chunk_to_model(chunk, children or []) for chunk, children in rows]
 
     async def find_other_embedding_model(self, model: str) -> str | None:
         """Name a model, other than this one, that indexed documents were built with.
 
         Documents that record no model are left out: SQL compares NULL to nothing.
         """
-        stored = RagDocumentEntity.doc_metadata["embedding_model"].astext
+        stored = RagDocumentEntity.embedding_model
         return await self.session.scalar(
             select(stored)
             .where(
@@ -198,11 +209,6 @@ class RagRepository(RagRepositoryPort):
         )
         if parameters.similarity_threshold > 0:
             statement = statement.where(similarity >= parameters.similarity_threshold)
-        if parameters.country_code is not None:
-            statement = statement.where(
-                RagDocumentEntity.doc_metadata["country_code"].astext
-                == parameters.country_code
-            )
         if parameters.media_type is not None:
             statement = statement.where(
                 RagChunkEntity.media_type == parameters.media_type.value
@@ -220,18 +226,10 @@ class RagRepository(RagRepositoryPort):
                 media_type=chunk.media_type,
                 chunk_index=chunk.chunk_index,
                 similarity_score=float(score),
-                hierarchy=(chunk.chunk_metadata or {}).get("hierarchy"),
+                metadata=ChunkMetadata.model_validate(chunk),
+                # Only the leaves have a vector to match: they have no children.
+                hierarchy=self._hierarchy(chunk, child_ids=[]),
                 matched_chunk_ids=[chunk.id],
-                document_metadata=document.doc_metadata or {},
-                # Document keys win: hits report the metadata that filters use.
-                metadata={
-                    **{
-                        k: v
-                        for k, v in (chunk.chunk_metadata or {}).items()
-                        if k != "hierarchy"
-                    },
-                    **(document.doc_metadata or {}),
-                },
             )
             for chunk, document, score in result.all()
         ]
@@ -267,17 +265,23 @@ class RagRepository(RagRepositoryPort):
             )
 
     @staticmethod
-    def _chunk_to_model(chunk: RagChunkEntity) -> Chunk:
-        metadata = dict(chunk.chunk_metadata or {})
-        hierarchy = metadata.pop("hierarchy", None)
+    def _hierarchy(chunk: RagChunkEntity, child_ids: list[UUID]) -> ChunkHierarchy:
+        return ChunkHierarchy(
+            parent_id=chunk.parent_id,
+            child_ids=child_ids,
+            level=chunk.level,
+            token_count=chunk.token_count,
+        )
+
+    def _chunk_to_model(self, chunk: RagChunkEntity, child_ids: list[UUID]) -> Chunk:
         return Chunk(
             id=chunk.id,
             document_id=chunk.document_id,
             content=chunk.content,
             media_type=chunk.media_type,
             chunk_index=chunk.chunk_index,
-            metadata=metadata,
-            hierarchy=ChunkHierarchy.model_validate(hierarchy) if hierarchy else None,
+            metadata=ChunkMetadata.model_validate(chunk),
+            hierarchy=self._hierarchy(chunk, child_ids),
             created_at=chunk.created_at,
         )
 
@@ -285,20 +289,25 @@ class RagRepository(RagRepositoryPort):
         self, entity: RagDocumentEntity, chunks: Sequence[RagChunkEntity] = ()
     ) -> Document:
         """Convert ORM entity to domain model with the chunks the caller loaded."""
-        models = sorted(
-            (self._chunk_to_model(chunk) for chunk in chunks),
-            key=lambda chunk: chunk.chunk_index,
-        )
+        chunks = sorted(chunks, key=lambda chunk: chunk.chunk_index)
+        child_ids: dict[UUID | None, list[UUID]] = defaultdict(list)
+        for chunk in chunks:
+            child_ids[chunk.parent_id].append(chunk.id)
         return Document(
             id=entity.id,
             title=entity.title,
             uri=entity.uri,
             mime_type=entity.mime_type,
             content_hash=entity.content_hash,
-            metadata=entity.doc_metadata or {},
             status=entity.status,
             chunk_count=entity.chunk_count,
+            leaf_count=entity.leaf_count,
+            embedding_model=entity.embedding_model,
+            embedding_document_prefix=entity.embedding_document_prefix,
+            storage_key=entity.storage_key,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
-            chunks=models,
+            chunks=[
+                self._chunk_to_model(chunk, child_ids[chunk.id]) for chunk in chunks
+            ],
         )

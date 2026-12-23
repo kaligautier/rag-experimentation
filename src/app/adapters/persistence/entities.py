@@ -9,7 +9,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
 from app.config.settings import settings
@@ -32,9 +32,12 @@ class RagDocumentEntity(Base):
     content_hash: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, index=True
     )
-    doc_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    leaf_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    embedding_model: Mapped[str | None] = mapped_column(Text)
+    embedding_document_prefix: Mapped[str | None] = mapped_column(Text)
+    storage_key: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=naive_utcnow
     )
@@ -84,7 +87,15 @@ class RagChunkEntity(Base):
         deferred_raiseload=True,
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    chunk_metadata: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    header_path: Mapped[str] = mapped_column(Text, nullable=False, default="/")
+    section_title: Mapped[str | None] = mapped_column(Text)
+    header_level: Mapped[int | None] = mapped_column(Integer)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("rag_chunks.id", name="fk_rag_chunks_parent_id", ondelete="CASCADE"),
+    )
+    level: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=naive_utcnow
     )
@@ -96,4 +107,5 @@ class RagChunkEntity(Base):
 
     __table_args__ = (
         Index("ix_rag_chunks_document_index", "document_id", "chunk_index"),
+        Index("ix_rag_chunks_parent_id", "parent_id"),
     )

@@ -1,0 +1,132 @@
+databaseChangeLog:
+  - changeSet:
+      id: 010-store-metadata-in-columns
+      author: system
+      changes:
+        # The columns below replace every key the application ever wrote. Any other
+        # one would be lost with the JSON: stop and name it.
+        - sql:
+            splitStatements: false
+            sql: |
+              DO $$
+              DECLARE
+                unknown text;
+              BEGIN
+                SELECT string_agg(name, ', ') INTO unknown FROM (
+                  (SELECT 'doc_metadata.' || jsonb_object_keys(doc_metadata) AS name
+                   FROM rag_documents
+                   UNION
+                   SELECT 'chunk_metadata.' || jsonb_object_keys(chunk_metadata)
+                   FROM rag_chunks)
+                  EXCEPT
+                  SELECT unnest(ARRAY[
+                    'doc_metadata.embedding_model',
+                    'doc_metadata.embedding_document_prefix',
+                    'doc_metadata.embedding_dimensions',
+                    'doc_metadata.embedding_provider',
+                    'doc_metadata.hierarchy_version',
+                    'doc_metadata.leaf_count',
+                    'doc_metadata.storage_key',
+                    'chunk_metadata.filename',
+                    'chunk_metadata.header_path',
+                    'chunk_metadata.section_title',
+                    'chunk_metadata.header_level',
+                    'chunk_metadata.section_part',
+                    'chunk_metadata.hierarchy'
+                  ])
+                ) AS keys;
+                IF unknown IS NOT NULL THEN
+                  RAISE EXCEPTION 'No column replaces these metadata keys: %', unknown;
+                END IF;
+              END $$;
+        - addColumn:
+            tableName: rag_documents
+            columns:
+              - column:
+                  name: leaf_count
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: embedding_model
+                  type: TEXT
+              - column:
+                  name: embedding_document_prefix
+                  type: TEXT
+              - column:
+                  name: storage_key
+                  type: TEXT
+        - addColumn:
+            tableName: rag_chunks
+            columns:
+              - column:
+                  name: header_path
+                  type: TEXT
+                  defaultValue: '/'
+                  constraints:
+                    nullable: false
+              - column:
+                  name: section_title
+                  type: TEXT
+              - column:
+                  name: header_level
+                  type: INT
+              - column:
+                  name: parent_id
+                  type: UUID
+              - column:
+                  name: level
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: token_count
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+        # The oldest documents recorded neither their leaves, which are the chunks
+        # with a vector, nor their source, which the name kept by the chunks gives.
+        - sql:
+            sql: >-
+              UPDATE rag_documents d SET
+              embedding_model = doc_metadata->>'embedding_model',
+              embedding_document_prefix = doc_metadata->>'embedding_document_prefix',
+              leaf_count = COALESCE((doc_metadata->>'leaf_count')::int,
+              (SELECT count(embedding) FROM rag_chunks WHERE document_id = d.id)),
+              storage_key = COALESCE(doc_metadata->>'storage_key',
+              (SELECT concat_ws('/', d.id, d.content_hash,
+              NULLIF(min(chunk_metadata->>'filename'), ''))
+              FROM rag_chunks WHERE document_id = d.id
+              HAVING count(DISTINCT chunk_metadata->>'filename') = 1));
+              UPDATE rag_chunks SET
+              header_path = COALESCE(chunk_metadata->>'header_path', '/'),
+              section_title = chunk_metadata->>'section_title',
+              header_level = (chunk_metadata->>'header_level')::int,
+              parent_id = (chunk_metadata->'hierarchy'->>'parent_id')::uuid,
+              level = COALESCE((chunk_metadata->'hierarchy'->>'level')::int, 0),
+              token_count =
+              COALESCE((chunk_metadata->'hierarchy'->>'token_count')::int, 0);
+        - addForeignKeyConstraint:
+            constraintName: fk_rag_chunks_parent_id
+            baseTableName: rag_chunks
+            baseColumnNames: parent_id
+            referencedTableName: rag_chunks
+            referencedColumnNames: id
+            onDelete: CASCADE
+        - createIndex:
+            tableName: rag_chunks
+            indexName: ix_rag_chunks_parent_id
+            columns:
+              - column:
+                  name: parent_id
+        - dropColumn:
+            tableName: rag_documents
+            columnName: doc_metadata
+        - dropColumn:
+            tableName: rag_chunks
+            columnName: chunk_metadata
+      dbms: postgresql
+      comment: Replace the JSON metadata by typed columns; the children of a section are the chunks that name it as parent

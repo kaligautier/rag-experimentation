@@ -78,8 +78,8 @@ async def should_reindex_in_place_and_preserve_source_identity(
     assert persisted.created_at == before.created_at
     assert persisted.updated_at == updated.document.updated_at
     assert persisted.title == "Updated"
-    assert persisted.metadata["storage_key"] == before.metadata["storage_key"]
-    assert await storage.get(persisted.metadata["storage_key"]) == CONTENT
+    assert persisted.storage_key == before.storage_key
+    assert await storage.get(persisted.storage_key) == CONTENT
     assert {path for path in tmp_path.rglob("*") if path.is_file()} == original_files
     assert {chunk.id for chunk in persisted.chunks}.isdisjoint(
         chunk.id for chunk in before.chunks
@@ -104,7 +104,7 @@ async def should_reuse_duplicate_upload_without_new_source_or_embeddings(
     assert {
         path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
     } == files
-    assert await storage.get(duplicate.document.metadata["storage_key"]) == CONTENT
+    assert await storage.get(duplicate.document.storage_key) == CONTENT
 
 
 async def should_rollback_database_when_source_publication_fails(
@@ -214,7 +214,7 @@ async def should_restore_source_when_delete_commit_fails_or_is_cancelled(
 ):
     service, storage, _ = source_service
     original = await upload(service)
-    key = original.document.metadata["storage_key"]
+    key = original.document.storage_key
 
     async def commit():
         with pytest.raises(FileNotFoundError):
@@ -238,7 +238,7 @@ async def should_delete_database_rows_when_original_is_already_missing(
 ):
     service, storage, _ = source_service
     original = await upload(service)
-    await storage.delete(original.document.metadata["storage_key"])
+    await storage.delete(original.document.storage_key)
 
     await service.delete_document(original.document.id)
     with pytest.raises(DocumentNotFoundError):
@@ -250,7 +250,7 @@ async def should_refuse_delete_when_source_backup_exceeds_the_limit(
 ):
     service, storage, embeddings = source_service
     original = await upload(service)
-    key = original.document.metadata["storage_key"]
+    key = original.document.storage_key
     monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "4")
     uow = SqlAlchemyRagUnitOfWork(repository.session)
     service = indexation_service(uow, embeddings, storage)
@@ -260,22 +260,6 @@ async def should_refuse_delete_when_source_backup_exceeds_the_limit(
     await repository.session.rollback()
     assert await storage.get(key) == CONTENT
     assert (await stored_document(repository, original.document.id)).chunks
-
-
-async def should_delete_legacy_source_using_validated_chunk_filename(
-    repository, source_service
-):
-    service, storage, _ = source_service
-    original = await upload(service)
-    document = await repository.get_document(original.document.id)
-    key = document.metadata.pop("storage_key")
-    document.metadata.pop("source_filename", None)
-    await repository.update_document(document)
-    await repository.session.commit()
-
-    await service.delete_document(document.id)
-    with pytest.raises(FileNotFoundError):
-        await storage.get(key)
 
 
 @pytest.mark.parametrize(
@@ -296,6 +280,8 @@ async def should_reuse_legacy_source_paths_across_filename_transitions(
         status=DocumentStatus.INDEXED,
         chunk_count=1,
     )
+    key = source_key(document.id, document.content_hash, legacy_filename)
+    document.storage_key = key
     await repository.create_document(document)
     await repository.add_chunks(
         document.id,
@@ -305,11 +291,9 @@ async def should_reuse_legacy_source_paths_across_filename_transitions(
                 content=CONTENT.decode(),
                 embedding=vector(1, 0),
                 chunk_index=0,
-                metadata={"filename": legacy_filename},
             )
         ],
     )
-    key = source_key(document.id, document.content_hash, legacy_filename)
     await storage.put(key, CONTENT)
     await repository.session.commit()
     files = {path for path in tmp_path.rglob("*") if path.is_file()}
@@ -324,12 +308,10 @@ async def should_reuse_legacy_source_paths_across_filename_transitions(
 
     assert result.document.uri == ""
     assert result.document.mime_type == "text/markdown"
-    assert result.document.metadata["storage_key"] == key
+    assert result.document.storage_key == key
     assert await storage.get(key) == CONTENT
     assert {path for path in tmp_path.rglob("*") if path.is_file()} == files
-    assert (await stored_document(repository, document.id)).metadata[
-        "storage_key"
-    ] == key
+    assert (await stored_document(repository, document.id)).storage_key == key
 
 
 async def should_restore_deleted_source_before_cancellation_finishes(
@@ -337,7 +319,7 @@ async def should_restore_deleted_source_before_cancellation_finishes(
 ):
     service, storage, _ = source_service
     original = await upload(service)
-    key = original.document.metadata["storage_key"]
+    key = original.document.storage_key
     deleting = asyncio.Event()
 
     async def wait_forever():
@@ -356,18 +338,14 @@ async def should_restore_deleted_source_before_cancellation_finishes(
     assert (await stored_document(repository, original.document.id)).chunks
 
 
-async def should_refuse_unidentifiable_legacy_source_without_reading_uri(
+async def should_refuse_a_document_without_source_key_without_reading_uri(
     repository, source_service, tmp_path
 ):
     service, storage, _ = source_service
     original = await upload(service)
     document = await repository.get_document(original.document.id)
-    key = document.metadata.pop("storage_key")
-    document.metadata.pop("source_filename", None)
-    for chunk in document.chunks:
-        chunk.metadata.pop("filename", None)
-    await repository.update_document(document)
-    await repository.replace_chunks(document.id, document.chunks)
+    key = document.storage_key
+    await repository.update_document(document.model_copy(update={"storage_key": None}))
     await repository.session.commit()
 
     with pytest.raises(ConfigurationError, match="source"):
@@ -384,7 +362,7 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
 ):
     service, storage, embeddings = source_service
     original = await upload(service)
-    key = original.document.metadata["storage_key"]
+    key = original.document.storage_key
     index_holds_row_lock = asyncio.Event()
     delete_started = asyncio.Event()
     sessions = async_sessionmaker(repository.session.bind, expire_on_commit=False)
