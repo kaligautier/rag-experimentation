@@ -6,7 +6,8 @@ the commands; this page explains what they do.
 ## Indexing
 
 1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
-   file and stores it under `RAG_STORAGE_PATH`.
+   file and stores it under `RAG_STORAGE_PATH`
+   (`~/.local/share/rag-experimentation/storage`).
 2. The file is split by headings. A section longer than `RAG_CHUNK_SIZE` tokens (300) is
    cut into smaller chunks, linked to their parent section.
 3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
@@ -16,8 +17,40 @@ An image (`.png`, `.jpg`) or a voice note (`.wav`, `.mp3`) is one chunk. Its vec
 from the file itself, sent whole to EmbeddingGemma 2: there is no caption and no
 transcription. The chunk's text is the title of the upload, only there to be displayed.
 
-Uploading the same content again changes nothing, unless the embedding model or its
-prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
+Uploading the same content again changes nothing, unless its index is
+[stale](#changing-the-settings). `force=true` rebuilds the chunks and keeps the document
+ID.
+
+## Correcting a document
+
+Send the corrected file with `PUT /rag/documents/{id}`. The document keeps its ID and,
+unless you send another one, its title. Its chunks, its vectors and its original file are
+replaced. If anything fails before the end, the old version stays whole.
+
+`POST /rag/index` never replaces a document: another content is another document, because
+two different files can have the same name. Uploading a correction there leaves the old
+version searchable next to the new one.
+
+A `PUT` of the same content rebuilds the document only if its index is stale. It also puts
+the original file back when the stored one is missing or altered.
+
+## Changing the settings
+
+Each document records how it was indexed: embedding model and prefix, `RAG_CHUNK_SIZE`,
+`RAG_CHUNK_OVERLAP`, and the version of the chunker. Its index is stale when one of them
+is no longer the current one, or was never recorded. An image or a voice note is never
+cut, so only the embedding settings count.
+
+- `POST /rag/reindex` rebuilds the stale documents one by one from their originals, and
+  answers `reindexed`, `up_to_date` or `failed` for each, with the `error_code` and the
+  message of a failure. A failed document, such as one too slow to embed, keeps its old
+  index. The request stops with an error only when the embedding service is unavailable,
+  cuts long texts, or refuses or does not answer in time even a short text; send it again
+  to do the rest.
+- `POST /rag/documents/{id}/reindex` rebuilds one document, stale or not.
+
+Restart the API after changing a setting, then reindex. Meanwhile, documents cut with
+other settings stay searchable; those of another embedding model block the search.
 
 ## Search
 
@@ -67,6 +100,10 @@ vectors are the same.
   (`header_path`), its own title and level, and `parent_id`, the section it belongs to.
 - Each document records the model that embedded it. A search is refused while a
   document records another one, because vectors of two models are not comparable.
+- Each document also records how it was cut. Documents indexed before these columns
+  existed hold no value there, and are rebuilt by the next `POST /rag/reindex`.
+- A rebuild or a deletion locks the document's row before it writes, never during the
+  embedding calls. A rebuild gives up when the content was replaced in the meantime.
 
 ## Errors
 
@@ -77,7 +114,11 @@ Every error is `{error_code, message, details}`. The agent's tools return the sa
 | 400 | `UNSUPPORTED_DOCUMENT`, `UNSAFE_FILENAME`, `EMPTY_DOCUMENT` | The file cannot be indexed |
 | 404 | `DOCUMENT_NOT_FOUND` | Unknown document ID |
 | 409 | `DOCUMENT_NOT_INDEXED` | An earlier upload of this content did not finish: send `force=true` |
-| 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000) |
+| 409 | `DUPLICATE_DOCUMENT` | The new content of a `PUT` is already another document, named in `details` when it is known |
+| 409 | `DOCUMENT_CHANGED` | Another request changed the document meanwhile: send yours again if it still applies |
+| 409 | `SOURCE_MISSING`, `SOURCE_ALTERED` | The stored original is absent, or is not the file that was indexed: upload the right file again with `force=true` |
+| 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000). If the message names the stored original, raise the limit again, or move an altered file out of the storage before the upload with `force=true` |
+| 500 | `SOURCE_UNREADABLE` | The stored original exists but cannot be read: check its permissions |
 | 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
 | 502 | `EMBEDDING_ERROR` | The proxy failed, or its answer is not one valid vector per text |
 | 503 | `EMBEDDING_UNAVAILABLE` | The proxy is unreachable or overloaded |
@@ -95,3 +136,5 @@ Neither the errors nor the logs quote the embedded texts or the key.
   complete questions.
 - The database and the source files are not one transaction. A failed request restores
   both, but a crash in the middle can leave them different.
+- After a replacement, an old source that cannot be deleted stays on the disk, unused; the
+  logs name it.

@@ -40,12 +40,31 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `LITELLM_MODEL` | `openai/gemma-4-12b` | The proxy gives the agent model another name; keep `openai/` |
 | `RAG_EMBEDDING_MODEL` | `embeddinggemma-2` | The proxy gives the embedding model another name |
 | `RAG_DB_URL` | The Docker database | You use another PostgreSQL |
-| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first |
+| `RAG_STORAGE_PATH` | `~/.local/share/rag-experimentation/storage` | You keep the original files elsewhere; choose a folder that is never cleaned, unlike `/tmp` |
+| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first, then [reindex](RAG.md#changing-the-settings) |
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
 
 Export `LITELLM_API_KEY` and real database passwords in the shell that starts the
 API, never in `.env`. An exported variable wins over the file.
+
+**If you used `/tmp/rag_storage`**, the former default, stop the API and copy the
+originals. The database holds relative paths, so nothing else changes:
+
+```bash
+mkdir -p ~/.local/share/rag-experimentation/storage
+cp -Rn /tmp/rag_storage/. ~/.local/share/rag-experimentation/storage/
+```
+
+Then set `RAG_STORAGE_PATH=~/.local/share/rag-experimentation/storage` in your `.env`: a
+copy of the old example still names `/tmp`.
+
+`just run` ignores this setting and keeps the originals of the container in the Docker
+volume `rag_storage`. Build the image again with `just build` before its first use.
+
+The image itself keeps the originals in `/app/storage`. If you start it another way, mount
+a volume there, or they are lost with the container. With a read-only root file system
+(`--read-only`), the volume is required, and the server also needs `--tmpfs /tmp`.
 
 ## 3. Prepare the database
 
@@ -103,6 +122,13 @@ assertions, and `/dev-ui` offers a chat in the browser.
 Your own documents are UTF-8 Markdown files, uploaded one per request. Headings
 matter: each section becomes a passage, embedded with the titles above it.
 
+To correct a document, replace it under its ID, listed by `GET /rag/documents`. A second
+upload to `/rag/index` would keep both versions:
+
+```bash
+curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
+```
+
 ## Images and voice notes
 
 EmbeddingGemma 2 also reads images and sounds, but its weights for them are a second
@@ -136,7 +162,8 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | The migration does not find `db.changelog-master.yaml` | Docker cannot read this folder. With Colima, keep the repository in your home folder |
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
-| 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another model: run the migration, then index the files again |
+| 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another width: run the migration, then index the files again. If the message names another model, send `POST /rag/reindex` |
+| 409 `SOURCE_MISSING` or `SOURCE_ALTERED` | Copy the originals to `RAG_STORAGE_PATH` (step 2), or upload the file again with `force=true` |
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
 | 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |
 | 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |

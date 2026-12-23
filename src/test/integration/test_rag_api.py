@@ -151,6 +151,78 @@ async def should_repair_by_upload_a_search_blocked_by_a_model_change(
     assert search.status_code == 200
 
 
+async def should_replace_a_document_so_that_only_its_new_content_is_found(rag_client):
+    [upload, _] = await upload_and_search(rag_client)
+    document_id = upload.json()["document_id"]
+
+    replaced = await rag_client.put(
+        f"/rag/documents/{document_id}",
+        files={"file": ("test.md", b"# Test\nCorrected", "text/markdown")},
+    )
+    search = await rag_client.post("/rag/search", json={"query": "Body"})
+
+    assert replaced.status_code == 200
+    assert replaced.json()["document_id"] == document_id
+    assert (replaced.json()["created"], replaced.json()["title"]) == (
+        False,
+        "Model change",
+    )
+    assert [hit["content"] for hit in search.json()["results"]] == ["# Test\nCorrected"]
+
+
+async def should_refuse_a_replacement_that_cannot_be_applied(rag_client):
+    [upload, _] = await upload_and_search(rag_client)
+    other = await rag_client.post(
+        "/rag/index",
+        data={"title": "Other"},
+        files={"file": ("other.md", b"# Other\nBody", "text/markdown")},
+    )
+    path = f"/rag/documents/{upload.json()['document_id']}"
+
+    answers = [
+        await rag_client.put(target, files={"file": (name, content, "text/markdown")})
+        for target, name, content in (
+            (f"/rag/documents/{uuid4()}", "test.md", b"# New\nBody"),
+            (path, "other.md", b"# Other\nBody"),
+            (path, "test.pdf", b"%PDF"),
+        )
+    ]
+
+    assert [(a.status_code, a.json()["error_code"]) for a in answers] == [
+        (404, "DOCUMENT_NOT_FOUND"),
+        (409, "DUPLICATE_DOCUMENT"),
+        (400, "UNSUPPORTED_DOCUMENT"),
+    ]
+    assert answers[1].json()["details"] == {"document_id": other.json()["document_id"]}
+
+
+async def should_search_stale_chunks_and_reindex_them_over_http(
+    rag_runtime, rag_client, monkeypatch
+):
+    _, _, storage = rag_runtime
+    [upload, _] = await upload_and_search(rag_client)
+    document_id = upload.json()["document_id"]
+    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+
+    search = await rag_client.post("/rag/search", json={"query": "Body"})
+    reindexed = await rag_client.post("/rag/reindex")
+    again = await rag_client.post("/rag/reindex")
+    one = await rag_client.post(f"/rag/documents/{document_id}/reindex")
+    storage.objects.clear()
+    missing = await rag_client.post(f"/rag/documents/{document_id}/reindex")
+
+    assert (search.status_code, search.json()["result_count"]) == (200, 1)
+    assert [
+        [(d["document_id"], d["status"]) for d in answer.json()["documents"]]
+        for answer in (reindexed, again)
+    ] == [[(document_id, "reindexed")], [(document_id, "up_to_date")]]
+    assert one.json()["document_id"] == document_id
+    assert (missing.status_code, missing.json()["error_code"]) == (
+        409,
+        "SOURCE_MISSING",
+    )
+
+
 async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     repository, rag_runtime, rag_client
 ):
@@ -581,11 +653,14 @@ async def legacy_vectors(repository):
 
 
 async def should_allow_browsing_legacy_chunks_while_blocking_embedding_operations(
-    legacy_vectors, monkeypatch
+    legacy_vectors, monkeypatch, tmp_path
 ):
     from app.application import rag_lifespan
 
     engine, schema, original = legacy_vectors
+    # The default folder is the developer's own.
+    storage = LocalFileStorageAdapter(str(tmp_path))
+    monkeypatch.setattr(dependencies, "get_storage", lambda: storage)
     monkeypatch.setattr(database, "_async_engine", engine)
     monkeypatch.setattr(
         database,

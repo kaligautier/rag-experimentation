@@ -12,11 +12,15 @@ from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.persistence.unit_of_work import SqlAlchemyRagUnitOfWork
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.services.rag.document_source import source_key
-from app.services.rag.models import Chunk, Document, DocumentStatus
+from app.services.rag.models import Chunk, Document, DocumentStatus, ReindexStatus
 from app.utils.error import (
     ConfigurationError,
+    DocumentChangedError,
     DocumentLimitError,
     DocumentNotFoundError,
+    DuplicateDocumentError,
+    SourceAlteredError,
+    SourceMissingError,
 )
 from test.integration.support import indexation_service, vector
 
@@ -373,7 +377,7 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
         index_service = indexation_service(index_uow, embeddings, storage)
         delete_service = indexation_service(delete_uow, embeddings, storage)
         update_document = index_uow.rag.update_document
-        delete_document = delete_uow.rag.delete_document
+        get_document_header = delete_uow.rag.get_document_header
 
         async def update_and_hold_row_lock(document):
             updated = await update_document(document)
@@ -381,12 +385,14 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
             await delete_started.wait()
             return updated
 
-        async def signal_delete_attempt(document_id):
+        async def signal_delete_attempt(document_id, *, lock):
             delete_started.set()
-            await delete_document(document_id)
+            return await get_document_header(document_id, lock=lock)
 
         monkeypatch.setattr(index_uow.rag, "update_document", update_and_hold_row_lock)
-        monkeypatch.setattr(delete_uow.rag, "delete_document", signal_delete_attempt)
+        monkeypatch.setattr(
+            delete_uow.rag, "get_document_header", signal_delete_attempt
+        )
 
         async def delete():
             await index_holds_row_lock.wait()
@@ -409,3 +415,330 @@ async def should_serialize_source_deletion_with_concurrent_forced_reindex(
     with pytest.raises(FileNotFoundError):
         await storage.get(key)
     assert not [path for path in tmp_path.rglob("*") if path.is_file()]
+
+
+CORRECTED = b"# Source\n\nThis is the corrected document."
+
+
+def source_files(root):
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+async def replace(service, document_id, content=CORRECTED, **upload):
+    return await service.replace_document(
+        document_id,
+        content,
+        **{
+            "uri": "corrected.md",
+            "mime_type": "text/markdown",
+            "filename": "corrected.md",
+            **upload,
+        },
+    )
+
+
+async def should_replace_the_content_and_the_source_under_the_same_id(
+    repository, source_service, tmp_path
+):
+    service, storage, _ = source_service
+    before = (await upload(service)).document
+
+    result = await replace(service, before.id)
+
+    persisted = await stored_document(repository, before.id)
+    assert (result.created, result.document.id) == (False, before.id)
+    assert (persisted.title, persisted.uri) == ("Original", "corrected.md")
+    assert persisted.content_hash != before.content_hash
+    assert [chunk.content for chunk in persisted.chunks] == [CORRECTED.decode()]
+    assert list(source_files(tmp_path).values()) == [CORRECTED]
+    assert await storage.get(persisted.storage_key) == CORRECTED
+
+
+@pytest.mark.parametrize("step", ["embed", "put", "commit"])
+@pytest.mark.parametrize("error", [RuntimeError("Failed"), asyncio.CancelledError()])
+async def should_keep_the_old_document_when_its_replacement_fails(
+    repository, source_service, monkeypatch, tmp_path, step, error
+):
+    service, storage, embeddings = source_service
+    document_id = (await upload(service)).document.id
+    before = await stored_document(repository, document_id)
+    files = source_files(tmp_path)
+    failing = AsyncMock(side_effect=error)
+    target, name = {
+        "embed": (embeddings, "embed_documents"),
+        "put": (storage, "put"),
+        "commit": (repository.session, "commit"),
+    }[step]
+    monkeypatch.setattr(target, name, failing)
+
+    with pytest.raises(type(error)):
+        await replace(service, document_id)
+    await repository.session.rollback()
+
+    failing.assert_awaited_once()
+    assert await stored_document(repository, document_id) == before
+    assert source_files(tmp_path) == files
+
+
+async def should_succeed_when_only_the_old_source_cannot_be_deleted(
+    repository, source_service, monkeypatch, caplog
+):
+    service, storage, _ = source_service
+    document_id = (await upload(service)).document.id
+    monkeypatch.setattr(storage, "delete", AsyncMock(side_effect=OSError("Read-only")))
+
+    await replace(service, document_id)
+
+    persisted = await stored_document(repository, document_id)
+    assert await storage.get(persisted.storage_key) == CORRECTED
+    assert "was not deleted" in caplog.text
+
+
+async def should_keep_a_source_that_came_back_before_its_deletion(
+    repository, source_service, monkeypatch
+):
+    service, storage, embeddings = source_service
+    original = (await upload(service)).document
+    remove = service._remove_replaced_source
+
+    async def restore_then_remove(document_id, key):
+        async with async_sessionmaker(
+            repository.session.bind, expire_on_commit=False
+        )() as session:
+            other = indexation_service(
+                SqlAlchemyRagUnitOfWork(session), embeddings, storage
+            )
+            await replace(other, document_id, CONTENT, filename="original.md")
+        await remove(document_id, key)
+
+    monkeypatch.setattr(service, "_remove_replaced_source", restore_then_remove)
+
+    await replace(service, original.id)
+
+    persisted = await stored_document(repository, original.id)
+    assert persisted.storage_key == original.storage_key
+    assert await storage.get(persisted.storage_key) == CONTENT
+
+
+@pytest.mark.parametrize("seen_by", ["service", "database"])
+async def should_refuse_the_content_of_another_document(
+    repository, source_service, monkeypatch, tmp_path, seen_by
+):
+    service, _, _ = source_service
+    document_id = (await upload(service)).document.id
+    other = await service.index_document(
+        CORRECTED, title="Other", mime_type="text/markdown", filename="other.md"
+    )
+    before = await stored_document(repository, document_id)
+    files = source_files(tmp_path)
+    if seen_by == "database":
+        # The other upload commits after the service looked for the content.
+        monkeypatch.setattr(
+            RagRepository, "get_document_by_hash", AsyncMock(return_value=None)
+        )
+
+    with pytest.raises(DuplicateDocumentError) as caught:
+        await replace(service, document_id)
+    await repository.session.rollback()
+
+    if seen_by == "service":
+        assert caught.value.details == {"document_id": str(other.document.id)}
+    assert await stored_document(repository, document_id) == before
+    assert source_files(tmp_path) == files
+
+
+async def should_rebuild_from_the_original_after_a_change_of_chunk_size(
+    repository, source_service, monkeypatch, tmp_path
+):
+    service, storage, embeddings = source_service
+    before = (await upload(service)).document
+    files = source_files(tmp_path)
+    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+    service = indexation_service(service._uow, embeddings, storage)
+
+    first = await service.reindex_stale_documents()
+    second = await service.reindex_stale_documents()
+
+    assert [o.status for o in first + second] == [
+        ReindexStatus.REINDEXED,
+        ReindexStatus.UP_TO_DATE,
+    ]
+    persisted = await stored_document(repository, before.id)
+    assert (persisted.chunk_size, persisted.storage_key) == (200, before.storage_key)
+    assert len(persisted.chunks) == persisted.chunk_count == before.chunk_count
+    assert source_files(tmp_path) == files
+
+
+@pytest.mark.parametrize("stored", [None, b"# Edited by hand"])
+async def should_keep_the_index_without_the_right_original(
+    repository, source_service, stored
+):
+    service, storage, _ = source_service
+    original = (await upload(service)).document
+    before = await stored_document(repository, original.id)
+    if stored is None:
+        await storage.delete(original.storage_key)
+    else:
+        await storage.put(original.storage_key, stored)
+
+    with pytest.raises(SourceMissingError if stored is None else SourceAlteredError):
+        await service.reindex_document(original.id)
+    await repository.session.rollback()
+
+    assert await stored_document(repository, original.id) == before
+
+    # What the message of the error asks for.
+    await service.index_document(
+        CONTENT, "Original", mime_type="text/markdown", filename="a.md", force=True
+    )
+    assert await storage.get(original.storage_key) == CONTENT
+
+
+@pytest.mark.parametrize("stored", [None, b"# Edited by hand"])
+async def should_put_the_original_back_when_replaced_by_the_same_content(
+    repository, source_service, stored
+):
+    service, storage, _ = source_service
+    original = (await upload(service)).document
+    if stored is None:
+        await storage.delete(original.storage_key)
+    else:
+        await storage.put(original.storage_key, stored)
+
+    result = await replace(service, original.id, CONTENT, title="Renamed")
+
+    assert result.created is False
+    assert await storage.get(original.storage_key) == CONTENT
+    assert (await stored_document(repository, original.id)).title == "Renamed"
+
+
+async def should_report_each_document_when_reindexing_all(repository, source_service):
+    service, storage, _ = source_service
+    documents = {}
+    for name in ("unreadable", "current", "stale", "no_key", "missing", "altered"):
+        result = await service.index_document(
+            f"# {name}\n\nBody.".encode(),
+            title=name,
+            mime_type="text/markdown",
+            filename=f"{name}.md",
+        )
+        document = result.document
+        if name != "current":
+            document = await repository.update_document(
+                document.model_copy(
+                    update={
+                        "chunk_size": None,
+                        "storage_key": None
+                        if name == "no_key"
+                        else document.storage_key,
+                    }
+                )
+            )
+            await repository.session.commit()
+        documents[document.id] = name
+        if name == "missing":
+            await storage.delete(document.storage_key)
+        if name == "altered":
+            await storage.put(document.storage_key, b"# Edited by hand")
+        if name == "unreadable":
+            # A folder in place of the file fails to open, whoever runs the tests.
+            await storage.delete(document.storage_key)
+            (storage.base_path / document.storage_key).mkdir()
+
+    outcomes = await service.reindex_stale_documents()
+
+    assert {documents[o.document_id]: (o.status, o.error_code) for o in outcomes} == {
+        "current": (ReindexStatus.UP_TO_DATE, None),
+        "stale": (ReindexStatus.REINDEXED, None),
+        "no_key": (ReindexStatus.FAILED, "SOURCE_MISSING"),
+        "missing": (ReindexStatus.FAILED, "SOURCE_MISSING"),
+        "altered": (ReindexStatus.FAILED, "SOURCE_ALTERED"),
+        "unreadable": (ReindexStatus.FAILED, "SOURCE_UNREADABLE"),
+    }
+    for document_id in documents:
+        assert len((await stored_document(repository, document_id)).chunks) == 1
+
+
+@pytest.fixture
+async def two_services(repository, source_service):
+    """Two requests that both finish embedding before either of them writes."""
+    _, storage, _ = source_service
+    embedding = asyncio.Barrier(2)
+
+    async def embed_documents(texts):
+        await embedding.wait()
+        return [vector(1, 0) for _ in texts]
+
+    embeddings = AsyncMock()
+    embeddings.embed_documents.side_effect = embed_documents
+    sessions = async_sessionmaker(repository.session.bind, expire_on_commit=False)
+    async with sessions() as first, sessions() as second:
+        yield [
+            indexation_service(SqlAlchemyRagUnitOfWork(session), embeddings, storage)
+            for session in (first, second)
+        ]
+
+
+async def should_store_the_chunks_once_after_two_concurrent_rebuilds(
+    repository, source_service, two_services
+):
+    original = (await upload(source_service[0])).document
+
+    async with asyncio.timeout(30):
+        await asyncio.gather(
+            *(service.reindex_document(original.id) for service in two_services)
+        )
+
+    persisted = await stored_document(repository, original.id)
+    assert len(persisted.chunks) == persisted.chunk_count == original.chunk_count
+
+
+async def should_not_overwrite_a_replacement_with_a_concurrent_rebuild(
+    repository, source_service, two_services, monkeypatch, tmp_path
+):
+    original = (await upload(source_service[0])).document
+    rebuilding, replacing = two_services
+    replaced = asyncio.Event()
+    lock_unchanged = rebuilding._lock_unchanged
+
+    async def lock_after_the_replacement(document):
+        await replaced.wait()
+        return await lock_unchanged(document)
+
+    monkeypatch.setattr(rebuilding, "_lock_unchanged", lock_after_the_replacement)
+
+    async def correct():
+        await replace(replacing, original.id)
+        replaced.set()
+
+    async with asyncio.timeout(30):
+        rebuild, _ = await asyncio.gather(
+            rebuilding.reindex_document(original.id), correct(), return_exceptions=True
+        )
+
+    assert isinstance(rebuild, DocumentChangedError)
+    persisted = await stored_document(repository, original.id)
+    assert [chunk.content for chunk in persisted.chunks] == [CORRECTED.decode()]
+    assert list(source_files(tmp_path).values()) == [CORRECTED]
+
+
+async def should_not_bring_back_a_document_deleted_during_its_rebuild(
+    repository, source_service, tmp_path
+):
+    service, storage, embeddings = source_service
+    original = (await upload(service)).document
+
+    async def delete_meanwhile(texts):
+        async with async_sessionmaker(repository.session.bind)() as session:
+            other = indexation_service(
+                SqlAlchemyRagUnitOfWork(session), embeddings, storage
+            )
+            await other.delete_document(original.id)
+        return [vector(1, 0) for _ in texts]
+
+    embeddings.embed_documents.side_effect = delete_meanwhile
+
+    with pytest.raises(DocumentNotFoundError):
+        await service.reindex_document(original.id)
+
+    assert source_files(tmp_path) == {}

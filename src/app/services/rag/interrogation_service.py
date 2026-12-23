@@ -58,6 +58,6 @@ class InterrogationService:
         if other is not None:
             raise EmbeddingSchemaMismatchError(
                 f"Some documents were embedded with {other}, not {model}. "
-                "Upload them again or delete them.",
+                "Reindex them or delete them.",
                 details={"stored": other, "expected": model},
             )

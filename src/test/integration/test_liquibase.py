@@ -380,6 +380,28 @@ async def should_move_the_json_metadata_to_columns(migration_db):
     ]
 
 
+async def should_leave_the_chunking_of_existing_documents_unknown(migration_db):
+    connection, migrate, _ = migration_db
+    # The thirteen changesets applied before the chunking was recorded.
+    result = await migrate("update-count", "--count=13")
+    assert result.returncode == 0, result.stderr
+    await connection.execute(
+        "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash, "
+        "status, embedding_model) VALUES ($1, 'Stored', 'stored.md', "
+        "'text/markdown', 'stored', 'indexed', 'embeddinggemma-2')",
+        uuid4(),
+    )
+
+    result = await migrate("update")
+
+    assert result.returncode == 0, result.stderr
+    document = await connection.fetchrow(
+        "SELECT title, embedding_model, chunk_size, chunk_overlap, chunker_version "
+        "FROM rag_documents"
+    )
+    assert tuple(document) == ("Stored", "embeddinggemma-2", None, None, None)
+
+
 async def should_keep_the_json_when_a_key_has_no_column(migration_db):
     connection, migrate, _ = migration_db
     result = await migrate("update-count", "--count=12")

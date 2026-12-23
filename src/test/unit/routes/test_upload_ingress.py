@@ -34,8 +34,15 @@ async def upload_client():
 
 
 @pytest.mark.parametrize("declared_length", [None, 1, 32 * 8192 + 300])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/rag/index"),
+        ("PUT", "/rag/documents/11111111-1111-1111-1111-111111111111"),
+    ],
+)
 async def should_stop_oversized_bodies_before_parsing_multipart(
-    upload_client, monkeypatch, declared_length
+    upload_client, monkeypatch, declared_length, method, path
 ):
     monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
     consumed = 0
@@ -65,7 +72,9 @@ async def should_stop_oversized_bodies_before_parsing_multipart(
     headers = {"Content-Type": "multipart/form-data; boundary=boundary"}
     if declared_length is not None:
         headers["Content-Length"] = str(declared_length)
-    response = await upload_client.post("/rag/index", content=body(), headers=headers)
+    response = await upload_client.request(
+        method, path, content=body(), headers=headers
+    )
 
     assert response.status_code == 413
     assert response.json()["error_code"] == "DOCUMENT_TOO_LARGE"

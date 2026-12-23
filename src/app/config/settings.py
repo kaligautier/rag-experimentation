@@ -75,6 +75,9 @@ class RagSettings(BaseSettings):
         ge=0,
         description="Token overlap when subdividing a long Markdown section",
     )
+    # Recorded with each document: increase it when HierarchicalChunker cuts the same
+    # text differently, so that the existing documents are seen as stale.
+    CHUNKER_VERSION: ClassVar[int] = 1
     MAX_CHUNKS_PER_DOC: int = Field(
         default=2000,
         ge=1,
@@ -111,9 +114,16 @@ class RagSettings(BaseSettings):
         description="Storage backend; only 'local' is implemented",
     )
     STORAGE_PATH: str = Field(
-        default="/tmp/rag_storage",
-        description="Directory of the source files",
+        default="~/.local/share/rag-experimentation/storage",
+        validate_default=True,
+        description="Directory of the source files; ~ is the home folder",
     )
+
+    @field_validator("STORAGE_PATH")
+    @classmethod
+    def expand_home(cls, value: str) -> str:
+        """Expand ~, which no shell does for a default or a line of .env."""
+        return str(Path(value).expanduser())
 
 
 class Settings(BaseSettings):

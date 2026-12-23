@@ -110,6 +110,11 @@ class Document(BaseModel):
         default=None, description="Model of the vectors; the oldest documents name none"
     )
     embedding_document_prefix: str | None = None
+    chunk_size: int | None = Field(
+        default=None, description="How the text was cut; None when unknown or a media"
+    )
+    chunk_overlap: int | None = None
+    chunker_version: int | None = None
     storage_key: str | None = Field(
         default=None, description="Where the original file is stored"
     )
@@ -197,3 +202,20 @@ class IndexationResult(BaseModel):
     embedding_time_ms: float = Field(
         default=0.0, description="Time spent on embeddings"
     )
+
+
+class ReindexStatus(str, Enum):
+    """What reindexing did to one document."""
+
+    REINDEXED = "reindexed"
+    UP_TO_DATE = "up_to_date"
+    FAILED = "failed"
+
+
+class ReindexOutcome(BaseModel):
+    """The result of reindexing one document among all of them."""
+
+    document_id: UUID
+    status: ReindexStatus
+    error_code: str | None = None
+    message: str | None = None

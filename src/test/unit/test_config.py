@@ -54,6 +54,20 @@ def should_never_replace_what_embeddinggemma_expects(monkeypatch):
     assert rag.EMBEDDING_DOCUMENT_PREFIX == "title: none | text: "
 
 
+@pytest.mark.parametrize(
+    "configured", [None, "~/.local/share/rag-experimentation/storage"]
+)
+def should_keep_the_originals_in_the_home_folder(monkeypatch, configured):
+    monkeypatch.setenv("HOME", "/home/hiker")
+    monkeypatch.delenv("RAG_STORAGE_PATH", raising=False)
+    if configured:
+        monkeypatch.setenv("RAG_STORAGE_PATH", configured)
+
+    assert Settings(_env_file=None).rag.STORAGE_PATH == (
+        "/home/hiker/.local/share/rag-experimentation/storage"
+    )
+
+
 def should_report_a_wrong_rag_setting_at_start_up(monkeypatch):
     monkeypatch.setenv("RAG_EMBEDDING_BATCH_SIZE", "0")
 

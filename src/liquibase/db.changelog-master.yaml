@@ -21,3 +21,6 @@ databaseChangeLog:
   - include:
       file: changelog/006-store-metadata-in-columns.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog/007-record-chunking-settings.yaml
+      relativeToChangelogFile: true
