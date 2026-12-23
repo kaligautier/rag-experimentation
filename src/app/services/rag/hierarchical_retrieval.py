@@ -1,6 +1,7 @@
 """Promote matching siblings to their persisted parent context."""
 
 from collections import defaultdict
+from collections.abc import Container, Iterable
 from uuid import UUID
 
 from app.ports.rag import RagRepositoryPort
@@ -18,61 +19,79 @@ async def merge_parent_contexts(
     current = {hit.chunk_id: hit for hit in hits}
     parents, links = await _load_ancestors(hits, repository)
     promoted: set[UUID] = set()
-    while True:
-        groups: dict[UUID, list[SearchHit]] = defaultdict(list)
-        for hit in current.values():
-            if hit.hierarchy and hit.hierarchy.parent_id:
-                groups[hit.hierarchy.parent_id].append(hit)
-        changed = False
-        for parent_id, children in groups.items():
-            parent = parents.get(parent_id)
-            if parent is None or parent_id in promoted:
-                continue
-            info = parent.hierarchy
-            # Same test as ``parent.is_leaf``, written so the hierarchy narrows.
-            if info is None or not info.child_ids:
-                continue
-            if not 0 < info.token_count <= max_parent_tokens:
-                continue
-            if any(links.get(child.chunk_id) != parent_id for child in children):
-                continue
-            if len(children) / len(info.child_ids) <= 0.5:
-                continue
-            best = max(children, key=lambda child: child.similarity_score)
-            evidence = list(
-                dict.fromkeys(
-                    leaf_id
-                    for child in children
-                    for leaf_id in (child.matched_chunk_ids or [child.chunk_id])
-                )
-            )
+    # A promoted parent can complete the majority of its own parent: go on until
+    # nothing changes.
+    while promotions := [
+        (parents[parent_id], children)
+        for parent_id, children in _group_by_parent(current.values()).items()
+        if parent_id in parents
+        and parent_id not in promoted
+        and _can_replace(parents[parent_id], children, links, max_parent_tokens)
+    ]:
+        for parent, children in promotions:
             for child in children:
-                current.pop(child.chunk_id)
-            current[parent_id] = SearchHit(
-                document_id=parent.document_id,
-                document_title=best.document_title,
-                chunk_id=parent.id,
-                chunk_content=parent.content,
-                media_type=parent.media_type,
-                chunk_index=parent.chunk_index,
-                similarity_score=best.similarity_score,
-                score_type="max_leaf_cosine",
-                metadata={**parent.metadata, **best.document_metadata},
-                document_metadata=best.document_metadata,
-                hierarchy=info,
-                matched_chunk_ids=evidence,
-            )
-            promoted.add(parent_id)
-            changed = True
-        if not changed:
-            return sorted(
-                _remove_overlaps(current, links),
-                key=lambda hit: (
-                    -hit.similarity_score,
-                    str(hit.document_id),
-                    hit.chunk_index,
-                ),
-            )
+                del current[child.chunk_id]
+            current[parent.id] = _promote(parent, children)
+            promoted.add(parent.id)
+    return sorted(
+        _remove_overlaps(current, links),
+        key=lambda hit: (-hit.similarity_score, str(hit.document_id), hit.chunk_index),
+    )
+
+
+def _group_by_parent(hits: Iterable[SearchHit]) -> dict[UUID, list[SearchHit]]:
+    """Gather the hits that name the same direct parent."""
+    groups: dict[UUID, list[SearchHit]] = defaultdict(list)
+    for hit in hits:
+        if hit.hierarchy and hit.hierarchy.parent_id:
+            groups[hit.hierarchy.parent_id].append(hit)
+    return groups
+
+
+def _can_replace(
+    parent: Chunk,
+    children: list[SearchHit],
+    links: dict[UUID, UUID],
+    max_parent_tokens: int,
+) -> bool:
+    """Whether most children of this parent match and its text is short enough."""
+    hierarchy = parent.hierarchy
+    return (
+        hierarchy is not None
+        and 0 < hierarchy.token_count <= max_parent_tokens
+        and all(links.get(child.chunk_id) == parent.id for child in children)
+        and len(children) > len(hierarchy.child_ids) / 2
+    )
+
+
+def _promote(parent: Chunk, children: list[SearchHit]) -> SearchHit:
+    """Answer with the parent's text, on the evidence of its best child."""
+    best = max(children, key=lambda child: child.similarity_score)
+    return SearchHit(
+        document_id=parent.document_id,
+        document_title=best.document_title,
+        chunk_id=parent.id,
+        chunk_content=parent.content,
+        media_type=parent.media_type,
+        chunk_index=parent.chunk_index,
+        similarity_score=best.similarity_score,
+        score_type="max_leaf_cosine",
+        metadata={**parent.metadata, **best.document_metadata},
+        document_metadata=best.document_metadata,
+        hierarchy=parent.hierarchy,
+        matched_chunk_ids=_evidence(children),
+    )
+
+
+def _evidence(hits: Iterable[SearchHit]) -> list[UUID]:
+    """The leaves behind these hits, each of them once and in order."""
+    return list(
+        dict.fromkeys(
+            leaf_id
+            for hit in hits
+            for leaf_id in hit.matched_chunk_ids or [hit.chunk_id]
+        )
+    )
 
 
 async def _load_ancestors(
@@ -123,13 +142,8 @@ def _remove_overlaps(
     """Fold remaining hits into selected ancestors along validated links only."""
     results = dict(current)
     for chunk_id, hit in current.items():
-        ancestor_id = chunk_id
-        selected_id = chunk_id
-        while ancestor_id in links:
-            ancestor_id = links[ancestor_id]
-            if ancestor_id in current:
-                selected_id = ancestor_id
-        if selected_id == chunk_id:
+        selected_id = _highest_selected_ancestor(chunk_id, current, links)
+        if selected_id is None:
             continue
         selected = results[selected_id]
         results[selected_id] = selected.model_copy(
@@ -137,15 +151,20 @@ def _remove_overlaps(
                 "similarity_score": max(
                     selected.similarity_score, hit.similarity_score
                 ),
-                "matched_chunk_ids": list(
-                    dict.fromkeys(
-                        [
-                            *selected.matched_chunk_ids,
-                            *(hit.matched_chunk_ids or [hit.chunk_id]),
-                        ]
-                    )
-                ),
+                "matched_chunk_ids": _evidence([selected, hit]),
             }
         )
-        results.pop(chunk_id, None)
+        del results[chunk_id]
     return list(results.values())
+
+
+def _highest_selected_ancestor(
+    chunk_id: UUID, selected: Container[UUID], links: dict[UUID, UUID]
+) -> UUID | None:
+    """Climb the validated links and keep the last ancestor among the results."""
+    highest = None
+    while chunk_id in links:
+        chunk_id = links[chunk_id]
+        if chunk_id in selected:
+            highest = chunk_id
+    return highest
