@@ -8,6 +8,7 @@ from uuid import UUID
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import cast, delete, desc, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -22,7 +23,11 @@ from app.services.rag.models import (
     SearchHit,
     SearchParameters,
 )
-from app.utils.error import ConfigurationError, DocumentNotFoundError
+from app.utils.error import (
+    ConfigurationError,
+    DocumentNotFoundError,
+    DuplicateDocumentError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,9 @@ class RagRepository(RagRepositoryPort):
             leaf_count=document.leaf_count,
             embedding_model=document.embedding_model,
             embedding_document_prefix=document.embedding_document_prefix,
+            chunk_size=document.chunk_size,
+            chunk_overlap=document.chunk_overlap,
+            chunker_version=document.chunker_version,
             storage_key=document.storage_key,
             created_at=document.created_at,
             updated_at=document.updated_at,
@@ -71,6 +79,30 @@ class RagRepository(RagRepositoryPort):
         result = await self.session.execute(stmt)
         entity = self._require_found(result.scalar_one_or_none(), document_id)
         return self._entity_to_model(entity, entity.chunks)
+
+    async def get_document_header(
+        self, document_id: UUID, *, lock: bool = False
+    ) -> Document:
+        """Get document by ID, without its chunks."""
+        stmt = (
+            select(RagDocumentEntity)
+            .where(RagDocumentEntity.id == document_id)
+            # What another transaction committed replaces what this session loaded.
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            stmt = stmt.with_for_update()
+        entity = await self.session.scalar(stmt)
+        return self._entity_to_model(self._require_found(entity, document_id))
+
+    async def list_document_ids(self) -> list[UUID]:
+        """List the ID of every document, the oldest first."""
+        ids = await self.session.scalars(
+            select(RagDocumentEntity.id).order_by(
+                RagDocumentEntity.created_at, RagDocumentEntity.id
+            )
+        )
+        return list(ids)
 
     async def list_documents(
         self, limit: int = 100, offset: int = 0
@@ -110,14 +142,25 @@ class RagRepository(RagRepositoryPort):
             await self.session.get(RagDocumentEntity, document.id), document.id
         )
         entity.title = document.title
+        entity.uri = document.uri
+        entity.mime_type = document.mime_type
+        entity.content_hash = document.content_hash
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
         entity.leaf_count = document.leaf_count
         entity.embedding_model = document.embedding_model
         entity.embedding_document_prefix = document.embedding_document_prefix
+        entity.chunk_size = document.chunk_size
+        entity.chunk_overlap = document.chunk_overlap
+        entity.chunker_version = document.chunker_version
         entity.storage_key = document.storage_key
 
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError as error:
+            # The hash is the only unique value written here: another request took it
+            # after the service looked for it.
+            raise DuplicateDocumentError() from error
         logger.info("Updated document: %s", document.id)
         return document.model_copy(update={"updated_at": entity.updated_at})
 
@@ -304,6 +347,9 @@ class RagRepository(RagRepositoryPort):
             leaf_count=entity.leaf_count,
             embedding_model=entity.embedding_model,
             embedding_document_prefix=entity.embedding_document_prefix,
+            chunk_size=entity.chunk_size,
+            chunk_overlap=entity.chunk_overlap,
+            chunker_version=entity.chunker_version,
             storage_key=entity.storage_key,
             created_at=entity.created_at,
             updated_at=entity.updated_at,

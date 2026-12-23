@@ -9,17 +9,26 @@ import pytest
 from app.adapters.parsing.extractors import get_extractor
 from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort, ObjectStoragePort, TextChunkerPort
-from app.services.rag.embedding_space import embedding_space, was_embedded_with
+from app.services.rag.embedding_space import index_settings, is_stale
 from app.services.rag.indexation_service import IndexationService
 from app.services.rag.models import (
     Document,
     DocumentStatus,
     MediaType,
     ParsedChunk,
+    ReindexStatus,
 )
 from app.utils.error import (
+    ConfigurationError,
+    DocumentChangedError,
+    DocumentLimitError,
     DocumentNotIndexedError,
+    EmbeddingError,
+    EmbeddingTimeoutError,
+    EmbeddingUnavailableError,
     EmptyDocumentError,
+    SourceAlteredError,
+    SourceMissingError,
     UnsupportedDocumentError,
 )
 from test.unit.fakes import fake_unit_of_work
@@ -54,6 +63,17 @@ class Indexing:
             config=self.config,
         )
 
+    def store(self, document: Document, content: bytes | None = CONTENT) -> None:
+        """Put one document in the database, and its original in the storage."""
+        self.uow.rag.get_document_by_hash.return_value = document
+        self.uow.rag.get_document_header.return_value = document
+        if content is not None:
+            self.storage.get.side_effect = None
+            self.storage.get.return_value = content
+
+    def up_to_date(self, *, is_media: bool = False) -> dict:
+        return index_settings(self.config, is_media=is_media)
+
 
 def stored_document(**fields) -> Document:
     return Document(
@@ -84,7 +104,7 @@ async def should_commit_a_new_document_with_its_source():
     key = f"{document.id}/{document.content_hash}/gr20.md"
     assert result.created is True
     assert (document.status, document.uri) == (DocumentStatus.INDEXED, "file://gr20.md")
-    assert was_embedded_with(indexing.config, document)
+    assert not is_stale(indexing.config, document)
     assert (document.leaf_count, document.storage_key) == (1, key)
     indexing.storage.put.assert_awaited_once_with(key, CONTENT)
     indexing.uow.commit.assert_awaited_once()
@@ -141,7 +161,7 @@ async def should_remove_the_source_when_the_commit_fails(error):
 
 async def should_reuse_an_indexed_document_without_reembedding():
     indexing = Indexing()
-    document = stored_document(**embedding_space(indexing.config))
+    document = stored_document(**indexing.up_to_date())
     indexing.uow.rag.get_document_by_hash.return_value = document
 
     result = await indexing.service.index_document(
@@ -173,18 +193,19 @@ async def should_refuse_to_reuse_a_document_that_is_not_indexed():
         {"embedding_document_prefix": "passage: "},
         # Indexed before the model was recorded.
         {"embedding_model": None, "embedding_document_prefix": None},
+        {"chunk_size": 299},
+        {"chunk_overlap": 49},
+        {"chunker_version": 0},
+        # Indexed before the chunking was recorded.
+        {"chunk_size": None, "chunk_overlap": None, "chunker_version": None},
     ],
 )
-async def should_embed_again_when_the_embedding_settings_changed(previous):
+async def should_index_again_when_the_settings_changed(previous):
     indexing = Indexing()
-    document = stored_document(
-        **{**embedding_space(indexing.config), **previous}, chunk_count=1
-    )
+    document = stored_document(**{**indexing.up_to_date(), **previous}, chunk_count=1)
     key = f"{document.id}/{document.content_hash}/gr20.md"
     document.storage_key = key
-    indexing.uow.rag.get_document_by_hash.return_value = document
-    indexing.storage.get.side_effect = None
-    indexing.storage.get.return_value = CONTENT
+    indexing.store(document)
 
     async def embed_documents(texts):
         # The pooled connection is released during the call.
@@ -197,7 +218,7 @@ async def should_embed_again_when_the_embedding_settings_changed(previous):
 
     assert result.document.id == document.id
     assert result.created is False
-    assert was_embedded_with(indexing.config, result.document)
+    assert not is_stale(indexing.config, result.document)
     indexing.uow.rag.replace_chunks.assert_awaited_once()
     indexing.storage.put.assert_not_awaited()
 
@@ -220,7 +241,7 @@ async def should_name_a_rebuilt_document_after_the_upload_then_the_source(
     document = stored_document()
     key = f"{document.id}/{document.content_hash}"
     document.storage_key = f"{key}/{stored}" if stored else key
-    indexing.uow.rag.get_document_by_hash.return_value = document
+    indexing.store(document)
 
     await indexing.service.index_document(
         CONTENT, title="GR20", filename=uploaded, force=True
@@ -266,12 +287,185 @@ async def should_delete_the_document_then_its_source():
     document = stored_document()
     key = f"{document.id}/{document.content_hash}/gr20.md"
     document.storage_key = key
-    indexing.uow.rag.get_document.return_value = document
-    indexing.storage.get.side_effect = None
-    indexing.storage.get.return_value = CONTENT
+    indexing.store(document)
 
     await indexing.service.delete_document(document.id)
 
+    indexing.uow.rag.get_document_header.assert_awaited_once_with(
+        document.id, lock=True
+    )
     indexing.uow.rag.delete_document.assert_awaited_once_with(document.id)
     indexing.storage.delete.assert_awaited_once_with(key)
     indexing.uow.commit.assert_awaited_once()
+
+
+def with_source(document: Document, filename: str = "gr20.md") -> Document:
+    document.storage_key = f"{document.id}/{document.content_hash}/{filename}"
+    return document
+
+
+def should_never_find_a_media_file_stale_because_of_the_chunking():
+    indexing = Indexing(CHUNK_SIZE=100)
+    image = with_source(
+        stored_document(**Indexing().up_to_date(is_media=True)), "camp.png"
+    )
+
+    assert not is_stale(indexing.config, image)
+
+
+async def should_give_a_document_without_source_key_the_uploaded_original():
+    indexing = Indexing()
+    document = stored_document()
+    indexing.store(document, content=None)
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD, force=True)
+
+    key = f"{document.id}/{document.content_hash}/gr20.md"
+    assert result.document.storage_key == key
+    indexing.storage.put.assert_awaited_once_with(key, CONTENT)
+
+
+async def should_replace_by_the_same_content_without_embedding():
+    indexing = Indexing()
+    indexing.store(with_source(stored_document(**indexing.up_to_date())))
+
+    result = await indexing.service.replace_document(
+        indexing.uow.rag.get_document_header.return_value.id,
+        CONTENT,
+        filename="gr20.md",
+        title="Renamed",
+    )
+
+    assert (result.created, result.document.title) == (False, "Renamed")
+    indexing.embeddings.embed_documents.assert_not_awaited()
+    indexing.uow.rag.replace_chunks.assert_not_awaited()
+    indexing.uow.commit.assert_awaited_once()
+
+
+async def should_rewrite_the_chunk_of_a_renamed_image():
+    indexing = Indexing()
+    image = b"\x89PNG\r\n\x1a\npixels"
+    document = with_source(
+        stored_document(
+            content_hash=hashlib.sha256(image).hexdigest(),
+            **indexing.up_to_date(is_media=True),
+        ),
+        "camp.png",
+    )
+    indexing.store(document, image)
+
+    await indexing.service.replace_document(
+        document.id, image, title="Renamed", filename="camp.png"
+    )
+
+    _, [chunk] = indexing.uow.rag.replace_chunks.await_args.args
+    assert chunk.content == "Renamed"
+
+
+async def should_not_undo_a_renaming_with_a_rebuild():
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.uow.rag.get_document_header.side_effect = [
+        document,
+        document.model_copy(update={"title": "Renamed meanwhile"}),
+    ]
+
+    with pytest.raises(DocumentChangedError):
+        await indexing.service.reindex_document(document.id)
+
+    indexing.uow.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [(None, SourceMissingError), (b"# Edited", SourceAlteredError)],
+)
+async def should_keep_the_index_when_the_original_is_missing_or_altered(content, error):
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document, content)
+
+    with pytest.raises(error) as caught:
+        await indexing.service.reindex_document(document.id)
+
+    assert caught.value.details == {"document_id": str(document.id)}
+    indexing.embeddings.embed_documents.assert_not_awaited()
+    indexing.uow.rag.replace_chunks.assert_not_awaited()
+
+
+@pytest.mark.parametrize("error", [EmbeddingUnavailableError, EmbeddingTimeoutError])
+async def should_stop_reindexing_when_the_embedding_service_is_unavailable(error):
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.embeddings.embed_documents.side_effect = [[[1.0]], error(), [[1.0]]]
+    indexing.uow.rag.list_document_ids.return_value = [document.id] * 3
+
+    with pytest.raises(error):
+        await indexing.service.reindex_stale_documents()
+
+    # The first one stays done; the third one is not tried.
+    indexing.uow.commit.assert_awaited_once()
+    assert indexing.embeddings.embed_documents.await_count == 2
+
+
+async def should_go_on_after_a_document_that_cannot_be_reindexed():
+    indexing = Indexing()
+    failing, current = (
+        with_source(stored_document()),
+        with_source(stored_document(**indexing.up_to_date())),
+    )
+    indexing.uow.rag.list_document_ids.return_value = [failing.id, current.id]
+    indexing.uow.rag.get_document_header.side_effect = [failing, current]
+
+    outcomes = await indexing.service.reindex_stale_documents()
+
+    assert [(o.document_id, o.status, o.error_code) for o in outcomes] == [
+        (failing.id, ReindexStatus.FAILED, "SOURCE_MISSING"),
+        (current.id, ReindexStatus.UP_TO_DATE, None),
+    ]
+
+
+@pytest.mark.parametrize("error", [EmbeddingError, ConfigurationError])
+async def should_stop_reindexing_when_the_service_refuses_any_text(error):
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.embeddings.embed_documents.side_effect = error
+    indexing.embeddings.embed_query.side_effect = error
+    indexing.uow.rag.list_document_ids.return_value = [document.id] * 2
+
+    with pytest.raises(error):
+        await indexing.service.reindex_stale_documents()
+
+    indexing.embeddings.embed_documents.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error", [EmbeddingError, ConfigurationError])
+async def should_go_on_when_the_service_refuses_only_one_document(error):
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.embeddings.embed_documents.side_effect = [error(), [[1.0]]]
+    indexing.uow.rag.list_document_ids.return_value = [document.id] * 2
+
+    outcomes = await indexing.service.reindex_stale_documents()
+
+    assert [o.status for o in outcomes] == [
+        ReindexStatus.FAILED,
+        ReindexStatus.REINDEXED,
+    ]
+    assert outcomes[0].error_code == error.code.name
+
+
+async def should_name_the_stored_original_that_exceeds_the_limit():
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.storage.get.side_effect = DocumentLimitError
+
+    with pytest.raises(DocumentLimitError, match="stored original") as caught:
+        await indexing.service.reindex_document(document.id)
+
+    assert caught.value.details["document_id"] == str(document.id)

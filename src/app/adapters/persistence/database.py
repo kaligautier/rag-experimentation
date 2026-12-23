@@ -24,9 +24,10 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
             "FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
             "WHERE a.attrelid = to_regclass('rag_chunks') "
             "AND a.attname = 'embedding' AND NOT a.attisdropped "
-            "AND to_regclass('rag_documents') IS NOT NULL "
-            "AND EXISTS (SELECT FROM pg_attribute m WHERE m.attrelid = a.attrelid "
-            "AND m.attname = 'parent_id' AND NOT m.attisdropped)"
+            # The last column added by the migrations stands for all of them.
+            "AND EXISTS (SELECT FROM pg_attribute m "
+            "WHERE m.attrelid = to_regclass('rag_documents') "
+            "AND m.attname = 'chunker_version' AND NOT m.attisdropped)"
         )
     )
     if vector_type is None:

@@ -28,6 +28,20 @@ class RagRepositoryPort(ABC):
         """Get document by ID, with its chunks."""
 
     @abstractmethod
+    async def get_document_header(
+        self, document_id: UUID, *, lock: bool = False
+    ) -> Document:
+        """Get document by ID, without its chunks.
+
+        ``lock`` makes the other writers of this document wait for the end of the
+        transaction, and reads what the previous one committed.
+        """
+
+    @abstractmethod
+    async def list_document_ids(self) -> list[UUID]:
+        """List the ID of every document, the oldest first."""
+
+    @abstractmethod
     async def get_document_by_hash(self, content_hash: str) -> Document | None:
         """Find an existing document by its content hash, without its chunks."""
 
@@ -39,7 +53,11 @@ class RagRepositoryPort(ABC):
 
     @abstractmethod
     async def update_document(self, document: Document) -> Document:
-        """Update document metadata."""
+        """Update document metadata.
+
+        Raises:
+            DuplicateDocumentError: Another document holds the new content.
+        """
 
     @abstractmethod
     async def delete_document(self, document_id: UUID) -> None:

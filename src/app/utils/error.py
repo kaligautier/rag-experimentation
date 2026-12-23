@@ -18,6 +18,11 @@ class ErrorCode(Enum):
     EMPTY_DOCUMENT = 1007
     DOCUMENT_NOT_FOUND = 1008
     DOCUMENT_NOT_INDEXED = 1009
+    DUPLICATE_DOCUMENT = 1010
+    DOCUMENT_CHANGED = 1011
+    SOURCE_MISSING = 1012
+    SOURCE_ALTERED = 1013
+    SOURCE_UNREADABLE = 1014
 
     # External dependency errors (3xxx)
     TOOL_EXECUTION_ERROR = 3001
@@ -40,6 +45,11 @@ HTTP_STATUS_CODES = {
     ErrorCode.EMPTY_DOCUMENT: 400,
     ErrorCode.DOCUMENT_NOT_FOUND: 404,
     ErrorCode.DOCUMENT_NOT_INDEXED: 409,
+    ErrorCode.DUPLICATE_DOCUMENT: 409,
+    ErrorCode.DOCUMENT_CHANGED: 409,
+    ErrorCode.SOURCE_MISSING: 409,
+    ErrorCode.SOURCE_ALTERED: 409,
+    ErrorCode.SOURCE_UNREADABLE: 500,
     ErrorCode.TOOL_EXECUTION_ERROR: 502,
     ErrorCode.EMBEDDING_ERROR: 502,
     ErrorCode.EMBEDDING_UNAVAILABLE: 503,
@@ -63,6 +73,20 @@ ERROR_MESSAGES = {
     ErrorCode.DOCUMENT_NOT_FOUND: "Document not found",
     ErrorCode.DOCUMENT_NOT_INDEXED: (
         "Document exists but is not indexed; retry with force=true"
+    ),
+    ErrorCode.DUPLICATE_DOCUMENT: "Another document already holds this content",
+    ErrorCode.DOCUMENT_CHANGED: (
+        "The document was changed by another request meanwhile; retry"
+    ),
+    ErrorCode.SOURCE_MISSING: (
+        "The original file is missing; upload it again with force=true"
+    ),
+    ErrorCode.SOURCE_ALTERED: (
+        "The stored original is no longer the file that was indexed; upload the right "
+        "file again with force=true"
+    ),
+    ErrorCode.SOURCE_UNREADABLE: (
+        "The original file cannot be read; check its permissions in RAG_STORAGE_PATH"
     ),
     ErrorCode.TOOL_EXECUTION_ERROR: "Tool execution failed",
     ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
@@ -210,3 +234,33 @@ class DocumentNotIndexedError(_CodedError):
     """An existing document needs forced reindexing before it can be reused."""
 
     code = ErrorCode.DOCUMENT_NOT_INDEXED
+
+
+class DuplicateDocumentError(_CodedError):
+    """The new content of a document is already the content of another one."""
+
+    code = ErrorCode.DUPLICATE_DOCUMENT
+
+
+class DocumentChangedError(_CodedError):
+    """Another request replaced the document while this one was embedding."""
+
+    code = ErrorCode.DOCUMENT_CHANGED
+
+
+class SourceMissingError(_CodedError):
+    """The original of a document is not in the storage, or was never recorded."""
+
+    code = ErrorCode.SOURCE_MISSING
+
+
+class SourceAlteredError(_CodedError):
+    """The stored original does not have the hash of the indexed content."""
+
+    code = ErrorCode.SOURCE_ALTERED
+
+
+class SourceUnreadableError(_CodedError):
+    """The original of a document is stored, but reading it fails."""
+
+    code = ErrorCode.SOURCE_UNREADABLE

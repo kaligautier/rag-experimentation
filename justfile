@@ -81,11 +81,12 @@ pre-commit: format lint typecheck test
 build:
     cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
 
-# Run the Docker container with every LITELLM_ and RAG_ setting. From the container, this machine is host.docker.internal, not 127.0.0.1
+# Run the Docker container with every LITELLM_ and RAG_ setting, except the storage folder: the original files go to the rag_storage volume. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
 run:
     docker run -p 8000:8000 \
-        $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
+        $(env | sed -nE '/^RAG_STORAGE_PATH=/d; s/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
+        -v rag_storage:/app/storage -e RAG_STORAGE_PATH=/app/storage \
         adk-agent-template:latest local
 
 # Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.

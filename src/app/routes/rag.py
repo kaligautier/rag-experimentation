@@ -6,7 +6,7 @@ Leaving a request rolls back what its service did not commit, so no per-route
 ``try/except`` is needed.
 """
 
-from typing import Annotated
+from typing import Annotated, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -24,6 +24,7 @@ from app.models.rag import (
     DocumentResponse,
     DocumentSummary,
     IndexResponse,
+    ReindexResponse,
     SearchResponse,
 )
 from app.ports.rag import RagRepositoryPort
@@ -42,6 +43,28 @@ Interrogation = Annotated[InterrogationService, Depends(get_interrogation_servic
 Repository = Annotated[RagRepositoryPort, Depends(get_rag_repository)]
 
 
+class _Upload(TypedDict):
+    content: bytes
+    uri: str
+    mime_type: str
+    filename: str
+
+
+async def _read_upload(file: UploadFile) -> _Upload:
+    """Refuse a name or a format that cannot be indexed, then read the file."""
+    filename = validate_filename(file.filename or "")
+    media = get_media_format(filename)
+    if media is None and not is_markdown(filename):
+        raise UnsupportedDocumentError(details={"filename": file.filename})
+    return {
+        # One byte above the limit is enough for the service to refuse the file.
+        "content": await file.read(settings.rag.MAX_UPLOAD_BYTES + 1),
+        "uri": filename,
+        "mime_type": "text/markdown" if media is None else media.mime_type,
+        "filename": filename,
+    }
+
+
 async def index_document(
     service: Indexation,
     file: Annotated[UploadFile, File()],
@@ -49,19 +72,22 @@ async def index_document(
     force: Annotated[bool, Form()] = False,
 ) -> IndexResponse:
     """Index a Markdown document, an image or a voice note into the RAG system."""
-    filename = validate_filename(file.filename or "")
-    media = get_media_format(filename)
-    if media is None and not is_markdown(filename):
-        raise UnsupportedDocumentError(details={"filename": file.filename})
-
+    upload = await _read_upload(file)
     result = await service.index_document(
-        # One byte above the limit is enough for the service to refuse the file.
-        content=await file.read(settings.rag.MAX_UPLOAD_BYTES + 1),
-        title=title or filename,
-        uri=filename,
-        mime_type="text/markdown" if media is None else media.mime_type,
-        filename=filename,
-        force=force,
+        **upload, title=title or upload["filename"], force=force
+    )
+    return IndexResponse.of(result)
+
+
+async def replace_document(
+    document_id: UUID,
+    service: Indexation,
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str, Form(max_length=500)] = "",
+) -> IndexResponse:
+    """Replace the content of a document; its title stays unless a new one is sent."""
+    result = await service.replace_document(
+        document_id, **await _read_upload(file), title=title
     )
     return IndexResponse.of(result)
 
@@ -69,6 +95,24 @@ async def index_document(
 router.add_api_route(
     "/index", index_document, methods=["POST"], route_class_override=BoundedUploadRoute
 )
+router.add_api_route(
+    "/documents/{document_id}",
+    replace_document,
+    methods=["PUT"],
+    route_class_override=BoundedUploadRoute,
+)
+
+
+@router.post("/documents/{document_id}/reindex")
+async def reindex_document(document_id: UUID, service: Indexation) -> IndexResponse:
+    """Rebuild the chunks and vectors of a document from its stored original."""
+    return IndexResponse.of(await service.reindex_document(document_id))
+
+
+@router.post("/reindex")
+async def reindex_stale_documents(service: Indexation) -> ReindexResponse:
+    """Rebuild every document that was indexed with other settings."""
+    return ReindexResponse(documents=await service.reindex_stale_documents())
 
 
 @router.post("/search")
