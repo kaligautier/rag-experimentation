@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import settings
 from app.services.rag.interrogation_service import InterrogationService
-from app.services.rag.models import SearchHit, SearchParameters
+from app.services.rag.models import MediaType, SearchHit, SearchParameters
 from app.utils.error import EmbeddingSchemaMismatchError
 
 
@@ -24,6 +24,7 @@ from app.utils.error import EmbeddingSchemaMismatchError
             "FR",
         ),
         ({"embedding_dimensions": 256}, 5, 0.0, None),
+        ({"media_type": MediaType.IMAGE}, 5, 0.0, None),
     ],
 )
 async def should_forward_query_embedding_and_search_options(
@@ -66,6 +67,7 @@ async def should_forward_query_embedding_and_search_options(
                 top_k=expected_top_k,
                 similarity_threshold=expected_threshold,
                 country_code=expected_country,
+                media_type=options.get("media_type"),
                 embedding_dimensions=options.get(
                     "embedding_dimensions", settings.rag.EMBEDDING_DIMENSIONS
                 ),

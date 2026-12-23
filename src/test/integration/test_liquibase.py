@@ -189,7 +189,7 @@ async def should_backfill_legacy_nulls_in_utc_before_requiring_values(
         "FROM rag_documents"
     )
     chunk = await connection.fetchrow(
-        "SELECT chunk_metadata, created_at FROM rag_chunks"
+        "SELECT chunk_metadata, created_at, media_type FROM rag_chunks"
     )
     assert (document["doc_metadata"], document["status"], document["chunk_count"]) == (
         "{}",
@@ -197,6 +197,7 @@ async def should_backfill_legacy_nulls_in_utc_before_requiring_values(
         0,
     )
     assert chunk["chunk_metadata"] == "{}"
+    assert chunk["media_type"] == "text"
     utc_now = datetime.utcnow()
     for timestamp in (
         document["created_at"],

@@ -26,6 +26,15 @@ class DocumentStatus(str, Enum):
     FAILED = "failed"
 
 
+class MediaType(str, Enum):
+    """What a chunk's vector represents, unlike its document's MIME type."""
+
+    TEXT = "text"
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+
+
 class ChunkHierarchy(BaseModel):
     """Persisted links between a context node and its direct children."""
 
@@ -37,10 +46,11 @@ class ChunkHierarchy(BaseModel):
 
 
 class ParsedChunk(BaseModel):
-    """A Markdown context or a searchable leaf section."""
+    """A Markdown context, a searchable leaf section, or a whole media file."""
 
     id: UUID = Field(default_factory=uuid4)
     content: str
+    media_type: MediaType = MediaType.TEXT
     metadata: dict = Field(default_factory=dict)
     hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
 
@@ -62,7 +72,8 @@ class Chunk(BaseModel):
 
     id: UUID = Field(default_factory=uuid4, description="Unique chunk identifier")
     document_id: UUID = Field(description="Parent document identifier")
-    content: str = Field(description="Chunk text content")
+    content: str = Field(description="Chunk text; the title for an image or a sound")
+    media_type: MediaType = MediaType.TEXT
     embedding: list[float] | None = Field(
         default=None, description="Leaf vector; parent contexts have no embedding"
     )
@@ -100,6 +111,7 @@ class SearchHit(BaseModel):
     document_id: UUID = Field(description="Document identifier")
     chunk_id: UUID = Field(description="Chunk identifier")
     chunk_content: str = Field(description="Chunk text")
+    media_type: MediaType = MediaType.TEXT
     similarity_score: float = Field(description="Cosine similarity score [-1, 1]")
     document_title: str = Field(description="Document title for context")
     chunk_index: int = Field(description="Chunk sequence position")
@@ -134,6 +146,10 @@ class SearchParameters(BaseModel):
     country_code: Optional[str] = Field(
         default=None,
         description="Optional country code filter",
+    )
+    media_type: MediaType | None = Field(
+        default=None,
+        description="Optional media type filter",
     )
     hierarchical: bool = Field(
         default=True,

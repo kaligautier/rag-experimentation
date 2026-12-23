@@ -100,17 +100,40 @@ assertions, and `/dev-ui` offers a chat in the browser.
 Your own documents are UTF-8 Markdown files, uploaded one per request. Headings
 matter: each section becomes a passage, embedded with the titles above it.
 
+## Images and voice notes
+
+EmbeddingGemma 2 also reads images and sounds, but its weights for them are a second
+file. With llama.cpp, start the embedding server with both:
+
+```bash
+llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf \
+  --embedding --alias embeddinggemma-2 --port <port>
+```
+
+A voice note then lasts 20 seconds at most: sounds take 25 tokens per second, and
+llama.cpp reads 512 at once. For longer ones, raise `--batch-size` and `--ubatch-size`.
+
+Index and search as for a text, with `media_type` to keep one medium:
+
+```bash
+curl -F 'file=@docs/fixtures/campsite.png' -F 'title=Campsite' "$API/rag/index"
+curl -F 'file=@docs/fixtures/water-advice.wav' -F 'title=Water advice' "$API/rag/index"
+curl -H 'Content-Type: application/json' "$API/rag/search" \
+  -d '{"query":"a tent below the mountains","media_type":"image"}'
+```
+
 ## When something fails
 
 | Symptom | Fix |
 | --- | --- |
 | The API stops at start-up and names a setting | Correct that setting; the message never shows its value |
-| The API stops at start-up: `RAG schema not found` | Run the migration of step 3 |
+| The API stops at start-up: `RAG schema not found or out of date` | Run the migration of step 3 |
 | The migration says that a view uses `embedding` | Drop that view, migrate, then create it again |
 | The migration does not find `db.changelog-master.yaml` | Docker cannot read this folder. With Colima, keep the repository in your home folder |
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
 | 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another model: run the migration, then index the files again |
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
+| 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |
 | 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |
 | The agent answers without searching | Look for `search_documents` in the events of `/run`. Small models skip tools more often: serve a larger one |

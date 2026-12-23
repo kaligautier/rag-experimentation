@@ -52,7 +52,10 @@ ERROR_MESSAGES = {
     ErrorCode.INVALID_INPUT: "Invalid input provided",
     ErrorCode.CONFIGURATION_ERROR: "Configuration error",
     ErrorCode.INSTRUCTION_ERROR: "Instruction loading or rendering failed",
-    ErrorCode.UNSUPPORTED_DOCUMENT: "Only Markdown (.md) documents are supported",
+    ErrorCode.UNSUPPORTED_DOCUMENT: (
+        "Only Markdown (.md), images (.png, .jpg) and voice notes (.wav, .mp3) "
+        "are supported"
+    ),
     ErrorCode.UNSAFE_FILENAME: "Uploaded filename must not contain a path",
     ErrorCode.DOCUMENT_TOO_LARGE: "Document exceeds a configured size limit",
     ErrorCode.EMPTY_DOCUMENT: "No text extracted from document",
