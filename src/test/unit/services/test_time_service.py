@@ -1,9 +1,12 @@
 """Unit tests for time service."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
+import pytest
+
 from app.services.time_service import TimeClient
+from app.utils.error import InvalidInputError
 
 
 class TestTimeClientGetCurrentTimeInfo:
@@ -43,12 +46,24 @@ class TestTimeClientGetCurrentTimeInfo:
         assert isinstance(result["formatted"], str)
         assert len(result["formatted"]) > 0
 
-    def should_use_provided_timezone_name(self):
-        """Test custom timezone name is stored in result."""
-        client = TimeClient()
-        result = client.get_current_time_info("America/New_York")
+    def should_return_the_time_of_the_requested_timezone(self):
+        """The label, the offset and the displayed time all agree."""
+        before = datetime.now(dt_timezone.utc)
+        result = TimeClient().get_current_time_info("Asia/Tokyo")
+        after = datetime.now(dt_timezone.utc)
 
-        assert result["timezone"] == "America/New_York"
+        tokyo = datetime.fromisoformat(result["timestamp"])
+        assert result["timezone"] == "Asia/Tokyo"
+        assert tokyo.utcoffset() == timedelta(hours=9)
+        assert before <= tokyo <= after
+        assert result["formatted"] == tokyo.strftime("%Y-%m-%d %H:%M:%S JST")
+
+    @pytest.mark.parametrize("name", ["Mars/Olympus", "../etc/passwd", "America"])
+    def should_refuse_an_unknown_timezone_and_name_it(self, name):
+        with pytest.raises(InvalidInputError, match=name) as raised:
+            TimeClient().get_current_time_info(name)
+
+        assert raised.value.details == {"timezone": name}
 
     def should_return_current_time_close_to_now(self):
         """Test returned time is close to actual current time."""

@@ -145,6 +145,16 @@ class TestGetCurrentTimeTool:
 
         assert result["timezone"] == "America/New_York"
 
+    def should_return_a_typed_error_for_an_unknown_timezone(self, mock_tool_context):
+        """The agent reads which name was refused instead of the wrong time."""
+        result = get_current_time(
+            timezone="Mars/Olympus", tool_context=mock_tool_context
+        )
+
+        assert result["status"] == "error"
+        assert result["error_code"] == "INVALID_INPUT"
+        assert "Mars/Olympus" in result["error"]
+
     def should_work_without_tool_context(self):
         """Test get_current_time when tool_context is None."""
         result = get_current_time(timezone="UTC", tool_context=None)

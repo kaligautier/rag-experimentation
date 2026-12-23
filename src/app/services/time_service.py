@@ -2,7 +2,9 @@
 
 import logging
 from datetime import datetime
-from datetime import timezone as dt_timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from app.utils.error import InvalidInputError
 
 logger = logging.getLogger(__name__)
 
@@ -12,26 +14,38 @@ class TimeClient:
 
     def get_current_time_info(self, timezone_name: str | None = None) -> dict:
         """
-        Get current time information.
+        Get the current time in a timezone.
 
         Args:
-            timezone_name: Optional timezone name (e.g., "UTC", "America/New_York")
+            timezone_name: IANA name (e.g., "America/New_York"); UTC when left out
 
         Returns:
             dict: Current time information
-        """
-        logger.debug(f"Getting current time for timezone: {timezone_name or 'UTC'}")
 
-        # For simplicity, we'll just return UTC time
-        # In production, use pytz or zoneinfo for proper timezone handling
-        now = datetime.now(dt_timezone.utc)
+        Raises:
+            InvalidInputError: No timezone has this name.
+        """
+        name = timezone_name or "UTC"
+        logger.debug(f"Getting current time for timezone: {name}")
+        now = datetime.now(_find_timezone(name))
 
         return {
-            "timezone": timezone_name or "UTC",
+            "timezone": name,
             "timestamp": now.isoformat(),
             "unix_timestamp": int(now.timestamp()),
             "formatted": now.strftime("%Y-%m-%d %H:%M:%S %Z"),
         }
+
+
+def _find_timezone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    # ValueError: the name looks like a path. OSError: it is a folder of the
+    # timezone data, such as "America".
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+        raise InvalidInputError(
+            f"Unknown timezone: {name}", details={"timezone": name}
+        ) from error
 
 
 # Singleton instance for convenience
