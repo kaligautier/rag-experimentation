@@ -62,6 +62,10 @@ copy of the old example still names `/tmp`.
 `just run` ignores this setting and keeps the originals of the container in the Docker
 volume `rag_storage`. Build the image again with `just build` before its first use.
 
+The image itself keeps the originals in `/app/storage`. If you start it another way, mount
+a volume there, or they are lost with the container. With a read-only root file system
+(`--read-only`), the volume is required, and the server also needs `--tmpfs /tmp`.
+
 ## 3. Prepare the database
 
 **Docker database of this repository**, the default:

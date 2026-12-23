@@ -56,15 +56,19 @@ COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app src/ /app/src/
 COPY --chown=app:app pyproject.toml uv.lock start_server.sh ./
 
-# Make the start script executable. A new volume mounted on /app/storage takes the owner
-# of the folder, so the application can write to it.
+# Make the start script executable. Any user can write to /app/storage, as in /tmp, so the
+# container also works under another user ID. A new volume mounted there takes the owner and
+# the mode of the folder.
 RUN chmod +x start_server.sh \
-    && install -d -o app -g app /app/storage
+    && install -d -m 1777 -o app -g app /app/storage
 
 USER app
 
 # Add virtualenv to PATH
 ENV PATH="/app/.venv/bin:$PATH"
+
+# Keep the original files in the folder made for them, where a volume can be mounted
+ENV RAG_STORAGE_PATH=/app/storage
 
 # Expose port
 EXPOSE 8000
