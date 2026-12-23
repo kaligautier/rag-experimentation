@@ -41,8 +41,8 @@ def _find_timezone(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
     # ValueError: the name looks like a path. OSError: it is a folder of the
-    # timezone data, such as "America".
-    except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+    # timezone data, such as "America". TypeError: the model sent a list or a number.
+    except (ZoneInfoNotFoundError, ValueError, OSError, TypeError) as error:
         raise InvalidInputError(
             f"Unknown timezone: {name}", details={"timezone": name}
         ) from error
