@@ -8,7 +8,9 @@ import pytest
 from google.adk.tools import FunctionTool
 
 from app import dependencies
+from app.adapters.parsing.chunker import HierarchicalChunker
 from app.components.tools.custom.search_documents import search_documents
+from app.models.rag import AgentPassage
 from app.services.rag.models import ChunkMetadata, MediaType, SearchHit
 from test.unit.fakes import fake_unit_of_work
 
@@ -64,13 +66,50 @@ async def should_return_only_what_the_agent_needs(uow):
         "results": [
             {
                 "document": "GR20",
-                "section": "GR20 > Conseils Pratiques > Refuges",
+                "section": "/GR20/Conseils Pratiques/Refuges",
                 "content": "16 stages.",
             },
             # A text without any heading has no section.
             {"document": "GR20", "content": "16 stages."},
         ],
     }
+
+
+@pytest.mark.parametrize(
+    ("markdown", "section"),
+    [
+        ("# Guide\n\n## CI/CD\n\n### Secrets\n\nText.", "/Guide/CI/CD/Secrets"),
+        (
+            "# Réunions\n\n## 23/12/2026\n\n### Décisions\n\nText.",
+            "/Réunions/23/12/2026/Décisions",
+        ),
+        ("# Guide\n\n## CI/CD\n\nText.", "/Guide/CI/CD"),
+        ("# Guide\n\nText.", "/Guide"),
+    ],
+)
+async def should_keep_the_titles_that_hold_a_slash_whole(uow, markdown, section):
+    leaf = (await HierarchicalChunker().split(markdown))[-1]
+    uow.rag.search.return_value = [hit(metadata=leaf.metadata)]
+
+    result = await search_documents("Question")
+
+    assert result["results"][0]["section"] == section
+
+
+@pytest.mark.parametrize(
+    ("header_path", "section_title", "section"),
+    [
+        ("/GR20", "Refuges", "/GR20/Refuges"),
+        ("/GR20/", None, "/GR20/"),
+        ("", "GR20", "/GR20"),
+        ("", None, None),
+        ("/", "", None),
+    ],
+)
+def should_join_any_stored_path_to_the_title(header_path, section_title, section):
+    metadata = ChunkMetadata(header_path=header_path, section_title=section_title)
+
+    assert AgentPassage.of(hit(metadata=metadata)).section == section
 
 
 def should_offer_the_model_only_the_query_and_the_number_of_results():

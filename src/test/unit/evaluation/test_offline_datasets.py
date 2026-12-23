@@ -245,6 +245,20 @@ async def should_label_the_agent_passages_like_the_stored_chunks(modules, chunk_
     assert misleading > 0
 
 
+@pytest.mark.parametrize(
+    ("content", "section", "label"),
+    [
+        ("### Secrets\n\nText.", "/Guide/CI/CD/Secrets", "[Guide > CI > CD > Secrets]"),
+        # The heading of the passage tells where its own title starts.
+        ("## CI/CD\n\nText.", "/Guide/CI/CD", "[Guide > CI/CD]"),
+        ("## 23/12/2026\n\nText.", "/Notes/23/12/2026", "[Notes > 23/12/2026]"),
+    ],
+)
+def should_label_the_agent_sections_as_heading_paths(modules, content, section, label):
+    assert modules.sections.passage_section_labels(content, section) == [label]
+    assert modules.sections.passage_for_judge(content, section) == f"{label}\n{content}"
+
+
 async def should_draw_a_reproducible_random_baseline(modules, corpus_labels):
     first = await modules.retrievers.random_sections("Question", 5)
     assert first == await modules.retrievers.random_sections("Question", 5)

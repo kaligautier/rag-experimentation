@@ -94,7 +94,7 @@ def should_allow_no_search_only_when_not_required(provider):
 def should_report_sections_covered_by_retrieved_passages(provider):
     parent = {
         "document": "GR20",
-        "section": "GR20 > Caractéristiques",
+        "section": "/GR20/Caractéristiques",
         "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
     }
     result = provider._capture_documents([evidence([parent])], 42)

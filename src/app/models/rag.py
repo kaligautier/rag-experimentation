@@ -76,9 +76,13 @@ class AgentPassage(BaseModel):
 
 
 def _section_path(metadata: ChunkMetadata) -> str | None:
-    """The titles above the section, then its own: ``GR20 > Refuges``."""
-    titles = [*metadata.header_path.split("/"), metadata.section_title]
-    return " > ".join(title for title in titles if title) or None
+    """The titles above the section, then its own: ``/GR20/Refuges``.
+
+    The stored path is never split: a title such as "CI/CD" holds a slash itself.
+    """
+    separator = "" if metadata.header_path.endswith("/") else "/"
+    path = f"{metadata.header_path}{separator}{metadata.section_title or ''}"
+    return None if path == "/" else path
 
 
 class AgentSearchResponse(_Success):

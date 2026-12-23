@@ -50,18 +50,9 @@ def covered_section_labels(content: str, metadata: Mapping[str, object]) -> list
 def passage_section_labels(content: str, section: str | None) -> list[str]:
     """The same labels, from a passage of the agent's ``search_documents`` tool.
 
-    ``section`` is the heading path already joined. The passage carries no heading
-    level, but a chunk that has a heading starts with it. A first line that is not the
-    section's title is not that heading: a split code block can start with "# comment".
+    ``section`` is the stored heading path followed by the section's own title.
     """
-    heading = _HEADING.match(content.partition("\n")[0])
-    if heading and not (section or "").endswith(heading.group(2).strip()):
-        heading = None
-    return _covered_labels(
-        content,
-        [section] if section else [],
-        len(heading.group(1)) if heading else None,
-    )
+    return _covered_labels(content, *_passage_section(content, section))
 
 
 def passage_for_judge(content: str, section: str | None) -> str:
@@ -70,7 +61,25 @@ def passage_for_judge(content: str, section: str | None) -> str:
     The agent sees each hit's section; without it a judge reads "17 refuges"
     without knowing which trail the section is about.
     """
-    return f"{section_label([section])}\n{content}" if section else content
+    parts, _ = _passage_section(content, section)
+    return f"{section_label(parts)}\n{content}" if parts else content
+
+
+def _passage_section(content: str, section: str | None) -> tuple[list[str], int | None]:
+    """Heading path and heading level of a passage, like those of its stored chunk.
+
+    The passage carries no heading level, but a chunk that has a heading starts with
+    it. A first line that is not the section's title is not that heading: a split code
+    block can start with "# comment". The heading also gives the section's own title,
+    which stays whole when it holds a slash.
+    """
+    path = section or ""
+    heading = _HEADING.match(content.partition("\n")[0])
+    title = heading.group(2).strip() if heading else ""
+    if not heading or not path.endswith(title):
+        return _ancestors(path), None
+    parts = _ancestors(path.removesuffix(title))
+    return [*parts, title] if title else parts, len(heading.group(1))
 
 
 def _covered_labels(content: str, own: list[str], own_level: object) -> list[str]:
