@@ -35,6 +35,9 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/004-store-embeddinggemma-vectors.yaml": (
         "80e56074129b924f9e93b8e0e3939674c2d416a7b0e49972a56e6ada1a19ff97"
     ),
+    "changelog/005-add-chunk-media-type.yaml": (
+        "8a276b3b8bba6dd2c8b36d9be7f90bb3821a34eaf8300f724eb3a4d4ccf6ce52"
+    ),
 }
 
 
