@@ -239,7 +239,10 @@ async def should_label_the_agent_passages_like_the_stored_chunks(modules, chunk_
             leaves += chunk.is_leaf
             parents += not chunk.is_leaf
             misleading += passage.section is None and chunk.content.startswith("#")
-    assert leaves and parents and misleading
+    # The texts must keep covering each of the three cases.
+    assert leaves > 0
+    assert parents > 0
+    assert misleading > 0
 
 
 async def should_draw_a_reproducible_random_baseline(modules, corpus_labels):
