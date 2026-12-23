@@ -11,7 +11,7 @@ from app import dependencies
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.components.tools.custom.index_document import index_document
 from app.config.settings import settings
-from app.services.rag.embedding_space import embedding_space
+from app.services.rag.embedding_space import index_settings
 from app.services.rag.models import Document, DocumentStatus
 from test.unit.fakes import fake_unit_of_work
 
@@ -42,7 +42,7 @@ async def should_say_that_a_known_content_changed_nothing(uow, mock_tool_context
         content_hash="0",
         status=DocumentStatus.INDEXED,
         chunk_count=3,
-        **embedding_space(settings.rag),
+        **index_settings(settings.rag, is_media=False),
     )
 
     result = await index_document("guide.md", "# Guide\nText.", mock_tool_context)

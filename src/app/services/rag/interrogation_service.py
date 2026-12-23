@@ -59,7 +59,7 @@ class InterrogationService:
             stored = others[0].embedding_model
             raise EmbeddingSchemaMismatchError(
                 f"Some documents were embedded with {stored}, not {model}. "
-                "Upload them again or delete them.",
+                "Reindex them or delete them.",
                 details={
                     "stored": stored,
                     "expected": model,

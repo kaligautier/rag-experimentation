@@ -12,6 +12,7 @@ from app.services.rag.models import (
     Document,
     IndexationResult,
     MediaType,
+    ReindexOutcome,
     SearchHit,
     SearchParameters,
 )
@@ -172,3 +173,7 @@ class DocumentResponse(_Success):
 
 class DeletionResponse(_Success):
     message: str
+
+
+class ReindexResponse(_Success):
+    documents: list[ReindexOutcome]

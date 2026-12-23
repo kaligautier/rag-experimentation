@@ -8,6 +8,7 @@ from uuid import UUID
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import cast, delete, desc, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -23,7 +24,11 @@ from app.services.rag.models import (
     SearchHit,
     SearchParameters,
 )
-from app.utils.error import ConfigurationError, DocumentNotFoundError
+from app.utils.error import (
+    ConfigurationError,
+    DocumentNotFoundError,
+    DuplicateDocumentError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,9 @@ class RagRepository(RagRepositoryPort):
             leaf_count=document.leaf_count,
             embedding_model=document.embedding_model,
             embedding_document_prefix=document.embedding_document_prefix,
+            chunk_size=document.chunk_size,
+            chunk_overlap=document.chunk_overlap,
+            chunker_version=document.chunker_version,
             storage_key=document.storage_key,
             created_at=document.created_at,
             updated_at=document.updated_at,
@@ -81,6 +89,21 @@ class RagRepository(RagRepositoryPort):
         result = await self.session.execute(stmt)
         entity = self._require_found(result.scalar_one_or_none(), document_id)
         return self._entity_to_model(entity, entity.chunks)
+
+    async def get_document_header(
+        self, document_id: UUID, *, lock: bool = False
+    ) -> Document:
+        """Get document by ID, without its chunks."""
+        return self._entity_to_model(await self._load_document(document_id, lock=lock))
+
+    async def list_document_ids(self) -> list[UUID]:
+        """List the ID of every document, the oldest first."""
+        ids = await self.session.scalars(
+            select(RagDocumentEntity.id).order_by(
+                RagDocumentEntity.created_at, RagDocumentEntity.id
+            )
+        )
+        return list(ids)
 
     async def list_documents(
         self, limit: int = 100, offset: int = 0
@@ -116,22 +139,33 @@ class RagRepository(RagRepositoryPort):
 
     async def update_document(self, document: Document) -> Document:
         """Update what indexing changes and return it with the stored timestamp."""
-        entity = await self._lock_document(document.id)
+        entity = await self._load_document(document.id, lock=True)
         entity.title = document.title
+        entity.uri = document.uri
+        entity.mime_type = document.mime_type
+        entity.content_hash = document.content_hash
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
         entity.leaf_count = document.leaf_count
         entity.embedding_model = document.embedding_model
         entity.embedding_document_prefix = document.embedding_document_prefix
+        entity.chunk_size = document.chunk_size
+        entity.chunk_overlap = document.chunk_overlap
+        entity.chunker_version = document.chunker_version
         entity.storage_key = document.storage_key
 
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError as error:
+            # The hash is the only unique value written here: another request took it
+            # after the service looked for it.
+            raise DuplicateDocumentError() from error
         logger.info("Updated document: %s", document.id)
         return document.model_copy(update={"updated_at": entity.updated_at})
 
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document; the foreign key cascade deletes its chunks."""
-        entity = await self._lock_document(document_id)
+        entity = await self._load_document(document_id, lock=True)
         await self.session.delete(entity)
         await self.session.flush()
         logger.info("Deleted document: %s", document_id)
@@ -251,16 +285,19 @@ class RagRepository(RagRepositoryPort):
         )
         await self.add_chunks(document_id, chunks)
 
-    async def _lock_document(self, document_id: UUID) -> RagDocumentEntity:
-        """Read a document and keep other transactions from changing it.
+    async def _load_document(
+        self, document_id: UUID, *, lock: bool
+    ) -> RagDocumentEntity:
+        """Read what is committed now, whatever this session loaded before.
 
-        Writing the same values sends no UPDATE, so only an explicit lock makes two
-        forced uploads replace the chunks one after the other.
+        ``lock`` keeps other transactions from changing the document. Writing the same
+        values sends no UPDATE, so only an explicit lock makes two forced uploads
+        replace the chunks one after the other.
         """
         entity = await self.session.get(
             RagDocumentEntity,
             document_id,
-            with_for_update=True,
+            with_for_update=lock,
             populate_existing=True,
         )
         return self._require_found(entity, document_id)
@@ -327,6 +364,9 @@ class RagRepository(RagRepositoryPort):
             leaf_count=entity.leaf_count,
             embedding_model=entity.embedding_model,
             embedding_document_prefix=entity.embedding_document_prefix,
+            chunk_size=entity.chunk_size,
+            chunk_overlap=entity.chunk_overlap,
+            chunker_version=entity.chunker_version,
             storage_key=entity.storage_key,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
