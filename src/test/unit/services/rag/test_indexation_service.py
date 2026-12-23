@@ -2,10 +2,15 @@
 
 import asyncio
 import hashlib
+import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
+from app.adapters.llm import litellm_embeddings_service
+from app.adapters.llm.litellm_embeddings_service import LiteLLMEmbeddingsClient
 from app.adapters.parsing.extractors import get_extractor
 from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort, ObjectStoragePort, TextChunkerPort
@@ -342,6 +347,71 @@ async def should_replace_by_the_same_content_without_embedding():
     indexing.uow.commit.assert_awaited_once()
 
 
+@pytest.mark.parametrize("title", ["", "Renamed"])
+@pytest.mark.parametrize("stored", [None, b"# Edited"])
+async def should_put_the_original_back_when_the_same_content_is_sent(stored, title):
+    indexing = Indexing()
+    document = with_source(stored_document(**indexing.up_to_date()))
+    indexing.store(document, stored)
+
+    async def commit():
+        # The source is in place, and can still be restored if this fails.
+        indexing.storage.put.assert_awaited_once_with(document.storage_key, CONTENT)
+
+    indexing.uow.commit.side_effect = commit
+
+    result = await indexing.service.replace_document(
+        document.id, CONTENT, filename="gr20.md", title=title
+    )
+
+    assert (result.created, result.document.title) == (False, title or "GR20")
+    indexing.uow.rag.get_document_header.assert_awaited_with(document.id, lock=True)
+    indexing.uow.commit.assert_awaited_once()
+    indexing.embeddings.embed_documents.assert_not_awaited()
+
+
+async def should_not_rewrite_an_intact_original_when_the_same_content_is_sent():
+    indexing = Indexing()
+    document = with_source(stored_document(**indexing.up_to_date()))
+    indexing.store(document)
+
+    await indexing.service.replace_document(document.id, CONTENT, filename="gr20.md")
+
+    indexing.storage.get.assert_awaited_once_with(
+        document.storage_key, max_bytes=indexing.config.MAX_UPLOAD_BYTES
+    )
+    indexing.storage.put.assert_not_awaited()
+    indexing.storage.delete.assert_not_awaited()
+
+
+async def should_undo_the_repair_of_the_original_when_the_commit_fails():
+    indexing = Indexing()
+    document = with_source(stored_document(**indexing.up_to_date()))
+    indexing.store(document, content=None)
+    indexing.uow.commit.side_effect = RuntimeError("Lost")
+
+    with pytest.raises(RuntimeError, match="Lost"):
+        await indexing.service.replace_document(
+            document.id, CONTENT, filename="gr20.md"
+        )
+
+    indexing.storage.delete.assert_awaited_once_with(document.storage_key)
+
+
+async def should_store_the_original_of_a_document_without_source_key():
+    indexing = Indexing()
+    document = stored_document(**indexing.up_to_date())
+    indexing.store(document, content=None)
+
+    result = await indexing.service.replace_document(
+        document.id, CONTENT, filename="gr20.md"
+    )
+
+    key = f"{document.id}/{document.content_hash}/gr20.md"
+    assert result.document.storage_key == key
+    indexing.storage.put.assert_awaited_once_with(key, CONTENT)
+
+
 async def should_rewrite_the_chunk_of_a_renamed_image():
     indexing = Indexing()
     image = b"\x89PNG\r\n\x1a\npixels"
@@ -394,15 +464,18 @@ async def should_keep_the_index_when_the_original_is_missing_or_altered(content,
     indexing.uow.rag.replace_chunks.assert_not_awaited()
 
 
-@pytest.mark.parametrize("error", [EmbeddingUnavailableError, EmbeddingTimeoutError])
-async def should_stop_reindexing_when_the_embedding_service_is_unavailable(error):
+async def should_stop_reindexing_when_the_embedding_service_is_unavailable():
     indexing = Indexing()
     document = with_source(stored_document())
     indexing.store(document)
-    indexing.embeddings.embed_documents.side_effect = [[[1.0]], error(), [[1.0]]]
+    indexing.embeddings.embed_documents.side_effect = [
+        [[1.0]],
+        EmbeddingUnavailableError(),
+        [[1.0]],
+    ]
     indexing.uow.rag.list_document_ids.return_value = [document.id] * 3
 
-    with pytest.raises(error):
+    with pytest.raises(EmbeddingUnavailableError):
         await indexing.service.reindex_stale_documents()
 
     # The first one stays done; the third one is not tried.
@@ -427,27 +500,32 @@ async def should_go_on_after_a_document_that_cannot_be_reindexed():
     ]
 
 
-@pytest.mark.parametrize("error", [EmbeddingError, ConfigurationError])
+@pytest.mark.parametrize(
+    "error", [EmbeddingError, EmbeddingTimeoutError, ConfigurationError]
+)
 async def should_stop_reindexing_when_the_service_refuses_any_text(error):
     indexing = Indexing()
     document = with_source(stored_document())
     indexing.store(document)
     indexing.embeddings.embed_documents.side_effect = error
-    indexing.embeddings.embed_query.side_effect = error
     indexing.uow.rag.list_document_ids.return_value = [document.id] * 2
 
     with pytest.raises(error):
         await indexing.service.reindex_stale_documents()
 
-    indexing.embeddings.embed_documents.assert_awaited_once()
+    # The document, then the short text; the second document is not tried.
+    assert indexing.embeddings.embed_documents.await_count == 2
+    indexing.embeddings.embed_documents.assert_awaited_with(["reindex"])
 
 
-@pytest.mark.parametrize("error", [EmbeddingError, ConfigurationError])
+@pytest.mark.parametrize(
+    "error", [EmbeddingError, EmbeddingTimeoutError, ConfigurationError]
+)
 async def should_go_on_when_the_service_refuses_only_one_document(error):
     indexing = Indexing()
     document = with_source(stored_document())
     indexing.store(document)
-    indexing.embeddings.embed_documents.side_effect = [error(), [[1.0]]]
+    indexing.embeddings.embed_documents.side_effect = [error(), [[1.0]], [[1.0]]]
     indexing.uow.rag.list_document_ids.return_value = [document.id] * 2
 
     outcomes = await indexing.service.reindex_stale_documents()
@@ -457,6 +535,53 @@ async def should_go_on_when_the_service_refuses_only_one_document(error):
         ReindexStatus.REINDEXED,
     ]
     assert outcomes[0].error_code == error.code.name
+
+
+async def should_wait_for_an_overloaded_proxy_before_giving_up_on_reindexing(
+    monkeypatch,
+):
+    # The check for cut texts, the first document, the short text twice, the second one.
+    statuses = [200, 500, 429, 200, 200]
+    waits = []
+
+    def answer(request):
+        inputs = json.loads(request.content)["input"]
+        data = [
+            {"index": i, "embedding": [float(i == j) for j in range(768)]}
+            for i in range(len(inputs))
+        ]
+        return httpx.Response(statuses.pop(0), json={"data": data})
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    proxy = httpx.AsyncClient(
+        base_url="http://proxy.test", transport=httpx.MockTransport(answer)
+    )
+    monkeypatch.setattr(
+        litellm_embeddings_service.httpx, "AsyncClient", lambda **_: proxy
+    )
+    monkeypatch.setattr(
+        litellm_embeddings_service, "asyncio", SimpleNamespace(sleep=sleep)
+    )
+    monkeypatch.setattr(
+        litellm_embeddings_service.settings.rag, "EMBEDDING_BATCH_SIZE", 5
+    )
+    indexing = Indexing()
+    embeddings = LiteLLMEmbeddingsClient()
+    indexing.embeddings.embed_documents.side_effect = embeddings.embed_documents
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.uow.rag.list_document_ids.return_value = [document.id] * 2
+
+    outcomes = await indexing.service.reindex_stale_documents()
+
+    assert [(o.status, o.error_code) for o in outcomes] == [
+        (ReindexStatus.FAILED, "EMBEDDING_ERROR"),
+        (ReindexStatus.REINDEXED, None),
+    ]
+    assert waits == [2.0]
+    assert statuses == []
 
 
 async def should_name_the_stored_original_that_exceeds_the_limit():

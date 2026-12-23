@@ -594,6 +594,24 @@ async def should_keep_the_index_without_the_right_original(
     assert await storage.get(original.storage_key) == CONTENT
 
 
+@pytest.mark.parametrize("stored", [None, b"# Edited by hand"])
+async def should_put_the_original_back_when_replaced_by_the_same_content(
+    repository, source_service, stored
+):
+    service, storage, _ = source_service
+    original = (await upload(service)).document
+    if stored is None:
+        await storage.delete(original.storage_key)
+    else:
+        await storage.put(original.storage_key, stored)
+
+    result = await replace(service, original.id, CONTENT, title="Renamed")
+
+    assert result.created is False
+    assert await storage.get(original.storage_key) == CONTENT
+    assert (await stored_document(repository, original.id)).title == "Renamed"
+
+
 async def should_report_each_document_when_reindexing_all(repository, source_service):
     service, storage, _ = source_service
     documents = {}

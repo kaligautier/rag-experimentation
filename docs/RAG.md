@@ -31,7 +31,8 @@ replaced. If anything fails before the end, the old version stays whole.
 two different files can have the same name. Uploading a correction there leaves the old
 version searchable next to the new one.
 
-A `PUT` of the same content rebuilds the document only if its index is stale.
+A `PUT` of the same content rebuilds the document only if its index is stale. It also puts
+the original file back when the stored one is missing or altered.
 
 ## Changing the settings
 
@@ -42,9 +43,10 @@ cut, so only the embedding settings count.
 
 - `POST /rag/reindex` rebuilds the stale documents one by one from their originals, and
   answers `reindexed`, `up_to_date` or `failed` for each, with the `error_code` and the
-  message of a failure. A failed document keeps its old index. When the embedding service
-  is unavailable, or refuses even a short text, the request stops with its error; send it
-  again to do the rest.
+  message of a failure. A failed document, such as one too slow to embed, keeps its old
+  index. The request stops with an error only when the embedding service is unavailable,
+  cuts long texts, or refuses or does not answer in time even a short text; send it again
+  to do the rest.
 - `POST /rag/documents/{id}/reindex` rebuilds one document, stale or not.
 
 Restart the API after changing a setting, then reindex. Meanwhile, documents cut with

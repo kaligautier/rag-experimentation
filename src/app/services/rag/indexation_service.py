@@ -186,8 +186,9 @@ class IndexationService:
         """Rebuild the stale documents one by one, each in its own transaction.
 
         A document that fails keeps its index and does not stop the others. An
-        unavailable embedding service does: every document would fail. Those already
-        done stay done, and the next call skips them.
+        unavailable embedding service does, or one that fails even for a short text:
+        every document would fail. Those already done stay done, and the next call
+        skips them.
         """
         await self._uow.require_embedding_schema()
         outcomes = []
@@ -200,10 +201,12 @@ class IndexationService:
                 if is_stale(self._config, document):
                     await self._reindex(document)
                     outcome.status = ReindexStatus.REINDEXED
-            except (EmbeddingUnavailableError, EmbeddingTimeoutError):
+            except EmbeddingUnavailableError:
                 raise
             except AppError as error:
-                if isinstance(error, (EmbeddingError, ConfigurationError)):
+                if isinstance(
+                    error, (EmbeddingError, EmbeddingTimeoutError, ConfigurationError)
+                ):
                     await self._require_embedding_service()
                 logger.warning("Document %s was not reindexed: %s", document_id, error)
                 outcome.status = ReindexStatus.FAILED
@@ -231,27 +234,36 @@ class IndexationService:
     async def _refresh(
         self, current: Document, content: bytes, title: str, filename: str
     ) -> IndexationResult:
-        """Handle a replacement by the same content: rebuild only what is stale."""
+        """Handle a replacement by the same content: rebuild only what is stale.
+
+        A stored original that is missing or altered is put back.
+        """
         # The title of an image or a voice note is the text of its chunk.
         renamed = title != current.title
-        if is_stale(self._config, current) or (renamed and is_media_document(current)):
+        if (
+            is_stale(self._config, current)
+            or current.storage_key is None
+            or (renamed and is_media_document(current))
+        ):
             return await self._rebuild(current, content, title, filename)
+        current = await self._lock_unchanged(current)
         if renamed:
-            locked = await self._lock_unchanged(current)
             current = await self._uow.rag.update_document(
-                locked.model_copy(update={"title": title})
+                current.model_copy(update={"title": title})
             )
+        async with self._changing_source(stored_source_key(current), content):
             await self._uow.commit()
         return _unchanged(current)
 
     async def _require_embedding_service(self) -> None:
         """Raise the error of the embedding service when it fails for any text.
 
-        The proxy answers the same status when the model behind it is down as when one
-        text is too long: only a short text tells them apart.
+        The proxy fails in the same way when the model behind it is down as when one
+        text is too long: only a short text tells them apart. It is sent as a chunk, not
+        as a question, to wait like the chunks for an overloaded proxy.
         """
         await self._uow.rollback()
-        await self._embeddings.embed_query("reindex")
+        await self._embeddings.embed_documents(["reindex"])
 
     async def _reindex(self, document: Document) -> IndexationResult:
         """Rebuild a document from its original, after checking that it is intact."""
