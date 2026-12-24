@@ -1,10 +1,11 @@
 """Retrievers compared by the retrieval suite, each returning ranked sections.
 
-``dense`` goes through the ``search_documents`` tool, the same contract the agent
-uses, so any change behind the tool (another index, a reranker, a new chunker)
-is evaluated without touching this file. ``random``, ``bm25`` and ``hybrid`` are
-reference columns computed here on the evaluation corpus: a floor to beat, a
-lexical family, and a reciprocal rank fusion of both families.
+``dense`` calls the search service behind the agent's ``search_documents`` tool, on
+text passages only as the tool does, so any change behind that service (another
+index, a reranker, a new chunker) is evaluated without touching this file.
+``random``, ``bm25`` and ``hybrid`` are reference columns computed here on the
+evaluation corpus: a floor to beat, a lexical family, and a reciprocal rank fusion
+of both families.
 """
 
 import hashlib
@@ -16,7 +17,8 @@ from collections import Counter
 from dataclasses import dataclass
 
 from app.adapters.parsing.chunker import get_chunker
-from app.components.tools.custom.search_documents import search_documents
+from app.dependencies import open_interrogation_service
+from app.services.rag.models import MediaType, SearchParameters
 from eval.lifecycle import release_loop_resources
 from eval.offline.manifest import CORPUS_FILES
 from eval.sections import (
@@ -111,26 +113,26 @@ async def bm25_sections(query: str, top_k: int) -> list[Section]:
 
 
 async def dense_sections(query: str, top_k: int, hierarchical: bool) -> list[Section]:
-    """Call the agent's search tool and read only its public result fields."""
+    """Search like the agent's tool, with the promotion of parents as an option."""
+    parameters = SearchParameters(
+        query=query,
+        top_k=top_k,
+        similarity_threshold=0.0,
+        media_type=MediaType.TEXT,
+        hierarchical=hierarchical,
+    )
     try:
-        result = await search_documents(
-            query=query,
-            top_k=top_k,
-            similarity_threshold=0.0,
-            hierarchical=hierarchical,
-        )
+        async with open_interrogation_service() as service:
+            hits = await service.search(parameters)
     finally:
         await release_loop_resources()
-    if result.get("status") != "success":
-        raise RuntimeError(f"search_documents failed: {result.get('error_code')}")
-    sections = []
-    for hit in result["results"]:
-        metadata = hit.get("metadata")
-        labels = covered_section_labels(
-            hit["content"], metadata if isinstance(metadata, dict) else {}
+    return [
+        Section(
+            tuple(covered_section_labels(hit.chunk_content, hit.metadata.model_dump())),
+            hit.chunk_content,
         )
-        sections.append(Section(tuple(labels), hit["content"]))
-    return sections
+        for hit in hits
+    ]
 
 
 def reciprocal_rank_fusion(rankings: list[list[Section]], top_k: int) -> list[Section]:

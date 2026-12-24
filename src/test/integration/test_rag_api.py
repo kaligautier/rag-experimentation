@@ -187,7 +187,7 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     assert every.json()["result_count"] == 3
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")
-    assert [hit["document_title"] for hit in agent["results"]] == ["My text"]
+    assert [hit["document"] for hit in agent["results"]] == ["My text"]
 
 
 async def should_refuse_a_file_that_is_not_what_its_extension_says(
@@ -423,9 +423,9 @@ async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
     result = await search_tool("return policy", top_k=2)
 
     assert result["status"] == "success"
-    assert [hit["chunk_id"] for hit in result["results"]] == [
-        str(searchable_chunks["aligned"].id),
-        str(searchable_chunks["close"].id),
+    assert [hit["content"] for hit in result["results"]] == [
+        searchable_chunks["aligned"].content,
+        searchable_chunks["close"].content,
     ]
     assert stats["checkouts"] > previous_checkouts
     assert stats["active"] == 0

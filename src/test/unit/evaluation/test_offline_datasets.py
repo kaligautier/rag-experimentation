@@ -1,13 +1,24 @@
 """Validate offline RAG datasets, section labels and retrieval, with no model call."""
 
 import re
+from contextlib import asynccontextmanager
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 import yaml
+
+from app.adapters.parsing.chunker import HierarchicalChunker
+from app.models.rag import AgentPassage
+from app.services.rag.models import (
+    ChunkMetadata,
+    MediaType,
+    SearchHit,
+    SearchParameters,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 DATASETS = ROOT / "eval" / "offline" / "datasets"
@@ -164,6 +175,90 @@ def should_label_sections_from_heading_paths(modules):
     assert modules.sections.covered_section_labels("plain", {}) == []
 
 
+# Titles that hold a separator, a repeated title, a heading in a code block, and a
+# text before the first heading.
+AWKWARD_MARKDOWN = """Préambule sans titre.
+
+```sh
+# commentaire
+```
+
+# / Aller/Retour > Nord
+
+Introduction.
+
+## Eau / Vivres
+
+### Eau > Sources
+
+- 3 litres
+
+#### Détail
+
+- x
+
+### Eau / Vivres
+
+- y
+
+## Carte
+
+| a | b |
+"""
+
+# Without any heading, some parts of the split text start with a "# Step" comment.
+HEADINGLESS_MARKDOWN = "Notes sans titre.\n\n```sh\n{}\n```".format(
+    "\n\n\n".join(f"# Step {n}\n" + "run-step --verbose. " * 3 for n in range(40))
+)
+
+
+@pytest.mark.parametrize("chunk_size", [300, 40])
+async def should_label_the_agent_passages_like_the_stored_chunks(modules, chunk_size):
+    texts = [path.read_text(encoding="utf-8") for path in modules.manifest.CORPUS_FILES]
+    assert len(texts) == 5
+    chunker = HierarchicalChunker(chunk_size=chunk_size, chunk_overlap=10)
+    leaves = parents = misleading = 0
+    for text in [*texts, AWKWARD_MARKDOWN, HEADINGLESS_MARKDOWN]:
+        for chunk in await chunker.split(text):
+            passage = AgentPassage.of(
+                SearchHit(
+                    document_id=UUID(int=1),
+                    chunk_id=chunk.id,
+                    chunk_content=chunk.content,
+                    similarity_score=0.5,
+                    document_title="Title",
+                    chunk_index=0,
+                    metadata=chunk.metadata,
+                )
+            )
+            assert modules.sections.passage_section_labels(
+                passage.content, passage.section
+            ) == modules.sections.covered_section_labels(
+                chunk.content, chunk.metadata.model_dump()
+            )
+            leaves += chunk.is_leaf
+            parents += not chunk.is_leaf
+            misleading += passage.section is None and chunk.content.startswith("#")
+    # The texts must keep covering each of the three cases.
+    assert leaves > 0
+    assert parents > 0
+    assert misleading > 0
+
+
+@pytest.mark.parametrize(
+    ("content", "section", "label"),
+    [
+        ("### Secrets\n\nText.", "/Guide/CI/CD/Secrets", "[Guide > CI > CD > Secrets]"),
+        # The heading of the passage tells where its own title starts.
+        ("## CI/CD\n\nText.", "/Guide/CI/CD", "[Guide > CI/CD]"),
+        ("## 23/12/2026\n\nText.", "/Notes/23/12/2026", "[Notes > 23/12/2026]"),
+    ],
+)
+def should_label_the_agent_sections_as_heading_paths(modules, content, section, label):
+    assert modules.sections.passage_section_labels(content, section) == [label]
+    assert modules.sections.passage_for_judge(content, section) == f"{label}\n{content}"
+
+
 async def should_draw_a_reproducible_random_baseline(modules, corpus_labels):
     first = await modules.retrievers.random_sections("Question", 5)
     assert first == await modules.retrievers.random_sections("Question", 5)
@@ -214,31 +309,54 @@ def should_reject_invalid_retrieval_config(modules, config):
     assert result["error"].startswith("Retrieval failed (ValueError")
 
 
-def should_print_rank_labels_and_passages_from_the_search_tool(modules, monkeypatch):
-    hits = [
-        {
-            "content": "### Altitude\n- 2 706 m",
-            "metadata": {
-                "header_path": "/GR20/Caractéristiques/",
-                "section_title": "Altitude",
-                "header_level": 3,
-            },
-        },
-        {
-            "content": "## Statistiques\n| a | b |",
-            "metadata": {
-                "header_path": "/GR20/",
-                "section_title": "Statistiques",
-                "header_level": 2,
-            },
-        },
-    ]
-    search = AsyncMock(
-        return_value={"status": "success", "result_count": 2, "results": hits}
-    )
+@pytest.fixture
+def search(modules, monkeypatch):
+    """Stand for the search service, and for the clients closed after it."""
+    service = AsyncMock()
+
+    @asynccontextmanager
+    async def open_service():
+        yield service
+
+    monkeypatch.setattr(modules.retrievers, "open_interrogation_service", open_service)
     release = AsyncMock()
-    monkeypatch.setattr(modules.retrievers, "search_documents", search)
     monkeypatch.setattr(modules.retrievers, "release_loop_resources", release)
+    yield service.search
+    release.assert_awaited_once()
+
+
+def should_print_rank_labels_and_passages_from_the_search_service(modules, search):
+    search.return_value = [
+        SearchHit(
+            document_id=UUID(int=1),
+            chunk_id=UUID(int=index),
+            chunk_content=content,
+            similarity_score=0.5,
+            document_title="GR20",
+            chunk_index=index,
+            metadata=metadata,
+        )
+        for index, (content, metadata) in enumerate(
+            [
+                (
+                    "### Altitude\n- 2 706 m",
+                    ChunkMetadata(
+                        header_path="/GR20/Caractéristiques/",
+                        section_title="Altitude",
+                        header_level=3,
+                    ),
+                ),
+                (
+                    "## Statistiques\n| a | b |",
+                    ChunkMetadata(
+                        header_path="/GR20/",
+                        section_title="Statistiques",
+                        header_level=2,
+                    ),
+                ),
+            ]
+        )
+    ]
     result = modules.retrieve.call_api(
         "Question", {"config": {"top_k": 2, "hierarchical": True}}, {}
     )
@@ -247,14 +365,17 @@ def should_print_rank_labels_and_passages_from_the_search_tool(modules, monkeypa
         "#2\n[GR20 > Statistiques]\n## Statistiques\n| a | b |"
     )
     search.assert_awaited_once_with(
-        query="Question", top_k=2, similarity_threshold=0.0, hierarchical=True
+        SearchParameters(
+            query="Question",
+            top_k=2,
+            similarity_threshold=0.0,
+            media_type=MediaType.TEXT,
+            hierarchical=True,
+        )
     )
-    release.assert_awaited_once()
 
 
-def should_report_a_failed_search_as_a_provider_error(modules, monkeypatch):
-    search = AsyncMock(return_value={"status": "error", "error_code": 3002})
-    monkeypatch.setattr(modules.retrievers, "search_documents", search)
-    monkeypatch.setattr(modules.retrievers, "release_loop_resources", AsyncMock())
+def should_report_a_failed_search_as_a_provider_error(modules, search):
+    search.side_effect = RuntimeError("synthetic failure")
     result = modules.retrieve.call_api("Question", {}, {})
     assert result["error"].startswith("Retrieval failed (RuntimeError")
