@@ -94,7 +94,6 @@ and one fictional trail.
 ```sh
 just eval-check        # Validate the Promptfoo configurations, no model calls
 just eval-index        # Recreate rag_eval and index the corpus (EmbeddingGemma 2)
-just eval-api          # The API on rag_eval, port 8001, for the suites
 just eval              # Generation, abstention and retrieval suites (billable)
 just eval-view         # Local results UI on port 15500
 ```

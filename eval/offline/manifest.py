@@ -16,3 +16,8 @@ CORPUS_FILES = (
     # Fictional trail: answers cannot come from the model's memory.
     CORPUS_DIRECTORY / "orvane.md",
 )
+
+
+def corpus_uri(path: Path) -> str:
+    """URI a corpus file is indexed under; it names the corpus version."""
+    return f"eval-corpus/{CORPUS_VERSION}/{path.name}"

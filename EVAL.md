@@ -29,8 +29,8 @@ confidence intervals, judge caveats and commands.
 over HTTP (`POST /run`, one ADK session per case) and returns its answer alongside
 the passages of the `search_documents` calls found in the returned events. The
 context assertions grade the passages retrieved during that run; the tool calls are
-replayed as spans for Promptfoo's trace and trajectory assertions. `just eval-api`
-serves the API on the evaluation database.
+replayed as spans for Promptfoo's trace and trajectory assertions. Each suite starts
+this API on the evaluation database, and stops it at the end.
 
 Live runs call models and can incur costs; CI does not run them. The ADK
 reference-answer evaluation is documented in its [overview](eval/rag/correctness/OVERVIEW.md).

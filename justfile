@@ -88,13 +88,16 @@ run:
         $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
         adk-agent-template:latest local
 
-# Every suite calls the RAG models and the judge behind LiteLLM, through the API's
-# HTTP endpoints: run `just eval-index`, then `just eval-api` in another terminal.
+# Every suite calls the RAG models and the judge behind LiteLLM, through the HTTP
+# endpoints of an API that it starts on this checkout, port RAG_EVAL_API_PORT (8001),
+# and stops at the end: run `just eval-index` once before.
 # Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus
 [group('eval')]
 eval:
     #!/usr/bin/env bash
     set -uo pipefail
+    # Without it, Ctrl-C ends one suite and the loop starts the next one.
+    trap 'exit 130' INT
     status=0
     for suite in generation abstention retrieval; do
         just _eval-suite "$suite" || status=$?
@@ -135,7 +138,7 @@ eval-index: _check-uv
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
     PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
 
-# Serve the API on the rag_eval database for the suites (POST /run, POST /rag/search)
+# Serve the API on the rag_eval database, as each suite does for itself. To debug a suite, run it in another terminal and give the suite RAG_EVAL_API_URL=http://127.0.0.1:8001
 [group('eval')]
 eval-api port="8001": _check-uv
     #!/usr/bin/env bash
@@ -148,6 +151,8 @@ eval-api port="8001": _check-uv
     # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
     export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
     export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
+    # Sessions stay in memory: a campaign leaves nothing in the .adk/ of `just api`.
+    export ADK_DISABLE_LOCAL_STORAGE=1
     cd src && uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port {{ port }}
 
 # Validate every Promptfoo configuration without calling a model
@@ -176,8 +181,6 @@ _promptfoo +args: _check-uv
     export PROMPTFOO_DISABLE_VAR_EXPANSION=true
     export PROMPTFOO_PYTHON="$PWD/.venv/bin/python"
     export PYTHONPATH="$PWD/src:$PWD"
-    # Suites call the API that `just eval-api` serves on the rag_eval database.
-    export RAG_EVAL_API_URL="${RAG_EVAL_API_URL:-http://127.0.0.1:8001}"
     # The judge goes through the LiteLLM proxy of LITELLM_API_BASE under these aliases,
     # with its own key (PROMPTFOO_GRADER_API_KEY, e.g. a budget-capped team key); the API
     # under test keeps LITELLM_API_KEY. Without a judge key, the judge falls back to
@@ -189,13 +192,60 @@ _promptfoo +args: _check-uv
     uv run --project "$PWD" --frozen npx --yes promptfoo@0.128.0 "$@"
 
 [positional-arguments]
-_eval-suite suite *args:
+_eval-suite suite *args: _check-uv
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ source_directory() }}
     case "{{ suite }}" in generation|abstention|retrieval) ;; *) exit 2 ;; esac
-    api="${RAG_EVAL_API_URL:-http://127.0.0.1:8001}"
-    curl -fsS -o /dev/null "$api/health" || { echo "No API at $api: run just eval-api" >&2; exit 1; }
+    if [ -n "${RAG_EVAL_API_URL:-}" ]; then
+        for name in RAG_EVAL_TOP_K RAG_EVAL_SIMILARITY_THRESHOLD RAG_EVAL_DB_URL; do
+            if [ -n "${!name:-}" ]; then
+                echo "$name acts only on an API that the suite starts: give it to the server at $RAG_EVAL_API_URL instead, and run the suite with $name= if .env sets it" >&2
+                exit 1
+            fi
+        done
+    else
+        port="${RAG_EVAL_API_PORT:-8001}"
+        export RAG_EVAL_API_URL="http://127.0.0.1:$port"
+        if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            echo "Port $port is taken: stop its server, choose another port with RAG_EVAL_API_PORT, or set RAG_EVAL_API_URL=$RAG_EVAL_API_URL to evaluate that server on purpose" >&2
+            exit 1
+        fi
+        mkdir -p eval/.promptfoo
+        log="eval/.promptfoo/api-{{ suite }}.log"
+        stop_api() {
+            status=$?
+            trap '' INT TERM HUP
+            kill -TERM -- "-$server" 2>/dev/null || true
+            # A run cut short can hold the server open: 10 s, then kill it.
+            for _ in {1..100}; do
+                kill -0 -- "-$server" 2>/dev/null || exit "$status"
+                sleep 0.1
+            done
+            kill -KILL -- "-$server" 2>/dev/null || true
+            exit "$status"
+        }
+        # `set -m` gives the server its own process group: Ctrl-C does not reach it
+        # before promptfoo has stopped, and stop_api ends just, uv and uvicorn at once.
+        # The title of /docs is APP_NAME: no other server can be mistaken for this one.
+        # /health is answered by ADK, without any name.
+        app="rag-eval-$$"
+        set -m
+        APP_NAME="$app" just eval-api "$port" </dev/null >"$log" 2>&1 &
+        server=$!
+        set +m
+        trap stop_api EXIT
+        deadline=$((SECONDS + 60))
+        until [[ "$(curl -fs --max-time 2 --noproxy 127.0.0.1 "$RAG_EVAL_API_URL/docs")" == *"<title>$app - "* ]]; do
+            if ! kill -0 "$server" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
+                cat "$log" >&2
+                echo "The evaluation API did not start: its log is above and in $log. If rag_eval is missing or out of date, run just eval-index" >&2
+                exit 1
+            fi
+            sleep 0.5
+        done
+    fi
+    PYTHONPATH="$PWD" uv run --frozen python -m eval.offline.check_corpus "$RAG_EVAL_API_URL"
     # Delete only this campaign's generated report, so stale results cannot mask failure.
     rm -f "eval/.promptfoo/results/{{ suite }}.json"
     just _promptfoo eval -c eval/offline/{{ suite }}/promptfooconfig.yaml --no-cache --max-concurrency 1 -o "eval/.promptfoo/results/{{ suite }}.json" "${@:2}"

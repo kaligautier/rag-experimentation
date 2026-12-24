@@ -1,7 +1,7 @@
 """Promptfoo provider that runs retrieval alone and prints what it retrieved.
 
 Modes (see ``retrievers.py``): ``dense`` calls the running API's
-``POST /rag/search`` (``just eval-api``), so this suite is not a PR check;
+``POST /rag/search``, so this suite is not a PR check;
 ``random``, ``bm25`` and ``hybrid`` are reference columns.
 
 The output is one block per rank: a ``#rank`` line, one line per bracketed label
