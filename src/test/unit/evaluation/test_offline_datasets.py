@@ -287,3 +287,20 @@ def should_report_a_failed_search_as_a_provider_error(modules, monkeypatch):
     )
     result = modules.retrieve.call_api("Question", {}, {})
     assert result == {"error": "API returned HTTP 503"}
+
+
+def should_search_the_local_api_without_a_proxy(modules, monkeypatch):
+    url = "http://127.0.0.1:8001"
+    monkeypatch.setenv("RAG_EVAL_API_URL", url)
+    _search_api(
+        monkeypatch, modules.retrievers, lambda request: httpx.Response(503, json={})
+    )
+    client, mounts = modules.retrievers.httpx.AsyncClient, []
+
+    def recorded(**kwargs):
+        mounts.append(kwargs.get("mounts"))
+        return client(**kwargs)
+
+    monkeypatch.setattr(modules.retrievers.httpx, "AsyncClient", recorded)
+    modules.retrieve.call_api("Question", {}, {})
+    assert mounts == [{url: None}]

@@ -6,7 +6,8 @@ carry the answer, the agent's ``search_documents`` calls with their passages, an
 token usage. The search calls are replayed as OpenTelemetry tool spans under the
 case's trace, so Promptfoo's trajectory assertions see what the agent did.
 
-The API must run on the evaluation database: ``just eval-api``.
+The API must run on the evaluation database: each suite starts its own, unless
+``RAG_EVAL_API_URL`` names one that is already running.
 """
 
 import json
@@ -15,6 +16,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterator
+from uuid import uuid4
 
 import httpx
 from opentelemetry import context as otel_context
@@ -25,6 +27,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
+from eval.proxies import direct_mounts
 from eval.sections import chunk_section_parts, covered_section_labels, section_label
 
 APP_NAME = "root"
@@ -127,12 +130,23 @@ def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Iterator[None
         provider.force_flush()
 
 
+def _client(options: dict[str, Any]) -> httpx.Client:
+    url = _api_url(options)
+    return httpx.Client(
+        base_url=url, timeout=_timeout(options), mounts=direct_mounts(url)
+    )
+
+
 def _session_id(context: dict[str, Any]) -> str:
+    """Unique for each call, because ADK opens a session ID only once.
+
+    ``--retry-errors`` and ``--resume`` run a case again with the same context.
+    """
     evaluation_id = context.get("evaluationId", "local-eval")
     test_case_id = context.get("testCaseId", "default-test")
     repeat_index = context.get("repeatIndex")
     suffix = "" if repeat_index is None else f"-repeat-{repeat_index}"
-    return f"rag-{evaluation_id}-{test_case_id}{suffix}"
+    return f"rag-{evaluation_id}-{test_case_id}{suffix}-{uuid4().hex[:8]}"
 
 
 def _final_text(events: list[dict]) -> str:
@@ -261,7 +275,11 @@ def _replay_tool_spans(calls: list[dict]) -> None:
                 }
             )
             response = call["response"]
-            if isinstance(response, dict) and response.get("status") == "error":
+            # The application's tools answer a status; ADK answers an ``error`` alone
+            # for a call it refuses (unknown tool, missing argument).
+            if isinstance(response, dict) and (
+                response.get("error") or response.get("status") == "error"
+            ):
                 span.set_status(trace.StatusCode.ERROR)
 
 
@@ -271,9 +289,7 @@ def _recorded_error(options: dict[str, Any], session_path: str) -> str | None:
     A new client, because the server closes the connection that served the 500.
     """
     try:
-        with httpx.Client(
-            base_url=_api_url(options), timeout=_timeout(options)
-        ) as client:
+        with _client(options) as client:
             response = client.get(session_path)
         response.raise_for_status()
         events = response.json().get("events") or []
@@ -289,7 +305,7 @@ def _ask_agent(prompt: str, options: dict[str, Any], session_id: str) -> list[di
     sessions = f"/apps/{APP_NAME}/users/{user_id}/sessions"
     # One client per case: after a failed run the server may drop a kept-alive
     # connection, which would fail the next case.
-    with httpx.Client(base_url=_api_url(options), timeout=_timeout(options)) as client:
+    with _client(options) as client:
         client.post(sessions, json={"session_id": session_id}).raise_for_status()
         response = client.post(
             "/run",

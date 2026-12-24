@@ -20,6 +20,7 @@ import httpx
 
 from app.adapters.parsing.chunker import get_chunker
 from eval.offline.manifest import CORPUS_FILES
+from eval.proxies import direct_mounts
 from eval.sections import (
     SEPARATOR,
     chunk_section_parts,
@@ -115,9 +116,9 @@ async def bm25_sections(query: str, top_k: int) -> list[Section]:
 
 async def dense_sections(query: str, top_k: int, hierarchical: bool) -> list[Section]:
     """Ask the API's search endpoint and read only its public result fields."""
-    api_url = os.environ.get("RAG_EVAL_API_URL") or DEFAULT_API_URL
+    api_url = (os.environ.get("RAG_EVAL_API_URL") or DEFAULT_API_URL).rstrip("/")
     async with httpx.AsyncClient(
-        base_url=api_url.rstrip("/"), timeout=SEARCH_TIMEOUT_SECONDS
+        base_url=api_url, timeout=SEARCH_TIMEOUT_SECONDS, mounts=direct_mounts(api_url)
     ) as client:
         response = await client.post(
             "/rag/search",

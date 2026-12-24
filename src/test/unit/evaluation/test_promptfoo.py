@@ -1,6 +1,7 @@
 """Check the HTTP agent provider: events read, passages kept, spans replayed."""
 
 import json
+import re
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,9 +165,10 @@ def should_send_the_question_to_run_in_a_new_session(provider, monkeypatch):
     }
     session, run = requests
     assert str(session.url) == "http://api.test/apps/root/users/promptfoo-user/sessions"
-    assert json.loads(session.content) == {"session_id": "rag-eval-1-case-1"}
+    session_id = json.loads(session.content)["session_id"]
+    assert re.fullmatch(r"rag-eval-1-case-1-[0-9a-f]{8}", session_id)
     body = json.loads(run.content)
-    assert body["session_id"] == "rag-eval-1-case-1"
+    assert body["session_id"] == session_id
     assert body["new_message"] == {"role": "user", "parts": [{"text": "Question"}]}
     assert "REFERENCE_ONLY" not in str(body)
 
@@ -186,9 +188,40 @@ def should_replay_each_tool_call_as_a_span_under_the_case(provider, monkeypatch)
     }
 
 
-def should_open_one_session_per_repeat(provider):
+def should_mark_a_tool_call_refused_by_adk_as_a_failed_span(provider, monkeypatch):
+    refused = {"error": "Invoking `search_documents()` failed"}
+    response = search_response()
+    part = response["content"]["parts"][0]["functionResponse"]
+    part["response"] = refused
+    api(
+        monkeypatch,
+        provider,
+        lambda request: httpx.Response(200, json=[search_call(), response, answer()]),
+    )
+
+    provider.call_api("Question", {}, {})
+
+    tool = provider.spans.get_finished_spans()[0]
+    assert tool.name == "execute_tool search_documents"
+    assert tool.status.status_code is provider.trace.StatusCode.ERROR
+
+
+@pytest.mark.parametrize("response", [{"result": 4}, {"result": 4, "error": None}, 4])
+def should_not_mark_a_completed_tool_call_as_failed(provider, response):
+    provider._ensure_tracer_provider("http://one")
+    provider._replay_tool_spans(
+        [{"id": "c", "name": "calculate", "args": {}, "response": response}]
+    )
+    (tool,) = provider.spans.get_finished_spans()
+    assert tool.status.status_code is provider.trace.StatusCode.UNSET
+
+
+def should_open_a_new_session_for_each_call_of_a_case(provider):
     context = {"evaluationId": "e", "testCaseId": "t", "repeatIndex": 2}
-    assert provider._session_id(context) == "rag-e-t-repeat-2"
+    first, retry = provider._session_id(context), provider._session_id(context)
+    assert re.fullmatch(r"rag-e-t-repeat-2-[0-9a-f]{8}", first)
+    # `--retry-errors` and `--resume` send the same context again.
+    assert first != retry
 
 
 def should_require_a_search_only_when_configured(provider):
@@ -248,7 +281,7 @@ def should_report_the_cause_the_session_recorded_for_a_failed_run(
     provider, monkeypatch
 ):
     session = {"events": [answer(), {"errorCode": "ContextWindowExceededError"}]}
-    api(
+    requests = api(
         monkeypatch,
         provider,
         lambda request: httpx.Response(500, json={"error_code": "GENERIC_ERROR"}),
@@ -257,6 +290,26 @@ def should_report_the_cause_the_session_recorded_for_a_failed_run(
     assert provider.call_api("Question", {}, {}) == {
         "error": "API returned HTTP 500 (ContextWindowExceededError)"
     }
+    opened, _, lookup = requests
+    session_id = json.loads(opened.content)["session_id"]
+    assert lookup.url.path == f"{opened.url.path}/{session_id}"
+
+
+def should_reach_the_local_api_without_a_proxy(provider, monkeypatch):
+    api(monkeypatch, provider, lambda request: httpx.Response(500))
+    client, mounts = provider.httpx.Client, []
+
+    def recorded(**kwargs):
+        mounts.append(kwargs.get("mounts"))
+        return client(**kwargs)
+
+    monkeypatch.setattr(provider.httpx, "Client", recorded)
+    url = "http://127.0.0.1:8001"
+
+    provider.call_api("Question", {"config": {"api_url": url}}, {})
+
+    # The run, then the lookup of its error.
+    assert mounts == [{url: None}, {url: None}]
 
 
 def should_report_why_a_successful_run_gave_no_answer(provider, monkeypatch):
