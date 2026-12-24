@@ -47,7 +47,7 @@ class RagRepositoryPort(ABC):
 
     @abstractmethod
     async def add_chunks(self, document_id: UUID, chunks: Sequence[Chunk]) -> None:
-        """Add chunks to a document."""
+        """Add chunks to a document, each parent before its children."""
 
     @abstractmethod
     async def replace_chunks(self, document_id: UUID, chunks: Sequence[Chunk]) -> None:

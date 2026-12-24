@@ -11,16 +11,14 @@ import httpx
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-PASSAGE = {
-    "document_id": "doc",
-    "chunk_id": "leaf",
-    "content": "## Caractéristiques\n\n### Altitude\n- 2 706 m",
-    "metadata": {
-        "header_path": "/GR20/",
-        "section_title": "Caractéristiques",
-        "header_level": 2,
-    },
-}
+from app.models.rag import AgentPassage
+
+# As the agent's tool writes it: a renamed field must fail these tests.
+PASSAGE = AgentPassage(
+    document="GR20",
+    section="/GR20/Caractéristiques",
+    content="## Caractéristiques\n\n### Altitude\n- 2 706 m",
+).model_dump(mode="json", exclude_none=True)
 
 
 @pytest.fixture
@@ -57,7 +55,7 @@ def search_call(call_id="call_1", query="Query"):
                 },
             ],
         },
-        "author": "template_agent",
+        "author": "rag_agent",
         "usageMetadata": {
             "promptTokenCount": 100,
             "candidatesTokenCount": 20,
@@ -89,7 +87,7 @@ def search_response(
                 }
             ],
         },
-        "author": "template_agent",
+        "author": "rag_agent",
     }
 
 
@@ -99,7 +97,7 @@ def answer(text="Answer"):
             "role": "model",
             "parts": [{"text": "thinking", "thought": True}, {"text": text}],
         },
-        "author": "template_agent",
+        "author": "rag_agent",
         "usageMetadata": {"promptTokenCount": 200, "totalTokenCount": 230},
     }
 
@@ -244,6 +242,14 @@ def should_accept_a_completed_empty_search(provider):
     assert provider._capture_documents(calls)["documents"] == []
 
 
+def should_keep_a_passage_without_a_section(provider):
+    passage = {"document": "Notes", "content": "Text."}
+    calls = provider._tool_calls([search_call(), search_response(results=[passage])])
+    captured = provider._capture_documents(calls)
+    assert captured["documents"] == ["Text."]
+    assert captured["sections"] == []
+
+
 def should_ignore_tool_calls_other_than_search(provider):
     calls = [{"id": "c", "name": "calculate", "args": {}, "response": {"result": 4}}]
     assert provider._capture_documents(calls, require_search=False)["searches"] == []
@@ -269,7 +275,11 @@ def should_reject_a_tool_call_without_exactly_one_response(provider, events):
         ([search_call(query=" "), search_response()], "Missing search query"),
         ([search_call(), search_response(result_count=9)], "Incomplete"),
         (
-            [search_call(), search_response(results=[{"content": "no ids"}])],
+            [search_call(), search_response(results=[{"content": "no document"}])],
+            "Invalid passage",
+        ),
+        (
+            [search_call(), search_response(results=[{**PASSAGE, "content": " "}])],
             "Invalid passage",
         ),
     ],

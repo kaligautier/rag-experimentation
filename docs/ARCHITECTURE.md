@@ -2,26 +2,22 @@
 
 ## Overview
 
-This template follows hexagonal architecture with clear layer separation and ADK framework conventions.
+The RAG follows a hexagonal architecture: its services depend on ports, and adapters
+provide the database, the models and the storage. Google ADK runs the agent.
 
 ## Layer Structure
 
 ```
-┌─────────────────────────────────────┐
-│  Presentation (main.py, routes/)    │  HTTP interface
-└─────────────────────────────────────┘
-             ↓
-┌─────────────────────────────────────┐
-│  Application (services/)             │  Business logic
-└─────────────────────────────────────┘
-             ↓
-┌─────────────────────────────────────┐
-│  Domain (components/agents/)         │  Agent definitions
-└─────────────────────────────────────┘
-             ↓
-┌─────────────────────────────────────┐
-│  Infrastructure (config/, utils/)    │  Configuration, logging
-└─────────────────────────────────────┘
+main.py, application.py          FastAPI app and error handlers
+routes/, components/             HTTP routes; ADK agent, tools and callbacks
+        │
+        ▼
+dependencies.py                  gives the services their adapters
+        │
+        ▼
+services/ ──> ports/ <── adapters/     logic; what it needs; what provides it
+
+config/, utils/                  settings, errors, logging: used by every layer
 ```
 
 ## Key Decisions
@@ -31,7 +27,7 @@ This template follows hexagonal architecture with clear layer separation and ADK
 ```
 components/
 ├── agents/      # ADK auto-detects subfolders
-├── tools/       # Custom Python + MCP servers
+├── tools/       # Python tools of the agent
 └── callbacks/   # Lifecycle hooks
 ```
 
@@ -50,7 +46,7 @@ Business logic lives in `services/`, ADK adapters in `tools/`.
 
 Environment-driven configuration with type safety and validation.
 
-**Why:** Type safety, automatic .env loading, clear defaults.
+**Why:** A wrong setting stops the start-up and is named, without showing its value.
 
 ### 4. Jinja2 Instructions
 
@@ -72,8 +68,8 @@ class AppError(Exception):
 
 ### 6. Ports, Adapters and One Composition Root
 
-The RAG services are written against `ports/rag`. Only `dependencies.py` knows which
-adapter stands behind each port.
+The RAG services are written against `ports/rag`. Only `dependencies.py` gives them the
+adapter that stands behind each port.
 
 ```
 routes/rag.py ──┐                       ┌── services/rag ──> ports/rag
@@ -85,70 +81,44 @@ tools/custom ───┘                       └── adapters ────�
   storage, the chunker, the settings. A test passes doubles, without patching a module.
 - **The service owns the transaction.** `RagUnitOfWork` holds the repository and the
   commit; routes and tools call one method and never commit.
-- **Another storage or model** is a new adapter and one line in `dependencies.py`.
+- **Another storage or embedding model** is a new adapter, returned by the factory that
+  `dependencies.py` calls: `get_storage()` or `get_embeddings_client()`.
+- **Two other files import adapters**: `application.py` checks the schema at start-up and
+  closes the database and the embedding client at shutdown; `agent.py` creates the agent's
+  model.
 - **The rule is checked**: `just lint` refuses an import of an adapter, SQLAlchemy,
   FastAPI or ADK in `services/` and `ports/` (`banned-api` in `pyproject.toml`).
 
 **Why:** Indexing and search can be read, tested and reused without the database, the
 model or the web framework.
 
-## File Organization
+## Root Agent
 
-### Root Agent Pattern
-
-```
-components/agents/root/
-├── __init__.py
-└── agent.py  # Must export 'root_agent' variable
-```
-
-**Critical:** Variable name must match folder name for ADK auto-detection.
-
-### Tools Structure
-
-```
-components/tools/
-├── custom/      # Python functions
-│   └── example_tool.py
-└── mcp/         # MCP server integrations
-```
-
-### Services Structure
-
-```
-services/
-├── calculator_service.py  # Pure Python
-└── time_service.py        # No ADK dependencies
-```
+ADK loads `components/agents/<name>/agent.py` and reads the variable `root_agent`: that name
+never changes, whatever the folder is called. Here it is a `Workflow` with one node, the
+`LlmAgent` called `assistant_agent`.
 
 ## Configuration Flow
 
 1. Environment variables (highest priority)
-2. `.env` file (auto-loaded if not Docker)
+2. `.env` file, unless `DOCKER_ENV` is set
 3. Default values in `settings.py`
 
 ## Error Handling
 
-```python
-# Service raises standard exceptions
-raise ValueError("Division by zero")
+Services and adapters raise a typed `AppError` subclass for anything a client can see. The
+calculator is the exception: it raises `ValueError`, which its tool converts to
+`InvalidInputError`. Then:
 
-# Tool wraps as ToolExecutionError
-raise ToolExecutionError(
-    message=str(e),
-    details={"operation": "divide", "a": 10, "b": 0}
-)
-```
+- a route lets it through, and the handlers of `application.py` render its status with
+  `{error_code, message, details}`;
+- a tool returns it with `tool_error_result(...)`, so that the agent can read it.
+
+An unexpected exception becomes a generic message; its text only goes to the logs.
 
 ## Testing Strategy
 
-- **Services:** Fast unit tests, no ADK
-- **Tools:** Integration tests with mocked ToolContext
-- **Agent:** End-to-end tests via API
-
-## Design Principles
-
-1. **Dependency Direction:** Outer → Inner layers only
-2. **Framework Independence:** Business logic has no ADK imports
-3. **Type Safety:** Enums for operations, Pydantic for config
-4. **Clear Boundaries:** Each layer has single responsibility
+- **Services:** unit tests, with doubles of the ports in the constructor
+- **Tools:** unit tests with a mocked `ToolContext`
+- **Database, migrations and API:** integration tests on PostgreSQL, without a model
+- **Agent answers:** the evaluation suites, see [EVAL.md](../EVAL.md)

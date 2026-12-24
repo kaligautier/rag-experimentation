@@ -1,4 +1,4 @@
-"""ADK tool wrappers for custom Python functions."""
+"""ADK tools for arithmetic and the current time."""
 
 import logging
 from typing import Optional
@@ -49,20 +49,22 @@ def get_current_time(
     tool_context: ToolContext | None = None,
 ) -> dict:
     """
-    ADK tool wrapper for time service.
+    Get the current date and time.
 
     Args:
-        timezone: Optional timezone name
+        timezone: IANA name such as "Asia/Tokyo"; leave it out for UTC
         tool_context: ADK tool context (optional)
 
     Returns:
-        dict: Current time information from service
+        dict: The time in that timezone, or an error with status "error"
     """
     logger.info(f"Get current time tool called: {timezone or 'UTC'}")
 
-    # Call business logic client
-    result = time_client.get_current_time_info(timezone)
-    return result
+    try:
+        return time_client.get_current_time_info(timezone)
+    except InvalidInputError as error:
+        # Returned, not raised: the agent can correct the name or explain the error.
+        return tool_error_result(error, "Current time", logger)
 
 
 # ADK Tool definitions

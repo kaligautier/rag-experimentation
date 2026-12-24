@@ -21,7 +21,7 @@ from app.components.tools.custom.index_document import index_document as index_t
 from app.components.tools.custom.search_documents import search_documents as search_tool
 from app.config.settings import settings
 from app.routes import rag
-from app.services.rag.models import Chunk, Document, DocumentStatus
+from app.services.rag.models import Chunk, ChunkMetadata, Document, DocumentStatus
 from app.utils.error import DocumentLimitError, DocumentNotFoundError
 from test.integration.support import vector
 
@@ -187,7 +187,7 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     assert every.json()["result_count"] == 3
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")
-    assert [hit["document_title"] for hit in agent["results"]] == ["My text"]
+    assert [hit["document"] for hit in agent["results"]] == ["My text"]
 
 
 async def should_refuse_a_file_that_is_not_what_its_extension_says(
@@ -231,8 +231,7 @@ async def should_release_http_sessions_on_success_and_errors(
         "/rag/search",
         json={
             "query": "return policy",
-            "top_k": 10,
-            "country_code": "GB",
+            "top_k": 1,
             "media_type": "text",
         },
     )
@@ -241,7 +240,7 @@ async def should_release_http_sessions_on_success_and_errors(
     assert response.json()["result_count"] == 1
     assert response.json()["embedding_dimensions"] == settings.rag.EMBEDDING_DIMENSIONS
     assert response.json()["results"][0]["chunk_id"] == str(
-        searchable_chunks["british"].id
+        searchable_chunks["aligned"].id
     )
     assert response.json()["results"][0]["media_type"] == "text"
     assert embedded_queries == [("return policy", settings.rag.EMBEDDING_DIMENSIONS)]
@@ -253,8 +252,7 @@ async def should_release_http_sessions_on_success_and_errors(
         "/rag/search",
         json={
             "query": "return policy",
-            "top_k": 10,
-            "country_code": "GB",
+            "top_k": 1,
             "embedding_dimensions": 256,
         },
     )
@@ -262,7 +260,7 @@ async def should_release_http_sessions_on_success_and_errors(
     assert response.status_code == 200
     assert response.json()["embedding_dimensions"] == 256
     assert response.json()["results"][0]["chunk_id"] == str(
-        searchable_chunks["british"].id
+        searchable_chunks["aligned"].id
     )
     assert embedded_queries[-1] == ("return policy", 256)
     assert stats["checkouts"] > previous_checkouts
@@ -300,8 +298,8 @@ async def should_reindex_existing_content_without_changing_document_id(
         content="## Tips",
         embedding=vector(2.0, 0.0),
         chunk_index=0,
-        metadata={"filename": "gr20.md"},
     )
+    document.storage_key = f"{document.id}/{document.content_hash}/gr20.md"
     await repository.create_document(document)
     await repository.add_chunks(document.id, [old_chunk])
     await repository.session.commit()
@@ -318,11 +316,13 @@ async def should_reindex_existing_content_without_changing_document_id(
     repository.session.expunge_all()
     stored = await repository.get_document(document.id)
     assert all(chunk.id != old_chunk.id for chunk in stored.chunks)
-    assert stored.chunk_count == 3
+    assert (stored.chunk_count, stored.leaf_count) == (3, 1)
     leaves = [chunk for chunk in stored.chunks if chunk.is_leaf]
     assert len(leaves) == 1
     assert leaves[0].content == "### Equipment\n- Hiking boots\n- Backpack"
-    assert leaves[0].metadata["header_path"] == "/GR20/Tips/"
+    assert leaves[0].metadata == ChunkMetadata(
+        header_path="/GR20/Tips/", section_title="Equipment", header_level=3
+    )
 
 
 @pytest.mark.parametrize(
@@ -423,9 +423,9 @@ async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
     result = await search_tool("return policy", top_k=2)
 
     assert result["status"] == "success"
-    assert [hit["chunk_id"] for hit in result["results"]] == [
-        str(searchable_chunks["aligned"].id),
-        str(searchable_chunks["british"].id),
+    assert [hit["content"] for hit in result["results"]] == [
+        searchable_chunks["aligned"].content,
+        searchable_chunks["close"].content,
     ]
     assert stats["checkouts"] > previous_checkouts
     assert stats["active"] == 0
@@ -537,12 +537,7 @@ async def legacy_vectors(repository):
         content_hash=sha256(b"migration fixture").hexdigest(),
         status=DocumentStatus.INDEXED,
         chunk_count=2,
-        metadata={
-            "country_code": "FR",
-            "source": {"revision": 3},
-            "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
-            "embedding_dimensions": 384,
-        },
+        embedding_model="sentence-transformers/all-MiniLM-L6-v2",
         created_at=datetime(2026, 1, 1),
         updated_at=datetime(2026, 1, 2),
     )
@@ -556,14 +551,7 @@ async def legacy_vectors(repository):
             "content": "### Equipment\n\n- Boots\n- Backpack",
             "embedding": json.dumps([3.0, 4.0] + [0.0] * 382),
             "chunk_index": 0,
-            "metadata": json.dumps(
-                {
-                    "header_path": "/GR20/Tips/",
-                    "section_title": "Equipment",
-                    "header_level": 3,
-                    "filename": "gr20-migration.md",
-                }
-            ),
+            "header_path": "/GR20/Tips/",
             "created_at": datetime(2026, 1, 1),
         },
         {
@@ -572,7 +560,7 @@ async def legacy_vectors(repository):
             "content": "Introduction without ancestor headings.",
             "embedding": json.dumps([0.0, 2.0] + [0.0] * 382),
             "chunk_index": 1,
-            "metadata": json.dumps({"filename": "gr20-migration.md", "page": 2}),
+            "header_path": "/",
             "created_at": datetime(2026, 1, 1),
         },
     ]
@@ -581,9 +569,9 @@ async def legacy_vectors(repository):
             text(
                 f'INSERT INTO "{schema}".rag_chunks '
                 "(id, document_id, content, embedding, chunk_index, "
-                "chunk_metadata, created_at) VALUES "
+                "header_path, level, token_count, created_at) VALUES "
                 "(:id, :document_id, :content, CAST(:embedding AS vector), "
-                ":chunk_index, CAST(:metadata AS jsonb), :created_at)"
+                ":chunk_index, :header_path, 0, 0, :created_at)"
             ),
             chunks,
         )
@@ -685,7 +673,7 @@ async def should_return_conflict_and_allow_forced_reindex_of_unindexed_document(
         content_hash=sha256(content).hexdigest(),
         status=status,
     )
-    document.metadata["storage_key"] = f"{document.id}/{document.content_hash}/retry.md"
+    document.storage_key = f"{document.id}/{document.content_hash}/retry.md"
     await repository.create_document(document)
     await repository.session.commit()
     response = await rag_client.post(
@@ -732,7 +720,7 @@ async def should_commit_http_upload_and_delete_database_and_source(
     async with database._async_session_factory() as session:
         document = await RagRepository(session).get_document(document_id)
         assert document.chunks
-    assert await storage.get(document.metadata["storage_key"]) == content
+    assert await storage.get(document.storage_key) == content
 
     response = await rag_client.delete(f"/rag/documents/{document_id}")
     assert response.status_code == 200
@@ -822,7 +810,7 @@ async def should_restore_deleted_source_and_rows_when_http_commit_fails(
         assert {chunk.id for chunk in persisted.chunks} == {
             chunk.id for chunk in document.chunks
         }
-    assert await storage.get(document.metadata["storage_key"]) == content
+    assert await storage.get(document.storage_key) == content
     assert rag_runtime[0]["active"] == 0
 
 

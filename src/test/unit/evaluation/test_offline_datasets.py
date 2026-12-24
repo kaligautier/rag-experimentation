@@ -5,10 +5,19 @@ import re
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import httpx
 import pytest
 import yaml
+
+from app.adapters.parsing.chunker import HierarchicalChunker
+from app.models.rag import AgentPassage, SearchResponse
+from app.services.rag.models import (
+    ChunkMetadata,
+    SearchHit,
+    SearchParameters,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 DATASETS = ROOT / "eval" / "offline" / "datasets"
@@ -165,6 +174,90 @@ def should_label_sections_from_heading_paths(modules):
     assert modules.sections.covered_section_labels("plain", {}) == []
 
 
+# Titles that hold a separator, a repeated title, a heading in a code block, and a
+# text before the first heading.
+AWKWARD_MARKDOWN = """Préambule sans titre.
+
+```sh
+# commentaire
+```
+
+# / Aller/Retour > Nord
+
+Introduction.
+
+## Eau / Vivres
+
+### Eau > Sources
+
+- 3 litres
+
+#### Détail
+
+- x
+
+### Eau / Vivres
+
+- y
+
+## Carte
+
+| a | b |
+"""
+
+# Without any heading, some parts of the split text start with a "# Step" comment.
+HEADINGLESS_MARKDOWN = "Notes sans titre.\n\n```sh\n{}\n```".format(
+    "\n\n\n".join(f"# Step {n}\n" + "run-step --verbose. " * 3 for n in range(40))
+)
+
+
+@pytest.mark.parametrize("chunk_size", [300, 40])
+async def should_label_the_agent_passages_like_the_stored_chunks(modules, chunk_size):
+    texts = [path.read_text(encoding="utf-8") for path in modules.manifest.CORPUS_FILES]
+    assert len(texts) == 5
+    chunker = HierarchicalChunker(chunk_size=chunk_size, chunk_overlap=10)
+    leaves = parents = misleading = 0
+    for text in [*texts, AWKWARD_MARKDOWN, HEADINGLESS_MARKDOWN]:
+        for chunk in await chunker.split(text):
+            passage = AgentPassage.of(
+                SearchHit(
+                    document_id=UUID(int=1),
+                    chunk_id=chunk.id,
+                    chunk_content=chunk.content,
+                    similarity_score=0.5,
+                    document_title="Title",
+                    chunk_index=0,
+                    metadata=chunk.metadata,
+                )
+            )
+            assert modules.sections.passage_section_labels(
+                passage.content, passage.section
+            ) == modules.sections.covered_section_labels(
+                chunk.content, chunk.metadata.model_dump()
+            )
+            leaves += chunk.is_leaf
+            parents += not chunk.is_leaf
+            misleading += passage.section is None and chunk.content.startswith("#")
+    # The texts must keep covering each of the three cases.
+    assert leaves > 0
+    assert parents > 0
+    assert misleading > 0
+
+
+@pytest.mark.parametrize(
+    ("content", "section", "label"),
+    [
+        ("### Secrets\n\nText.", "/Guide/CI/CD/Secrets", "[Guide > CI > CD > Secrets]"),
+        # The heading of the passage tells where its own title starts.
+        ("## CI/CD\n\nText.", "/Guide/CI/CD", "[Guide > CI/CD]"),
+        ("## 23/12/2026\n\nText.", "/Notes/23/12/2026", "[Notes > 23/12/2026]"),
+    ],
+)
+def should_label_the_agent_sections_as_heading_paths(modules, content, section, label):
+    assert modules.sections.passage_section_labels(content, section) == [label]
+    assert modules.sections.passage_for_judge(content, section) == f"{label}\n{content}"
+
+
 async def should_draw_a_reproducible_random_baseline(modules, corpus_labels):
     first = await modules.retrievers.random_sections("Question", 5)
     assert first == await modules.retrievers.random_sections("Question", 5)
@@ -236,31 +329,44 @@ def should_print_rank_labels_and_passages_from_the_search_endpoint(
     modules, monkeypatch
 ):
     hits = [
-        {
-            "content": "### Altitude\n- 2 706 m",
-            "metadata": {
-                "header_path": "/GR20/Caractéristiques/",
-                "section_title": "Altitude",
-                "header_level": 3,
-            },
-        },
-        {
-            "content": "## Statistiques\n| a | b |",
-            "metadata": {
-                "header_path": "/GR20/",
-                "section_title": "Statistiques",
-                "header_level": 2,
-            },
-        },
+        SearchHit(
+            document_id=UUID(int=1),
+            chunk_id=UUID(int=index),
+            chunk_content=content,
+            similarity_score=0.5,
+            document_title="GR20",
+            chunk_index=index,
+            metadata=metadata,
+        )
+        for index, (content, metadata) in enumerate(
+            [
+                (
+                    "### Altitude\n- 2 706 m",
+                    ChunkMetadata(
+                        header_path="/GR20/Caractéristiques/",
+                        section_title="Altitude",
+                        header_level=3,
+                    ),
+                ),
+                (
+                    "## Statistiques\n| a | b |",
+                    ChunkMetadata(
+                        header_path="/GR20/",
+                        section_title="Statistiques",
+                        header_level=2,
+                    ),
+                ),
+            ]
+        )
     ]
     monkeypatch.setenv("RAG_EVAL_API_URL", "http://api.test/")
-    requests = _search_api(
-        monkeypatch,
-        modules.retrievers,
-        lambda request: httpx.Response(
-            200, json={"status": "success", "result_count": 2, "results": hits}
-        ),
-    )
+
+    def answer(request):
+        parameters = SearchParameters.model_validate_json(request.content)
+        body = SearchResponse.of(parameters, hits).model_dump(mode="json")
+        return httpx.Response(200, json=body)
+
+    requests = _search_api(monkeypatch, modules.retrievers, answer)
     result = modules.retrieve.call_api(
         "Question", {"config": {"top_k": 2, "hierarchical": True}}, {}
     )

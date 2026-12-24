@@ -1,4 +1,4 @@
-"""What the RAG API answers; the agent's search tool returns the same results."""
+"""What the RAG API answers, and the shorter results of the agent's search tool."""
 
 from datetime import datetime
 from typing import Annotated, Literal, Self
@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.services.rag.models import (
     ChunkHierarchy,
+    ChunkMetadata,
     IndexationResult,
     MediaType,
     SearchHit,
@@ -33,8 +34,8 @@ class SearchResult(_View):
     similarity_score: Annotated[float, AfterValidator(lambda score: round(score, 3))]
     content: str = Field(validation_alias="chunk_content")
     media_type: MediaType
-    metadata: dict
-    hierarchy: ChunkHierarchy | None
+    metadata: ChunkMetadata
+    hierarchy: ChunkHierarchy
     matched_chunk_ids: list[UUID]
     score_type: str
 
@@ -52,6 +53,46 @@ class SearchResponse(_Success):
             embedding_dimensions=parameters.compared_dimensions,
             result_count=len(hits),
             results=[SearchResult.model_validate(hit) for hit in hits],
+        )
+
+
+class AgentPassage(BaseModel):
+    """What the agent needs to answer and to name its source.
+
+    Identifiers and scores stay out: they would fill most of a small model's context.
+    """
+
+    document: str
+    section: str | None
+    content: str
+
+    @classmethod
+    def of(cls, hit: SearchHit) -> Self:
+        return cls(
+            document=hit.document_title,
+            section=_section_path(hit.metadata),
+            content=hit.chunk_content,
+        )
+
+
+def _section_path(metadata: ChunkMetadata) -> str | None:
+    """The titles above the section, then its own: ``/GR20/Refuges``.
+
+    The stored path is never split: a title such as "CI/CD" holds a slash itself.
+    """
+    separator = "" if metadata.header_path.endswith("/") else "/"
+    path = f"{metadata.header_path}{separator}{metadata.section_title or ''}"
+    return None if path == "/" else path
+
+
+class AgentSearchResponse(_Success):
+    result_count: int
+    results: list[AgentPassage]
+
+    @classmethod
+    def of(cls, hits: list[SearchHit]) -> Self:
+        return cls(
+            result_count=len(hits), results=[AgentPassage.of(hit) for hit in hits]
         )
 
 
@@ -96,9 +137,9 @@ class ChunkDetail(_View):
     id: UUID
     content: str
     media_type: MediaType
-    metadata: dict
+    metadata: ChunkMetadata
     is_leaf: bool
-    hierarchy: ChunkHierarchy | None
+    hierarchy: ChunkHierarchy
 
 
 class DocumentDetail(DocumentSummary):

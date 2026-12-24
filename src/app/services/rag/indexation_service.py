@@ -18,7 +18,6 @@ from app.ports.rag import (
 from app.services.rag.document_source import (
     changing_source,
     is_markdown,
-    records_source_key,
     source_filename,
     source_key,
     stored_source_key,
@@ -99,7 +98,7 @@ class IndexationService:
         existing = await self._uow.rag.get_document_by_hash(content_hash)
         if existing is not None and not force:
             _require_indexed(existing)
-            if was_embedded_with(self._config, existing.metadata):
+            if was_embedded_with(self._config, existing):
                 return IndexationResult(
                     document=existing, created=False, chunk_count=existing.chunk_count
                 )
@@ -117,7 +116,7 @@ class IndexationService:
             # Rebuilding the index retains the original source's location and media
             # type, even when the incoming display name changes.
             document = existing.model_copy(update={"title": title})
-            key = await self._source_key(existing)
+            key = stored_source_key(existing)
             filename = _reindexed_filename(key, filename)
 
         media = get_media_format(filename)
@@ -130,7 +129,7 @@ class IndexationService:
             sections = [ParsedChunk(content=title, media_type=media.media_type)]
         vectors, embedding_time_ms = await self._embed(sections, content, media)
         document = self._as_indexed(document, key, len(sections), len(vectors))
-        chunks = _build_chunks(document, filename, sections, vectors)
+        chunks = _build_chunks(document, sections, vectors)
 
         if existing is None:
             await self._uow.rag.create_document(document)
@@ -158,7 +157,7 @@ class IndexationService:
             DocumentNotFoundError: No document has this ID.
         """
         document = await self._uow.rag.get_document(document_id)
-        key = await self._source_key(document)
+        key = stored_source_key(document)
         # Match indexing: hold the row lock before changing source bytes so a
         # concurrent forced reindex cannot recreate a source after deletion.
         await self._uow.rag.delete_document(document_id)
@@ -219,22 +218,11 @@ class IndexationService:
             update={
                 "status": DocumentStatus.INDEXED,
                 "chunk_count": chunk_count,
-                "metadata": {
-                    **document.metadata,
-                    **embedding_space(self._config),
-                    "embedding_dimensions": self._config.EMBEDDING_DIMENSIONS,
-                    "hierarchy_version": 1,
-                    "leaf_count": leaf_count,
-                    "storage_key": key,
-                },
+                "leaf_count": leaf_count,
+                "storage_key": key,
+                **embedding_space(self._config),
             }
         )
-
-    async def _source_key(self, document: Document) -> str:
-        """Find the source, loading the chunks when only they can name it."""
-        if not records_source_key(document) and not document.chunks:
-            document = await self._uow.rag.get_document(document.id)
-        return stored_source_key(document)
 
     def _changing_source(
         self, key: str, content: bytes | None
@@ -267,7 +255,6 @@ def _reindexed_filename(key: str, filename: str) -> str:
 
 def _build_chunks(
     document: Document,
-    filename: str,
     sections: Sequence[ParsedChunk],
     vectors: Mapping[UUID, list[float]],
 ) -> list[Chunk]:
@@ -280,7 +267,7 @@ def _build_chunks(
             media_type=section.media_type,
             embedding=vectors.get(section.id),
             chunk_index=index,
-            metadata={"filename": filename, **section.metadata},
+            metadata=section.metadata,
             hierarchy=section.hierarchy,
         )
         for index, section in enumerate(sections)

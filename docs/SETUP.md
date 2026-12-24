@@ -75,6 +75,9 @@ Both commands can be run again: they apply only what is missing. They also conve
 table whose vectors have another width, and **delete the documents it holds**: see
 [Database](RAG.md#database).
 
+Stop the API before you migrate a database it uses, and start it again with the code
+that came with the migration.
+
 ## 4. Start, index and ask
 
 ```bash
@@ -128,7 +131,8 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | --- | --- |
 | The API stops at start-up and names a setting | Correct that setting; the message never shows its value |
 | The API stops at start-up: `RAG schema not found or out of date` | Run the migration of step 3 |
-| The migration says that a view uses `embedding` | Drop that view, migrate, then create it again |
+| The migration says that a view depends on a column | Drop that view, migrate, then create it again on the current columns |
+| The migration stops at `No column replaces these metadata keys` | Nothing was changed. Save these values elsewhere, or add a column for them, before you remove them from the JSON |
 | The migration does not find `db.changelog-master.yaml` | Docker cannot read this folder. With Colima, keep the repository in your home folder |
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |

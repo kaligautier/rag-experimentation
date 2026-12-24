@@ -42,9 +42,48 @@ def covered_section_labels(content: str, metadata: Mapping[str, object]) -> list
     A hierarchical search can promote leaves into their parent section; the
     parent's content then covers its children, which are listed too.
     """
-    own = chunk_section_parts(metadata)
+    return _covered_labels(
+        content, chunk_section_parts(metadata), metadata.get("header_level")
+    )
+
+
+def passage_section_labels(content: str, section: str | None) -> list[str]:
+    """The same labels, from a passage of the agent's ``search_documents`` tool.
+
+    ``section`` is the stored heading path followed by the section's own title.
+    """
+    return _covered_labels(content, *_passage_section(content, section))
+
+
+def passage_for_judge(content: str, section: str | None) -> str:
+    """Passage as the judge reads it: its heading path, then its text.
+
+    The agent sees each hit's section; without it a judge reads "17 refuges"
+    without knowing which trail the section is about.
+    """
+    parts, _ = _passage_section(content, section)
+    return f"{section_label(parts)}\n{content}" if parts else content
+
+
+def _passage_section(content: str, section: str | None) -> tuple[list[str], int | None]:
+    """Heading path and heading level of a passage, like those of its stored chunk.
+
+    The passage carries no heading level, but a chunk that has a heading starts with
+    it. A first line that is not the section's title is not that heading: a split code
+    block can start with "# comment". The heading also gives the section's own title,
+    which stays whole when it holds a slash.
+    """
+    path = section or ""
+    heading = _HEADING.match(content.partition("\n")[0])
+    title = heading.group(2).strip() if heading else ""
+    if not heading or not path.endswith(title):
+        return _ancestors(path), None
+    parts = _ancestors(path.removesuffix(title))
+    return [*parts, title] if title else parts, len(heading.group(1))
+
+
+def _covered_labels(content: str, own: list[str], own_level: object) -> list[str]:
     labels = [section_label(own)] if own else []
-    own_level = metadata.get("header_level")
     stack: list[tuple[int, str]] = []
     base = own
     first_heading_seen = False

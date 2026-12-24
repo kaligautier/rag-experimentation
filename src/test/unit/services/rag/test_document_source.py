@@ -10,28 +10,17 @@ from app.services.rag.document_source import (
     source_key,
     stored_source_key,
 )
-from app.services.rag.models import Chunk, Document
+from app.services.rag.models import Document
 from app.utils.error import ConfigurationError, UnsafeStoragePathError
 
 
-def document(chunk_filenames=(), **metadata) -> Document:
-    document = Document(
+def document() -> Document:
+    return Document(
         title="Guide",
         uri="guide.md",
         mime_type="text/markdown",
         content_hash="content-hash",
-        metadata=metadata,
     )
-    document.chunks = [
-        Chunk(
-            document_id=document.id,
-            content="Body",
-            chunk_index=index,
-            metadata={} if filename is None else {"filename": filename},
-        )
-        for index, filename in enumerate(chunk_filenames)
-    ]
-    return document
 
 
 @pytest.mark.parametrize("filename", ["guide.md", ""])
@@ -61,7 +50,7 @@ def should_reject_path_components_in_uploaded_filenames(filename):
 def should_trust_a_stored_key_of_the_same_document(suffix):
     stored = document()
     key = f"{stored.id}/content-hash{suffix}"
-    stored.metadata["storage_key"] = key
+    stored.storage_key = key
 
     assert stored_source_key(stored) == key
 
@@ -76,24 +65,15 @@ def should_trust_a_stored_key_of_the_same_document(suffix):
 )
 def should_refuse_a_stored_key_outside_the_document(suffix, error):
     stored = document()
-    stored.metadata["storage_key"] = f"{stored.id}/content-hash{suffix}"
+    stored.storage_key = f"{stored.id}/content-hash{suffix}"
 
     with pytest.raises(error):
         stored_source_key(stored)
 
 
-def should_find_a_legacy_source_from_the_filename_of_its_chunks():
-    legacy = document(chunk_filenames=["guide.md", None, "guide.md"])
-
-    assert stored_source_key(legacy) == f"{legacy.id}/content-hash/guide.md"
-
-
-@pytest.mark.parametrize("filenames", [[], [None], ["one.md", "two.md"]])
-def should_refuse_to_guess_a_legacy_source(filenames):
-    legacy = document(chunk_filenames=filenames)
-
+def should_refuse_a_document_without_a_key():
     with pytest.raises(ConfigurationError, match="cannot be identified"):
-        stored_source_key(legacy)
+        stored_source_key(document())
 
 
 class MemoryStorage:

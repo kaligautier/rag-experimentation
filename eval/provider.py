@@ -28,7 +28,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from eval.proxies import direct_mounts
-from eval.sections import chunk_section_parts, covered_section_labels, section_label
+from eval.sections import passage_for_judge, passage_section_labels
 
 APP_NAME = "root"
 DEFAULT_USER_ID = "promptfoo-user"
@@ -193,16 +193,6 @@ def _parts(events: list[dict], kind: str) -> list[dict]:
     ]
 
 
-def _passage_for_judge(content: str, metadata: dict) -> str:
-    """Passage as the judge reads it: its heading path, then its text.
-
-    The agent sees each hit's heading metadata; without it a judge reads
-    "17 refuges" without knowing which trail the section is about.
-    """
-    parts = chunk_section_parts(metadata)
-    return f"{section_label(parts)}\n{content}" if parts else content
-
-
 def _tool_calls(events: list[dict]) -> list[dict]:
     """Every tool call with its arguments and response, in call order."""
     responses = {}
@@ -251,7 +241,7 @@ def _search_hits(response: Any) -> list[dict]:
 def _is_passage(hit: Any) -> bool:
     return isinstance(hit, dict) and all(
         isinstance(hit.get(key), str) and hit[key].strip()
-        for key in ("document_id", "chunk_id", "content")
+        for key in ("document", "content")
     )
 
 
@@ -263,10 +253,9 @@ def _capture_documents(calls: list[dict], *, require_search: bool = True) -> dic
             continue
         searches.append({"call_id": call["id"], "query": _search_query(call)})
         for hit in _search_hits(call["response"]):
-            metadata = hit.get("metadata")
-            metadata = metadata if isinstance(metadata, dict) else {}
-            documents.append(_passage_for_judge(hit["content"], metadata))
-            sections += covered_section_labels(hit["content"], metadata)
+            content, section = hit["content"], hit.get("section")
+            documents.append(passage_for_judge(content, section))
+            sections += passage_section_labels(content, section)
     if require_search and not searches:
         raise ValueError("Missing completed search")
     return {

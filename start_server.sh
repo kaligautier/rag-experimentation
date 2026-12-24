@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Production server startup script for ADK agent
+# Startup script of the RAG API
 # Supports both production (Gunicorn) and development (Uvicorn) modes
 
 set -e  # Exit on error

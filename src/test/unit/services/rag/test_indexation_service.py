@@ -2,17 +2,16 @@
 
 import asyncio
 import hashlib
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from app.adapters.parsing.extractors import get_extractor
 from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort, ObjectStoragePort, TextChunkerPort
-from app.services.rag.embedding_space import embedding_space
+from app.services.rag.embedding_space import embedding_space, was_embedded_with
 from app.services.rag.indexation_service import IndexationService
 from app.services.rag.models import (
-    Chunk,
     Document,
     DocumentStatus,
     MediaType,
@@ -44,12 +43,13 @@ class Indexing:
         self.storage.get.side_effect = FileNotFoundError
         self.chunker = AsyncMock(spec=TextChunkerPort)
         self.chunker.split.return_value = [ParsedChunk(content=s) for s in sections]
+        self.select_extractor = Mock(side_effect=get_extractor)
         self.config = RagSettings(**config)
         self.service = IndexationService(
             uow=self.uow,
             embeddings=self.embeddings,
             storage=self.storage,
-            select_extractor=get_extractor,
+            select_extractor=self.select_extractor,
             chunker=self.chunker,
             config=self.config,
         )
@@ -84,18 +84,13 @@ async def should_commit_a_new_document_with_its_source():
     key = f"{document.id}/{document.content_hash}/gr20.md"
     assert result.created is True
     assert (document.status, document.uri) == (DocumentStatus.INDEXED, "file://gr20.md")
-    assert document.metadata == {
-        **embedding_space(indexing.config),
-        "embedding_dimensions": 768,
-        "hierarchy_version": 1,
-        "leaf_count": 1,
-        "storage_key": key,
-    }
+    assert was_embedded_with(indexing.config, document)
+    assert (document.leaf_count, document.storage_key) == (1, key)
     indexing.storage.put.assert_awaited_once_with(key, CONTENT)
     indexing.uow.commit.assert_awaited_once()
     document_id, [chunk] = indexing.uow.rag.add_chunks.await_args.args
     assert document_id == chunk.document_id == document.id
-    assert (chunk.embedding, chunk.metadata) == ([1.0], {"filename": "gr20.md"})
+    assert (chunk.content, chunk.embedding) == (TEXT, [1.0])
 
 
 async def should_index_an_image_as_one_chunk_embedded_from_its_file():
@@ -114,7 +109,7 @@ async def should_index_an_image_as_one_chunk_embedded_from_its_file():
     )
 
     assert result.document.mime_type == "image/png"
-    assert (result.chunk_count, result.document.metadata["leaf_count"]) == (1, 1)
+    assert (result.chunk_count, result.document.leaf_count) == (1, 1)
     indexing.embeddings.embed_media.assert_awaited_once_with(image, "image/png")
     indexing.embeddings.embed_documents.assert_not_awaited()
     _, [chunk] = indexing.uow.rag.add_chunks.await_args.args
@@ -146,7 +141,7 @@ async def should_remove_the_source_when_the_commit_fails(error):
 
 async def should_reuse_an_indexed_document_without_reembedding():
     indexing = Indexing()
-    document = stored_document(metadata=embedding_space(indexing.config))
+    document = stored_document(**embedding_space(indexing.config))
     indexing.uow.rag.get_document_by_hash.return_value = document
 
     result = await indexing.service.index_document(
@@ -177,14 +172,16 @@ async def should_refuse_to_reuse_a_document_that_is_not_indexed():
         {"embedding_model": "previous-model"},
         {"embedding_document_prefix": "passage: "},
         # Indexed before the model was recorded.
-        {},
+        {"embedding_model": None, "embedding_document_prefix": None},
     ],
 )
 async def should_embed_again_when_the_embedding_settings_changed(previous):
     indexing = Indexing()
-    document = stored_document(chunk_count=1, metadata=previous)
+    document = stored_document(
+        **{**embedding_space(indexing.config), **previous}, chunk_count=1
+    )
     key = f"{document.id}/{document.content_hash}/gr20.md"
-    document.metadata["storage_key"] = key
+    document.storage_key = key
     indexing.uow.rag.get_document_by_hash.return_value = document
     indexing.storage.get.side_effect = None
     indexing.storage.get.return_value = CONTENT
@@ -200,7 +197,7 @@ async def should_embed_again_when_the_embedding_settings_changed(previous):
 
     assert result.document.id == document.id
     assert result.created is False
-    assert result.document.metadata.items() >= embedding_space(indexing.config).items()
+    assert was_embedded_with(indexing.config, result.document)
     indexing.uow.rag.replace_chunks.assert_awaited_once()
     indexing.storage.put.assert_not_awaited()
 
@@ -222,35 +219,14 @@ async def should_name_a_rebuilt_document_after_the_upload_then_the_source(
     indexing = Indexing()
     document = stored_document()
     key = f"{document.id}/{document.content_hash}"
-    document.metadata["storage_key"] = f"{key}/{stored}" if stored else key
+    document.storage_key = f"{key}/{stored}" if stored else key
     indexing.uow.rag.get_document_by_hash.return_value = document
 
     await indexing.service.index_document(
         CONTENT, title="GR20", filename=uploaded, force=True
     )
 
-    _, [chunk] = indexing.uow.rag.replace_chunks.await_args.args
-    assert chunk.metadata["filename"] == expected
-
-
-async def should_load_the_chunks_only_to_find_a_legacy_source():
-    indexing = Indexing()
-    legacy = stored_document()
-    chunk = Chunk(
-        document_id=legacy.id,
-        content="Body",
-        chunk_index=0,
-        metadata={"filename": "old.md"},
-    )
-    indexing.uow.rag.get_document_by_hash.return_value = legacy
-    indexing.uow.rag.get_document.return_value = legacy.model_copy(
-        update={"chunks": [chunk]}
-    )
-
-    result = await indexing.service.index_document(CONTENT, title="GR20", force=True)
-
-    indexing.uow.rag.get_document.assert_awaited_once_with(legacy.id)
-    assert result.document.metadata["storage_key"].endswith("/old.md")
+    indexing.select_extractor.assert_called_once_with("text/markdown", expected)
 
 
 async def should_reject_oversized_content_before_database_or_embeddings():
@@ -289,7 +265,7 @@ async def should_delete_the_document_then_its_source():
     indexing = Indexing()
     document = stored_document()
     key = f"{document.id}/{document.content_hash}/gr20.md"
-    document.metadata["storage_key"] = key
+    document.storage_key = key
     indexing.uow.rag.get_document.return_value = document
     indexing.storage.get.side_effect = None
     indexing.storage.get.return_value = CONTENT

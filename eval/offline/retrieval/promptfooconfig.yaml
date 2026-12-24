@@ -2,8 +2,8 @@
 # Retrieval alone, following the Promptfoo RAG guide: one provider per configuration.
 # Column pass rate = hit@k. With dense-k1..k5 (flat, so top 3 is the start of top 5),
 # MRR@5 = sum over k of (H(k) - H(k-1)) / k, from the hit rates (eval/README.md).
-# Dense columns call the search_documents tool and embed each query with the
-# configured embedding model (EmbeddingGemma 2 behind LiteLLM):
+# Dense columns call POST /rag/search, which embeds each query with the configured
+# embedding model (EmbeddingGemma 2 behind LiteLLM):
 # run by hand or nightly, not in PR checks.
 description: RAG offline - retrieval (hit@k, recall@k, key fact in top k)
 prompts:

@@ -26,7 +26,7 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
             "AND a.attname = 'embedding' AND NOT a.attisdropped "
             "AND to_regclass('rag_documents') IS NOT NULL "
             "AND EXISTS (SELECT FROM pg_attribute m WHERE m.attrelid = a.attrelid "
-            "AND m.attname = 'media_type' AND NOT m.attisdropped)"
+            "AND m.attname = 'parent_id' AND NOT m.attisdropped)"
         )
     )
     if vector_type is None:

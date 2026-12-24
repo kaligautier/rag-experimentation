@@ -12,7 +12,7 @@ from llama_index.core.utils import get_tokenizer
 
 from app.config.settings import settings
 from app.ports.rag import TextChunkerPort
-from app.services.rag.models import ChunkHierarchy, ParsedChunk
+from app.services.rag.models import ChunkHierarchy, ChunkMetadata, ParsedChunk
 from app.utils.error import DocumentLimitError
 
 logger = logging.getLogger(__name__)
@@ -21,9 +21,14 @@ logger = logging.getLogger(__name__)
 @dataclass
 class _Section:
     own_text: str
-    metadata: dict
+    metadata: ChunkMetadata
     has_body: bool
     children: list["_Section"] = field(default_factory=list)
+
+    @property
+    def level(self) -> int:
+        """The depth of its heading; the text before any heading has none."""
+        return self.metadata.header_level or 0
 
     @property
     def content(self) -> str:
@@ -78,17 +83,15 @@ class HierarchicalChunker(TextChunkerPort):
                 continue
             first_line, _, body = content.partition("\n")
             heading = re.match(r"^(#+)\s+(.+)$", first_line)
-            metadata = {"header_path": node.metadata.get("header_path", "/")}
-            if heading:
-                metadata.update(
-                    section_title=heading.group(2).strip(),
-                    header_level=len(heading.group(1)),
-                )
+            metadata = ChunkMetadata(
+                header_path=node.metadata.get("header_path", "/"),
+                section_title=heading.group(2).strip() if heading else None,
+                header_level=len(heading.group(1)) if heading else None,
+            )
             section = _Section(
                 content, metadata, has_body=bool(body.strip()) or not heading
             )
-            level = metadata.get("header_level", 0)
-            while ancestors and ancestors[-1].metadata["header_level"] >= level:
+            while ancestors and ancestors[-1].level >= section.level:
                 ancestors.pop()
             (ancestors[-1].children if ancestors else roots).append(section)
             if heading:
@@ -102,7 +105,7 @@ class HierarchicalChunker(TextChunkerPort):
         content = section.content
         node = ParsedChunk(
             content=content,
-            metadata=dict(section.metadata),
+            metadata=section.metadata,
             hierarchy=ChunkHierarchy(
                 parent_id=parent_id,
                 level=level,
@@ -127,7 +130,7 @@ class HierarchicalChunker(TextChunkerPort):
     def _divide(self, section: _Section) -> list[_Section]:
         """Cut an oversized section into parts that each repeat its heading."""
         heading, body = "", section.own_text
-        if "header_level" in section.metadata:
+        if section.level:
             first_line, _, body = body.partition("\n")
             heading = f"{first_line}\n\n"
         heading_tokens = len(self.tokenizer(heading))
@@ -158,10 +161,7 @@ class HierarchicalChunker(TextChunkerPort):
                 },
             ) from e
         return [
-            _Section(
-                heading + part, {**section.metadata, "section_part": i}, has_body=True
-            )
-            for i, part in enumerate(parts)
+            _Section(heading + part, section.metadata, has_body=True) for part in parts
         ]
 
 
