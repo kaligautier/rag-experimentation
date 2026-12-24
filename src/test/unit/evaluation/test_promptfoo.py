@@ -67,8 +67,11 @@ def search_call(call_id="call_1", query="Query"):
     }
 
 
-def search_response(call_id="call_1", results=None, status="success"):
+def search_response(
+    call_id="call_1", results=None, status="success", result_count=None
+):
     results = [PASSAGE] if results is None else results
+    count = len(results) if result_count is None else result_count
     return {
         "content": {
             "role": "user",
@@ -79,7 +82,7 @@ def search_response(call_id="call_1", results=None, status="success"):
                         "name": "search_documents",
                         "response": {
                             "status": status,
-                            "result_count": len(results),
+                            "result_count": count,
                             "results": results,
                         },
                     }
@@ -250,16 +253,31 @@ def should_ignore_tool_calls_other_than_search(provider):
     "events",
     [
         [search_call()],
-        [search_response()],
         [search_call(), search_response(), search_response()],
-        [search_call(), search_response(status="error")],
-        [search_call(query=" "), search_response()],
-        [search_call(), search_response(results=[{"content": "no ids"}])],
     ],
 )
-def should_reject_missing_or_invalid_search_evidence(provider, events):
+def should_reject_a_tool_call_without_exactly_one_response(provider, events):
     with pytest.raises(ValueError):
-        provider._capture_documents(provider._tool_calls(events))
+        provider._tool_calls(events)
+
+
+@pytest.mark.parametrize(
+    ("events", "reason"),
+    [
+        ([search_response()], "Missing completed search"),
+        ([search_call(), search_response(status="error")], "failed search result"),
+        ([search_call(query=" "), search_response()], "Missing search query"),
+        ([search_call(), search_response(result_count=9)], "Incomplete"),
+        (
+            [search_call(), search_response(results=[{"content": "no ids"}])],
+            "Invalid passage",
+        ),
+    ],
+)
+def should_reject_missing_or_invalid_search_evidence(provider, events, reason):
+    calls = provider._tool_calls(events)
+    with pytest.raises(ValueError, match=reason):
+        provider._capture_documents(calls)
 
 
 @pytest.mark.parametrize(

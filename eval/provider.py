@@ -227,39 +227,54 @@ def _tool_calls(events: list[dict]) -> list[dict]:
     return calls
 
 
+def _search_query(call: dict) -> str:
+    query = call["args"].get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Missing search query")
+    return query
+
+
+def _search_hits(response: Any) -> list[dict]:
+    """The passages of a successful search, after checking that none is missing."""
+    if not isinstance(response, dict) or response.get("status") != "success":
+        raise ValueError("Missing or failed search result")
+    results, count = response.get("results"), response.get("result_count")
+    if not isinstance(results, list) or type(count) is not int:
+        raise ValueError("Incomplete search results")
+    if count != len(results):
+        raise ValueError("Incomplete search results")
+    if not all(map(_is_passage, results)):
+        raise ValueError("Invalid passage")
+    return results
+
+
+def _is_passage(hit: Any) -> bool:
+    return isinstance(hit, dict) and all(
+        isinstance(hit.get(key), str) and hit[key].strip()
+        for key in ("document_id", "chunk_id", "content")
+    )
+
+
 def _capture_documents(calls: list[dict], *, require_search: bool = True) -> dict:
     """Passages, searches and covered sections of the agent's completed searches."""
     searches, documents, sections = [], [], []
     for call in calls:
         if call["name"] != SEARCH_TOOL:
             continue
-        query = call["args"].get("query")
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("Missing search query")
-        data = call["response"]
-        if not isinstance(data, dict) or data.get("status") != "success":
-            raise ValueError("Missing or failed search result")
-        results, count = data.get("results"), data.get("result_count")
-        if not isinstance(results, list) or type(count) is not int:
-            raise ValueError("Incomplete search results")
-        if count != len(results):
-            raise ValueError("Incomplete search results")
-        for hit in results:
-            if not isinstance(hit, dict) or any(
-                not isinstance(hit.get(key), str) or not hit[key].strip()
-                for key in ("document_id", "chunk_id", "content")
-            ):
-                raise ValueError("Invalid passage")
+        searches.append({"call_id": call["id"], "query": _search_query(call)})
+        for hit in _search_hits(call["response"]):
             metadata = hit.get("metadata")
             metadata = metadata if isinstance(metadata, dict) else {}
             documents.append(_passage_for_judge(hit["content"], metadata))
-            for label in covered_section_labels(hit["content"], metadata):
-                if label not in sections:
-                    sections.append(label)
-        searches.append({"call_id": call["id"], "query": query})
+            sections += covered_section_labels(hit["content"], metadata)
     if require_search and not searches:
         raise ValueError("Missing completed search")
-    return {"documents": documents, "searches": searches, "sections": sections}
+    return {
+        "documents": documents,
+        "searches": searches,
+        # Each section once, in the order the agent read them.
+        "sections": list(dict.fromkeys(sections)),
+    }
 
 
 def _replay_tool_spans(calls: list[dict]) -> None:
