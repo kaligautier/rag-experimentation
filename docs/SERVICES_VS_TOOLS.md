@@ -8,7 +8,7 @@ Separate business logic (services) from ADK adapters (tools).
 ┌─────────────────────────────────────┐
 │ tools/                               │  ADK Tool Adapters
 │ - Handle ToolContext                 │
-│ - Wrap exceptions                    │
+│ - Return errors the agent can read   │
 └──────────────┬──────────────────────┘
                │ calls
                ▼
@@ -32,102 +32,57 @@ Separate business logic (services) from ADK adapters (tools).
 ### Service Layer (Pure Python)
 
 ```python
-# services/calculator_service.py
-class Operation(str, Enum):
-    ADD = "add"
-    SUBTRACT = "subtract"
+# services/time_service.py, shortened
+class TimeClient:
+    def get_current_time_info(self, timezone_name: str | None = None) -> dict:
+        name = timezone_name or "UTC"
+        now = datetime.now(_find_timezone(name))  # Raises InvalidInputError
+        return {"timezone": name, "timestamp": now.isoformat()}
 
-class CalculatorClient:
-    def calculate(self, operation: Operation, a: float, b: float) -> dict:
-        operations = {
-            Operation.ADD: lambda x, y: x + y,
-            Operation.SUBTRACT: lambda x, y: x - y,
-        }
-        if operation not in operations:
-            raise ValueError(f"Unknown operation: {operation}")
-        return {
-            "operation": operation.value,
-            "a": a,
-            "b": b,
-            "result": operations[operation](a, b)
-        }
-
-calculator_client = CalculatorClient()
+time_client = TimeClient()
 ```
 
 ### Tool Layer (ADK Adapter)
 
 ```python
-# tools/custom/example_tool.py
-from google.adk.tools import ToolContext
-from google.adk.tools.function_tool import FunctionTool
-from app.services.calculator_service import calculator_client, Operation
-from app.utils.error import ToolExecutionError
-
-def calculate(
-    operation: Operation,
-    a: float,
-    b: float,
-    tool_context: ToolContext,
+# components/tools/custom/example_tool.py, shortened
+def get_current_time(
+    timezone: Optional[str] = None,
+    tool_context: ToolContext | None = None,
 ) -> dict:
-    """ADK tool wrapper - delegates to service."""
+    """Get the current date and time."""
     try:
-        return calculator_client.calculate(operation, a, b)
-    except ValueError as e:
-        raise ToolExecutionError(
-            message=str(e),
-            details={"operation": operation, "a": a, "b": b}
-        ) from e
+        return time_client.get_current_time_info(timezone)
+    except InvalidInputError as error:
+        # Returned, not raised: the agent can correct the name or explain the error.
+        return tool_error_result(error, "Current time", logger)
 
-# Wrap in FunctionTool
-calculate_tool = FunctionTool(func=calculate)
+get_current_time_tool = FunctionTool(func=get_current_time)
 ```
 
-## Type Safety with Enums
+The RAG tools do the same with `async with open_interrogation_service() as service`, because
+their services need adapters: see [Architecture](ARCHITECTURE.md).
 
-**Why Enums:**
-- Type safety in services
-- Automatic validation
-- Better IDE support
-- Clear documentation
+## Enums
 
-```python
-# Agent sends string
-{"operation": "add", "a": 5, "b": 3}
-
-# Tool converts to enum
-operation_enum = Operation(operation)  # Validates
-
-# Service uses type-safe enum
-result = calculator_client.calculate(operation_enum, a, b)
-```
+`calculate` declares `operation: Operation`: the model sees the allowed values. ADK passes an
+`Operation` member, or the raw string when the model sent another value, so the tool converts
+it with `Operation(operation)` and returns the `ValueError` as an `INVALID_INPUT` error.
 
 ## Testing Strategy
 
-### Service Tests (Fast)
+Test functions are named `should_*`: pytest does not collect `test_*` functions here.
 
 ```python
-# test/unit/services/test_calculator_service.py
-def test_add():
-    result = calculator_client.calculate(Operation.ADD, 5, 3)
+# src/test/unit/services/test_calculator_service.py, shortened
+def should_perform_addition_operation(self):
+    result = CalculatorClient().calculate(Operation.ADD, 5, 3)
     assert result["result"] == 8
 
-def test_invalid_operation():
-    with pytest.raises(ValueError):
-        calculator_client.calculate("invalid", 5, 3)
-```
-
-### Tool Tests (Integration)
-
-```python
-# test/unit/components/tools/test_example_tool.py
-def test_calculate_tool(mock_tool_context):
-    result = calculate(Operation.ADD, 5, 3, mock_tool_context)
-    assert result["result"] == 8
-
-def test_tool_error_handling(mock_tool_context):
-    with pytest.raises(ToolExecutionError):
-        calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
+# src/test/unit/components/tools/test_example_tool.py, shortened
+def should_return_an_error_the_agent_can_read_on_division_by_zero(self, mock_tool_context):
+    result = calculate(Operation.DIVIDE, 10, 0, mock_tool_context)
+    assert result["error_code"] == "INVALID_INPUT"
 ```
 
 ## When to Use This Pattern

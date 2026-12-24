@@ -145,6 +145,32 @@ class TestGetCurrentTimeTool:
 
         assert result["timezone"] == "America/New_York"
 
+    def should_return_a_typed_error_for_an_unknown_timezone(self, mock_tool_context):
+        """The agent reads which name was refused instead of the wrong time."""
+        result = get_current_time(
+            timezone="Mars/Olympus", tool_context=mock_tool_context
+        )
+
+        assert result["status"] == "error"
+        assert result["error_code"] == "INVALID_INPUT"
+        assert "Mars/Olympus" in result["error"]
+
+    @pytest.mark.parametrize("timezone", [["Europe/Paris", "Asia/Tokyo"], 2])
+    async def should_return_a_typed_error_for_a_timezone_that_is_not_a_string(
+        self, mock_tool_context, timezone
+    ):
+        from app.components.tools.custom.example_tool import get_current_time_tool
+
+        # ADK does not check the type and passes the value the model sent.
+        result = await get_current_time_tool.run_async(
+            args={"timezone": timezone}, tool_context=mock_tool_context
+        )
+
+        assert result["status"] == "error"
+        assert result["error_code"] == "INVALID_INPUT"
+        assert result["error"] == f"Unknown timezone: {timezone}"
+        assert result["details"] == {"timezone": timezone}
+
     def should_work_without_tool_context(self):
         """Test get_current_time when tool_context is None."""
         result = get_current_time(timezone="UTC", tool_context=None)

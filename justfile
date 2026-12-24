@@ -1,5 +1,5 @@
 #!/usr/bin/env -S just --justfile
-# ADK Agent Template
+# RAG experimentation
 
 # Load environment variables from .env file
 set dotenv-load

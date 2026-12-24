@@ -1,254 +1,69 @@
-# Contributing to Google ADK Template
+# Contributing to RAG experimentation
 
-Thank you for your interest in contributing to the Google ADK Template! This document provides guidelines for contributing to this project.
+## Setup
 
-## Development Setup
-
-### Prerequisites
-
-- Python 3.12+
-- [UV package manager](https://github.com/astral-sh/uv)
-- [Just command runner](https://github.com/casey/just)
-- Docker, for PostgreSQL and the migrations
-- To run the API, a LiteLLM proxy that serves Gemma 4 and EmbeddingGemma 2: see [Setup](docs/SETUP.md). The tests need no model
-
-### Installation
+You need Python 3.12+, [uv](https://docs.astral.sh/uv/), [just](https://just.systems), and
+Docker for PostgreSQL and the migrations. Running the API also takes a LiteLLM proxy that
+serves Gemma 4 and EmbeddingGemma 2: see [Setup](docs/SETUP.md). The tests need no model.
 
 ```bash
-# Clone your fork
-git clone https://github.com/YOUR_USERNAME/google-adk-template.git
-cd google-adk-template
-
-# Install dependencies
+git clone https://github.com/kaligautier/rag-experimentation.git
+cd rag-experimentation
 just install
-
-# Configure environment
-cp .env.example .env
-# docs/SETUP.md says when to change its values
+cp .env.example .env   # docs/SETUP.md says when to change its values
 ```
 
-## Development Workflow
-
-### Code Quality Standards
-
-This project maintains high code quality standards. All contributions must:
-
-1. **Pass all quality checks**: Run `just pre-commit` before committing
-2. **Maintain test coverage**: Keep coverage at or above 83%
-3. **Follow code style**: Use `just format` to format code
-4. **Pass linting**: Use `just lint` to check for issues
-
-### Available Commands
+## Commands
 
 ```bash
-just install      # Install dependencies
-just api          # Run API server (development mode)
-just format       # Format code with ruff
-just lint         # Lint code with ruff
+just api          # Run the API with reload
+just format       # Format with ruff
+just lint         # Lint with ruff, including the import rules of the architecture
 just typecheck    # Type-check src/app with ty
-just test         # Run tests with coverage
-just pre-commit   # Run all quality checks (format + lint + typecheck + test)
-just build        # Build Docker image
-just run          # Run Docker container
+just test         # Tests with a coverage report
+just pre-commit   # format, lint, typecheck, test: run it before each commit
 ```
 
-### Making Changes
+`just --list` shows the others. The [README](README.md#tests) gives the command of the
+integration tests, which need PostgreSQL.
 
-1. **Create a feature branch**:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
+## Changes
 
-2. **Make your changes**:
-   - Follow the existing code style and architecture patterns
-   - Keep changes focused and atomic
-   - Write clear, descriptive commit messages
+1. Work on a branch, and keep each change focused.
+2. Test new code. The coverage report has no minimum: read it to find what you missed.
+3. Update the documentation that your change makes wrong.
+4. Write commit messages as [Conventional Commits](https://www.conventionalcommits.org/):
+   `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`.
+5. In the pull request, say what changes, why, and how you tested it. The CI workflow must
+   pass: lint, format, types, unit and integration tests, package, dependency audit, image.
 
-3. **Test your changes**:
-   ```bash
-   just test
-   ```
+## Code
 
-4. **Run quality checks**:
-   ```bash
-   just pre-commit
-   ```
+[Architecture](docs/ARCHITECTURE.md) describes the layers. To add:
 
-5. **Commit your changes**:
-   ```bash
-   git add .
-   git commit -m "feat: add your feature description"
-   ```
+- **a tool**, follow [Services vs tools](docs/SERVICES_VS_TOOLS.md) and
+  [Tool guidelines](docs/TOOL_GUIDELINES.md), then add it to the agent in
+  `components/agents/root/agent.py`;
+- **an agent**, create `components/agents/<name>/agent.py` with a variable called
+  `root_agent`: ADK looks for that name in every folder;
+- **a dependency**, read the [dependency policy](docs/dependency-security.md) first.
 
-## Commit Message Guidelines
+## Tests
 
-Follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
+Test functions are named `should_*`. Pytest does not collect a `test_*` function here, so
+it would never run. Files are still named `test_*.py`.
 
-- `feat:` - New feature
-- `fix:` - Bug fix
-- `docs:` - Documentation changes
-- `style:` - Code style changes (formatting, etc.)
-- `refactor:` - Code refactoring
-- `test:` - Test additions or changes
-- `chore:` - Build process or auxiliary tool changes
+```python
+# src/test/unit/services/test_calculator_service.py, shortened
+def should_perform_addition_operation(self):
+    result = CalculatorClient().calculate(Operation.ADD, 5, 3)
 
-Examples:
-```
-feat: add calculator tool with division operation
-fix: handle division by zero in calculator service
-docs: update architecture decision for services layer
-test: add integration tests for time service
+    assert result["result"] == 8
 ```
 
-## Pull Request Process
-
-1. **Update documentation**: If your changes affect functionality, update relevant docs
-
-2. **Ensure CI passes**: All GitHub Actions workflows must pass:
-   - Tests workflow
-   - Linting workflow
-   - Docker build workflow
-
-3. **Write a clear PR description**:
-   - What does this PR do?
-   - Why is this change needed?
-   - How has it been tested?
-   - Any breaking changes?
-
-4. **Link related issues**: Reference any related issues in the PR description
-
-5. **Request review**: Wait for maintainer review and address feedback
-
-## Architecture Guidelines
-
-This template follows specific architectural patterns. Please maintain consistency:
-
-### Hexagonal Architecture
-
-- **Services Layer** (`services/`): Pure Python business logic, no ADK dependencies
-- **Tools Layer** (`components/tools/custom/`): Thin ADK wrappers that call services
-- **Agents Layer** (`components/agents/`): Agent definitions with tools and callbacks
-- **Config Layer** (`config/`): Environment-driven configuration
-
-### Adding New Components
-
-#### Adding a New Tool
-
-1. **Create service** (if logic is reusable):
-   ```python
-   # services/my_service.py
-   def process_data(data: dict) -> dict:
-       """Pure Python logic - no ADK dependencies."""
-       return {"processed": data}
-   ```
-
-2. **Create tool**:
-   ```python
-   # components/tools/custom/my_tool.py
-   from google.adk.tools import ToolContext
-   from app.services.my_service import process_data
-
-   async def my_tool(data: dict, tool_context: ToolContext) -> dict:
-       """Thin ADK wrapper."""
-       return process_data(data)
-   ```
-
-3. **Add tests**:
-   ```python
-   # test/unit/services/test_my_service.py
-   def test_process_data():
-       result = process_data({"input": "test"})
-       assert result["processed"] == {"input": "test"}
-   ```
-
-4. **Update agent** to include the new tool
-
-#### Adding a New Agent
-
-1. Create folder: `components/agents/my_agent/`
-2. Create `agent.py` with variable matching folder name
-3. Export agent: `my_agent = LlmAgent(...)`
-4. Add tests in `test/unit/components/agents/`
-
-## Testing Guidelines
-
-### Test Coverage Requirements
-
-- Maintain overall coverage at or above 83%
-- All new code should be tested
-- Write both unit and integration tests
-
-### Test Organization
-
-```
-test/
-├── unit/
-│   ├── services/           # Service layer tests (fast)
-│   ├── components/         # Tool and agent tests
-│   └── utils/              # Utility tests
-└── conftest.py             # Test fixtures
-```
-
-### Running Tests
+`src/test/unit/` mirrors `src/app/`; `src/test/integration/` needs PostgreSQL. Paths given
+to `just test` are relative to `src/`:
 
 ```bash
-# Run all tests
-just test
-
-# Run specific test file
-uv run pytest test/unit/services/test_calculator_service.py
-
-# Run with verbose output
-uv run pytest -v
-
-# Run with coverage report
-uv run pytest --cov=app --cov-report=html
+just test test/unit/services/test_calculator_service.py
 ```
-
-## Reporting Issues
-
-### Bug Reports
-
-Include:
-- Clear description of the bug
-- Steps to reproduce
-- Expected vs actual behavior
-- Environment details (Python version, OS, etc.)
-- Relevant logs or error messages
-
-### Feature Requests
-
-Include:
-- Clear description of the feature
-- Use case and motivation
-- Proposed implementation approach (if applicable)
-- Any breaking changes or dependencies
-
-## Code of Conduct
-
-### Our Standards
-
-- Be respectful and inclusive
-- Welcome newcomers and help them learn
-- Focus on constructive feedback
-- Accept responsibility and apologize for mistakes
-- Focus on what is best for the community
-
-### Unacceptable Behavior
-
-- Harassment or discriminatory language
-- Trolling or insulting comments
-- Public or private harassment
-- Publishing others' private information
-- Other conduct inappropriate in a professional setting
-
-## Questions?
-
-If you have questions about contributing:
-- Open a GitHub Discussion
-- Review existing issues and PRs
-- Check the documentation in the `docs/` folder
-
-## License
-
-By contributing, you agree that your contributions will be licensed under the Apache License 2.0.

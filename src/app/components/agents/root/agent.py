@@ -1,21 +1,7 @@
 """
-Root ADK 2.0 Workflow with Callbacks Example.
+The agent that answers questions from the indexed documents.
 
-This demonstrates a complete ADK 2.0 workflow setup with:
-- Custom tools (calculate, get_current_time)
-- Before-agent callback (logs start, initializes state)
-- After-agent callback (logs completion, finalizes state)
-- A workflow root that can grow with sequential, routed, and parallel nodes
-
-Use this pattern when:
-- You need to track agent execution lifecycle
-- You want to initialize/finalize workflow state
-- You need logging and monitoring
-
-Examples:
-- AI personal shopper (product search)
-- Customer service chatbot
-- Document Q&A assistant
+ADK serves ``root_agent``, a workflow with a single node: ``assistant_agent``.
 """
 
 import logging
@@ -45,6 +31,8 @@ assistant_agent = LlmAgent(
     description=SINGLE_AGENT_DESCRIPTION,
     instruction=SINGLE_AGENT_INSTRUCTION,
     tools=[
+        # The abstention evaluation expects these two for questions that need no
+        # search: see eval/offline/datasets/unanswerable.yaml.
         calculate_tool,
         get_current_time_tool,
         index_document,

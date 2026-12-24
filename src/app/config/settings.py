@@ -142,34 +142,20 @@ class Settings(BaseSettings):
 
     # Application metadata
     APP_NAME: str = Field(
-        default="ADK Agent Template",
+        default="RAG experimentation",
         description="Application name displayed in API documentation",
     )
     APP_DESCRIPTION: str = Field(
-        default="Production-ready ADK agent template with best practices",
+        default="Ask questions about your documents with Gemma 4 and EmbeddingGemma 2",
         description="Application description for API documentation",
     )
     APP_VERSION: str = Field(
         default="0.1.0",
         description="Application version",
     )
-    PROJECT_NAME: str = Field(
-        default="adk-agent-template",
-        description="Project identifier used in paths and naming",
-    )
-
-    # Server configuration
-    HOST: str = Field(
-        default="0.0.0.0",
-        description="Server host address (0.0.0.0 for all interfaces)",
-    )
-    PORT: int = Field(
-        default=8000,
-        description="Server port",
-    )
     DEBUG: bool = Field(
         default=False,
-        description="Enable debug mode (disable in production)",
+        description="Log the SQL statements",
     )
 
     # Logging configuration
@@ -180,7 +166,7 @@ class Settings(BaseSettings):
 
     # Agent configuration
     AGENT_NAME: str = Field(
-        default="template_agent",
+        default="rag_agent",
         description="Primary agent name",
     )
     LITELLM_API_BASE: str = Field(
@@ -223,12 +209,6 @@ class Settings(BaseSettings):
     def INSTRUCTIONS_DIR(self) -> str:  # noqa: N802
         """Get the absolute path to the instructions templates directory."""
         return str(Path(__file__).parent.parent / "instructions" / "templates")
-
-    # Session management
-    USER_ID: str = Field(
-        default="api_user",
-        description="Default user ID for session management",
-    )
 
     # RAG configuration
     @property
