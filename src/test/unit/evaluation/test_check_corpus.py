@@ -107,7 +107,7 @@ def should_refuse_an_api_without_a_document_list(check, monkeypatch, response, r
 
 
 def should_stop_the_suite_only_when_there_is_a_problem(check, corpus, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["check_corpus", API_URL])
+    monkeypatch.setenv("RAG_EVAL_API_URL", API_URL)
     monkeypatch.delitem(sys.modules, check.__name__)
 
     def exit_code(uris):

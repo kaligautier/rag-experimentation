@@ -245,7 +245,7 @@ _eval-suite suite *args: _check-uv
             sleep 0.5
         done
     fi
-    PYTHONPATH="$PWD" uv run --frozen python -m eval.offline.check_corpus "$RAG_EVAL_API_URL"
+    PYTHONPATH="$PWD" uv run --frozen python -m eval.offline.check_corpus
     # Delete only this campaign's generated report, so stale results cannot mask failure.
     rm -f "eval/.promptfoo/results/{{ suite }}.json"
     just _promptfoo eval -c eval/offline/{{ suite }}/promptfooconfig.yaml --no-cache --max-concurrency 1 -o "eval/.promptfoo/results/{{ suite }}.json" "${@:2}"

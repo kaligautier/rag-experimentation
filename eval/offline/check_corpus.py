@@ -4,9 +4,10 @@
 indexed before a corpus change, the suite would score other documents and nothing in
 its report would say so.
 
-Run by the suites of the justfile, with the address of the API as its argument.
+Run by the suites of the justfile, which set ``RAG_EVAL_API_URL``.
 """
 
+import os
 import sys
 from collections import Counter
 
@@ -59,4 +60,4 @@ def corpus_problem(api_url: str) -> str | None:
 
 if __name__ == "__main__":
     # A message goes to stderr with status 1; None is a success.
-    sys.exit(corpus_problem(sys.argv[1]))
+    sys.exit(corpus_problem(os.environ["RAG_EVAL_API_URL"]))
