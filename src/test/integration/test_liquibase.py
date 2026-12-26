@@ -39,6 +39,9 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/005-add-chunk-media-type.yaml": (
         "8a276b3b8bba6dd2c8b36d9be7f90bb3821a34eaf8300f724eb3a4d4ccf6ce52"
     ),
+    "changelog/006-store-metadata-in-columns.yaml": (
+        "c6e732ba56baa25bfd06bf250575239fad8e30cf657713af111b695e4ebce869"
+    ),
 }
 
 
