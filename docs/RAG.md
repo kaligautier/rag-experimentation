@@ -13,6 +13,12 @@ the commands; this page explains what they do.
 3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
 4. The document, its chunks and their vectors are saved in one transaction.
 
+In a section that is too long, a code block or a table stays whole when one chunk can hold
+it. Longer code is cut between two functions, else at a blank line, else between two lines,
+and every part keeps its fences and its language. A longer table is cut between two rows,
+and every part repeats the column names. A short text before a block, up to
+`RAG_CHUNK_OVERLAP` tokens (50), is repeated with it when there is room.
+
 An image (`.png`, `.jpg`) or a voice note (`.wav`, `.mp3`) is one chunk. Its vector comes
 from the file itself, sent whole to EmbeddingGemma 2: there is no caption and no
 transcription. The chunk's text is the title of the upload, only there to be displayed.
@@ -107,6 +113,7 @@ SQL statements are logged without their values.
 - Markdown, images and voice notes only, and source files on the local disk only.
 - Chunk sizes are counted with LlamaIndex's tokenizer, not Gemma's, and leave out the
   titles added to each chunk.
+- One line of code or one table row longer than a chunk is cut as ordinary text.
 - The agent answers each message on its own and does not see the earlier ones: write
   complete questions.
 - The database and the source files are not one transaction. A failed request restores

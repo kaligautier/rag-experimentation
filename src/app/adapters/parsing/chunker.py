@@ -3,15 +3,23 @@
 import asyncio
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
+from typing import NamedTuple
 from uuid import UUID
 
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.utils import get_tokenizer
 
+from app.adapters.parsing.blocks import (
+    HEADING,
+    Block,
+    BlockKind,
+    number_code_blocks,
+    read_blocks,
+)
 from app.config.settings import settings
 from app.ports.rag import TextChunkerPort
 from app.services.rag.models import ChunkHierarchy, ChunkMetadata, ParsedChunk
@@ -23,77 +31,13 @@ logger = logging.getLogger(__name__)
 # other request. One thread is enough, and NLTK loads its data without a lock.
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chunker")
 
-# CommonMark stops at six "#", with or without a title. Deeper headings are accepted
-# when they have one; the limit bounds the depth of the tree.
-_HEADING = re.compile(r"(#{1,6}(?=\s|$)|#{7,12}(?=\s+\S))\s*(.*)")
-# A code fence, possibly inside block quotes and list items.
-_FENCE = re.compile(
-    r"(?P<container>(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*)"
-    r"(?P<indent>[ \t]*)(?P<marks>`{3,}|~{3,})(?P<info>.*)"
-)
-
-
-@dataclass(frozen=True)
-class _Fence:
-    """An open code block, whose lines are never headings."""
-
-    marks: str
-    quoted: bool
-    nested: bool
-
-    @classmethod
-    def opened_by(cls, match: re.Match[str]) -> "_Fence | None":
-        """Backticks after the opening ones make it inline code, not a block."""
-        marks, container = match["marks"], match["container"]
-        if marks[0] == "`" and "`" in match["info"]:
-            return None
-        return cls(
-            marks=marks,
-            quoted=">" in container,
-            nested=bool(container) or len(match["indent"].expandtabs(4)) >= 4,
-        )
-
-    def is_closed_by(self, match: re.Match[str]) -> bool:
-        """The same character, at least as many times, and nothing else."""
-        container = match["container"]
-        return (
-            match["marks"].startswith(self.marks)
-            and not match["info"].strip()
-            and not container.strip(" \t>")
-            and (">" in container) == self.quoted
-        )
-
-    def is_left_by(self, line: str, is_heading: bool) -> bool:
-        """The end of a quote or of a list item also ends the block it holds."""
-        if self.quoted:
-            return not line.lstrip().startswith(">")
-        return self.nested and is_heading
-
-
-def _read_headings(lines: Iterable[str]) -> Iterator[tuple[str, re.Match[str] | None]]:
-    """Give each line with its heading, if it is one outside any code block."""
-    fence: _Fence | None = None
-    for line in lines:
-        heading = _HEADING.match(line)
-        if fence and fence.is_left_by(line, heading is not None):
-            fence = None
-        marks = _FENCE.match(line)
-        if fence:
-            if marks and fence.is_closed_by(marks):
-                fence = None
-            yield line, None
-            continue
-        if marks:
-            fence = _Fence.opened_by(marks)
-        yield line, heading
-
 
 def _cut_at_headings(text: str) -> Iterator[tuple[re.Match[str] | None, str]]:
     """Give each heading with the text up to the next one."""
     current: re.Match[str] | None = None
     lines: list[str] = []
-    for line, heading in _read_headings(text.split("\n")):
-        if heading:
+    for line, code_block in number_code_blocks(text.split("\n")):
+        if code_block is None and (heading := HEADING.match(line)):
             yield current, "\n".join(lines).strip()
             current, lines = heading, []
         lines.append(line)
@@ -148,7 +92,7 @@ def _read_section(
 
 
 class HierarchicalChunker(TextChunkerPort):
-    """Build a heading tree; split only oversized leaves with LlamaIndex."""
+    """Build a heading tree; cut only oversized leaves, between blocks if possible."""
 
     def __init__(
         self,
@@ -272,7 +216,57 @@ class HierarchicalChunker(TextChunkerPort):
         ]
 
     def _cut(self, body: str, budget: int, heading_tokens: int) -> list[str]:
-        """Split a text into parts of about this many tokens."""
+        """Cut a section into parts of about this many tokens.
+
+        LlamaIndex sees sentences only: it would cut a table or a code block anywhere.
+        """
+        blocks = read_blocks(body)
+        if all(block.kind is BlockKind.TEXT for block in blocks):
+            return self._cut_text(body, budget, heading_tokens)
+
+        parts: list[list[_Piece]] = []
+        current: list[_Piece] = []
+        # A short text often introduces the code or the table that follows: the next
+        # part starts with it again, like the overlap between two parts of a text.
+        introduction: list[_Piece] = []
+        for block in blocks:
+            room = budget - _size(introduction)
+            for piece in self._cut_block(block, room, budget, heading_tokens):
+                if current and _size([*current, piece]) > budget:
+                    parts.append(current)
+                    fits = _size([*introduction, piece]) <= budget
+                    current = introduction if fits else []
+                current = [*current, piece]
+                repeated = (
+                    block.kind is BlockKind.TEXT and piece.size <= self.chunk_overlap
+                )
+                introduction = [piece] if repeated else []
+        parts.append(current)
+        return ["\n\n".join(piece.text for piece in part) for part in parts]
+
+    def _cut_block(
+        self, block: Block, room: int, budget: int, heading_tokens: int
+    ) -> Iterator["_Piece"]:
+        """Keep a block whole when a part can hold it, else fill the room it has."""
+        whole = self._measure(block.text)
+        if whole.size <= budget:
+            yield whole
+            return
+        for part in map(self._measure, block.cut(room, self._count)):
+            if part.size <= budget:
+                yield part
+            else:
+                texts = self._cut_text(part.text, budget, heading_tokens)
+                yield from map(self._measure, texts)
+
+    def _measure(self, text: str) -> "_Piece":
+        return _Piece(text, self._count(text))
+
+    def _count(self, text: str) -> int:
+        return len(self.tokenizer(text))
+
+    def _cut_text(self, body: str, budget: int, heading_tokens: int) -> list[str]:
+        """Split a text between sentences, with some of the previous part repeated."""
         try:
             if budget < 1:
                 raise ValueError("No token left for the body")
@@ -291,6 +285,18 @@ class HierarchicalChunker(TextChunkerPort):
                     "body_budget_tokens": budget,
                 },
             ) from e
+
+
+class _Piece(NamedTuple):
+    """A block, or a part of one, with its number of tokens."""
+
+    text: str
+    size: int
+
+
+def _size(pieces: list[_Piece]) -> int:
+    """The tokens of these pieces once joined by blank lines."""
+    return sum(piece.size for piece in pieces) + max(len(pieces) - 1, 0)
 
 
 def _require_chunk_count(count: int, limit: int | None) -> None:
