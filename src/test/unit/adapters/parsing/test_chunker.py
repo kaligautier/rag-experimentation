@@ -270,7 +270,8 @@ async def should_leave_the_event_loop_free_while_splitting():
 
     await chunker.split("# Guide\n\nText.")
 
-    assert threads and threading.current_thread() not in threads
+    assert threads
+    assert threading.current_thread() not in threads
 
 
 async def should_split_markdown_nesting_headings_deeper_than_six_levels():
