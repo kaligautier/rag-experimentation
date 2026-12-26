@@ -1,4 +1,4 @@
-"""What the RAG API answers, and the shorter results of the agent's search tool."""
+"""What the RAG API answers, and the shorter results of the agent's tools."""
 
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
@@ -9,6 +9,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from app.services.rag.models import (
     ChunkHierarchy,
     ChunkMetadata,
+    Document,
     IndexationResult,
     MediaType,
     SearchHit,
@@ -99,6 +100,20 @@ class AgentSearchResponse(_Success):
         return cls(
             result_count=len(hits), results=[AgentPassage.of(hit) for hit in hits]
         )
+
+
+class AgentDocumentList(_Success):
+    """Titles alone, to spare a small model's context.
+
+    ``total`` counts every document, even when only some are listed.
+    """
+
+    total: int
+    documents: list[str]
+
+    @classmethod
+    def of(cls, documents: list[Document], total: int) -> Self:
+        return cls(total=total, documents=[document.title for document in documents])
 
 
 class IndexResponse(_Success):

@@ -69,12 +69,14 @@ class TestRootAgent:
         assert get_current_time_tool in assistant_agent.tools
 
     def should_have_rag_tools(self):
-        """The assistant can index and search documents alongside the demo tools."""
+        """The assistant can index, list and search documents."""
         from app.components.agents.root.agent import assistant_agent
         from app.components.tools.custom.index_document import index_document
+        from app.components.tools.custom.list_documents import list_documents
         from app.components.tools.custom.search_documents import search_documents
 
         assert index_document in assistant_agent.tools
+        assert list_documents in assistant_agent.tools
         assert search_documents in assistant_agent.tools
 
     def should_have_before_agent_callback(self):

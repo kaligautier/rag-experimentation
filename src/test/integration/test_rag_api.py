@@ -18,6 +18,7 @@ from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.application import register_error_handlers
 from app.components.tools.custom.index_document import index_document as index_tool
+from app.components.tools.custom.list_documents import list_documents as list_tool
 from app.components.tools.custom.search_documents import search_documents as search_tool
 from app.config.settings import settings
 from app.routes import rag
@@ -188,6 +189,31 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")
     assert [hit["document"] for hit in agent["results"]] == ["My text"]
+
+
+async def should_list_the_newest_titles_with_the_tool_and_release_its_session(
+    repository, rag_runtime
+):
+    stats, _, _ = rag_runtime
+    for day in range(1, 32):
+        for hour in range(4):
+            await repository.create_document(
+                Document(
+                    title=f"{day}/{hour}",
+                    uri="lesson.md",
+                    mime_type="text/markdown",
+                    content_hash=f"{day}/{hour}",
+                    status=DocumentStatus.INDEXED,
+                    created_at=datetime(2026, 1, day, hour),
+                )
+            )
+    await repository.session.commit()
+
+    listing = await list_tool()
+
+    assert (listing["total"], len(listing["documents"])) == (124, 100)
+    assert listing["documents"][:5] == ["31/3", "31/2", "31/1", "31/0", "30/3"]
+    assert stats["active"] == 0
 
 
 async def should_refuse_a_file_that_is_not_what_its_extension_says(
