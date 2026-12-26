@@ -1,6 +1,8 @@
+# A pattern without **/ only applies to the root of the repository.
+
 # Python
-__pycache__/
-*.py[cod]
+**/__pycache__/
+**/*.py[cod]
 *$py.class
 *.so
 
@@ -39,8 +41,11 @@ docs/
 .gitignore
 
 # Environment files (will be mounted or passed at runtime)
-.env
-.env.*
+**/.env
+**/.env.*
+
+# Local ADK sessions: conversations with the agent and the passages it read
+**/.adk/
 
 # Logs
 *.log
@@ -50,6 +55,9 @@ logs/
 *.tmp
 temp/
 tmp/
+
+# Operating system metadata
+**/.DS_Store
 
 # Development files
 justfile

@@ -108,19 +108,13 @@ answer and the Vertex judge returns `correct=true`.
 Vertex smoke test:
 
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \
-  eval/rag/correctness/datasets/rag_correctness.test.json \
-  --config_file_path eval/rag/correctness/eval_config.json \
-  --print_detailed_results
+just eval-adk
 ```
 
 RAG evaluation against the already indexed GR20 document:
 
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \
-  eval/rag/correctness/datasets/rag_correctness_gr20.test.json \
-  --config_file_path eval/rag/correctness/eval_config.json \
-  --print_detailed_results
+just eval-adk rag_correctness_gr20
 ```
 
 ## Recorded evaluation evidence

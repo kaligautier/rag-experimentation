@@ -43,7 +43,8 @@ class BoundedUploadRoute(APIRoute):
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
-                return
+                # Nobody reads this answer, but ADK's middleware fails without one.
+                raise InvalidInputError("The client stopped before the end of the file")
             chunk = message.get("body", b"")
             if len(body) + len(chunk) > limit:
                 raise too_large()

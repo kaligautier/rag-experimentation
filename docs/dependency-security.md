@@ -30,6 +30,10 @@ one google-adk 2.17.1 declares for its optional LiteLLM extra
 (`>=1.84,<1.106.3`), which this project does not install; the unit tests build the
 ADK connector with the locked version.
 
+The `adk-eval` group holds what `adk eval` imports, for `just eval-adk` only. The extra
+`google-adk[eval]` is not used, because it also limits LiteLLM to older versions.
+`just install` and the image leave the group out, so CI does not audit it.
+
 `idna>=3.18` is listed with them: the patched `httpx2` requires it, and without
 it the resolver keeps the locked `idna` and falls back to an older
 `huggingface-hub` instead of upgrading `httpx2`.

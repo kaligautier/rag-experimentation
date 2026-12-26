@@ -61,8 +61,9 @@ RUN chmod +x start_server.sh
 
 USER app
 
-# Add virtualenv to PATH
-ENV PATH="/app/.venv/bin:$PATH"
+# Add virtualenv to PATH, and take the settings from the environment only
+ENV PATH="/app/.venv/bin:$PATH" \
+    DOCKER_ENV=true
 
 # Expose port
 EXPOSE 8000

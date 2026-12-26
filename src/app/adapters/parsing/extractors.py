@@ -24,6 +24,12 @@ class MarkdownExtractor(TextExtractorPort):
                 "Markdown document must be valid UTF-8",
                 details={"reason": e.reason, "offset": e.start},
             ) from e
+        if "\0" in text:
+            # Valid UTF-8, but PostgreSQL cannot store it. UTF-16 is the usual cause.
+            raise UnsupportedDocumentError(
+                "Markdown document must not contain null characters; save it as UTF-8",
+                details={"offset": text.index("\0")},
+            )
         logger.info("Extracted markdown: %s chars", len(text))
         return text
 

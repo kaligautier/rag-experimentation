@@ -43,6 +43,7 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first |
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
+| `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
 Export `LITELLM_API_KEY` and real database passwords in the shell that starts the
 API, never in `.env`. An exported variable wins over the file.
@@ -56,7 +57,7 @@ docker compose up -d postgres
 just migrate
 ```
 
-**Another PostgreSQL**, where the `vector` extension (pgvector) is available:
+**Another PostgreSQL**, where the `vector` extension (pgvector) 0.7 or later is available:
 
 ```bash
 export RAG_DB_URL="$(<command that prints postgresql+asyncpg://user:password@host:port/database?ssl=require>)"
@@ -102,6 +103,24 @@ assertions, and `/dev-ui` offers a chat in the browser.
 
 Your own documents are UTF-8 Markdown files, uploaded one per request. Headings
 matter: each section becomes a passage, embedded with the titles above it.
+
+## Docker and access to the API
+
+`just build` builds the image, and `just run` starts it on `127.0.0.1:8000` with the
+`LITELLM_` and `RAG_` settings of your shell.
+
+The API has no user accounts. Whoever reaches it can read the conversations, search and
+delete the documents, and use your proxy key through the agent. Before you open it to a
+network, export a token, or put a proxy that authenticates in front:
+
+```bash
+export ADK_API_TOKEN="$(<command that prints the token from your secret store>)"
+curl -H "Authorization: Bearer $ADK_API_TOKEN" "$API/rag/documents"
+```
+
+Every route then asks for the token, except `/health` and `/version`. Keep `DEV_UI` off
+there: it also serves debug routes that show the content of every conversation, and its
+chat cannot send the token.
 
 ## Images and voice notes
 

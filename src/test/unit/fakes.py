@@ -10,6 +10,7 @@ def fake_unit_of_work() -> AsyncMock:
     uow = AsyncMock(spec=RagUnitOfWork)
     uow.rag = AsyncMock(spec=RagRepositoryPort)
     uow.rag.get_document_by_hash.return_value = None
-    uow.rag.find_other_embedding_model.return_value = None
+    uow.rag.create_document.return_value = True
+    uow.rag.find_documents_of_other_models.return_value = []
     uow.rag.update_document.side_effect = lambda document: document
     return uow

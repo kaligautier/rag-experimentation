@@ -9,9 +9,15 @@ from app.services.rag.document_source import (
     source_filename,
     source_key,
     stored_source_key,
+    validate_filename,
+    validate_text,
 )
 from app.services.rag.models import Document
-from app.utils.error import ConfigurationError, UnsafeStoragePathError
+from app.utils.error import (
+    ConfigurationError,
+    InvalidInputError,
+    UnsafeStoragePathError,
+)
 
 
 def document() -> Document:
@@ -44,6 +50,24 @@ def should_read_the_filename_back_from_the_key(filename):
 def should_reject_path_components_in_uploaded_filenames(filename):
     with pytest.raises(ValueError, match="filename"):
         source_key(uuid4(), "content-hash", filename)
+
+
+def should_limit_the_filename_to_what_a_file_system_accepts():
+    longest = "é" * 126 + ".md"
+
+    assert validate_filename(longest) == longest
+    with pytest.raises(UnsafeStoragePathError, match="255 bytes"):
+        validate_filename(f"é{longest}")
+
+
+@pytest.mark.parametrize("value", ["a\0b", "half " + chr(0xD83D), "too long"])
+def should_refuse_a_text_that_the_database_cannot_store(value):
+    with pytest.raises(InvalidInputError) as caught:
+        validate_text("title", value, max_length=7)
+
+    assert caught.value.details["field"] == "title"
+    assert value not in str(caught.value)
+    validate_text("title", "Été", max_length=7)
 
 
 @pytest.mark.parametrize("suffix", ["", "/guide.md"])

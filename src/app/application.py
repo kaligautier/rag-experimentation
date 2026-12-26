@@ -2,16 +2,19 @@
 
 import logging
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from google.adk.cli.fast_api import get_fast_api_app
+from starlette.exceptions import HTTPException
 
 from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import close_db, init_db
 from app.config.settings import settings
 from app.routes import rag
-from app.utils.error import AppError
+from app.utils.error import AppError, ErrorCode
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,50 @@ async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
     return JSONResponse(status_code=error.status_code, content=payload)
 
 
+async def validation_error_handler(
+    request: Request, error: RequestValidationError
+) -> JSONResponse:
+    """Say which fields are wrong, without quoting what they hold."""
+    errors = [
+        {"loc": list(item["loc"]), "msg": item["msg"], "type": item["type"]}
+        for item in error.errors()
+    ]
+    logger.warning(
+        "%s %s refused: %s invalid fields",
+        request.method,
+        request.url.path,
+        len(errors),
+    )
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error_code": ErrorCode.INVALID_INPUT.name,
+            "message": "Invalid input provided",
+            "details": {"errors": errors},
+        },
+    )
+
+
+async def http_error_handler(request: Request, error: HTTPException) -> JSONResponse:
+    """Render the errors of ADK and of the router, named after their HTTP status.
+
+    ADK's own text is left out: it can hold a path of the server.
+    """
+    try:
+        status = HTTPStatus(error.status_code)
+        code, message = status.name, status.phrase
+    except ValueError:
+        code, message = "HTTP_ERROR", "The request failed"
+    logger.warning(
+        "%s %s answered %s", request.method, request.url.path, error.status_code
+    )
+    return JSONResponse(
+        status_code=error.status_code,
+        content={"error_code": code, "message": message, "details": {}},
+        headers=error.headers,
+    )
+
+
 async def unexpected_error_handler(request: Request, error: Exception) -> JSONResponse:
     """Return a generic 500; the traceback stays in the logs."""
     # Starlette re-raises unexpected errors; the ASGI server logs the traceback.
@@ -61,18 +108,24 @@ async def unexpected_error_handler(request: Request, error: Exception) -> JSONRe
 def register_error_handlers(app: FastAPI) -> None:
     """Apply to all app routes, including ADK: typed status or a generic 500."""
     # Starlette types handlers as taking ``Exception``; it only calls this one
-    # with the registered ``AppError`` subclass.
+    # with the registered class.
     app.add_exception_handler(AppError, app_error_handler)  # ty: ignore[invalid-argument-type]
+    app.add_exception_handler(RequestValidationError, validation_error_handler)  # ty: ignore[invalid-argument-type]
+    app.add_exception_handler(HTTPException, http_error_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(Exception, unexpected_error_handler)
 
 
 def create_app() -> FastAPI:
-    """Create and configure the FastAPI application instance."""
+    """Create and configure the FastAPI application instance.
+
+    ADK provides ``/health``, and asks for a bearer token on every other route when
+    ADK_API_TOKEN is set.
+    """
 
     # Create FastAPI app with ADK integration
     app: FastAPI = get_fast_api_app(
         agents_dir=settings.AGENT_DIR,
-        web=True,  # Enable web UI
+        web=settings.DEV_UI,
         lifespan=rag_lifespan,
     )
 
@@ -85,28 +138,10 @@ def create_app() -> FastAPI:
     app.include_router(rag.router)
     register_error_handlers(app)
 
-    # Add custom health check endpoint
-    @app.get("/health", tags=["Health"], summary="Health Check")
-    async def health_check():
-        """
-        Health check endpoint for monitoring systems.
-
-        Returns:
-            JSONResponse: A simple JSON response with status "ok"
-        """
-        return JSONResponse(
-            content={
-                "status": "ok",
-                "app": settings.APP_NAME,
-                "version": settings.APP_VERSION,
-            },
-            status_code=200,
-        )
-
     logger.info(
         f"FastAPI application created: {settings.APP_NAME} v{settings.APP_VERSION}"
     )
     logger.info(f"Agent directory: {settings.AGENT_DIR}")
-    logger.info("Web UI enabled: True")
+    logger.info("Web UI enabled: %s", settings.DEV_UI)
 
     return app

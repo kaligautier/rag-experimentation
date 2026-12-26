@@ -1,6 +1,6 @@
 """What the RAG API answers, and the shorter results of the agent's search tool."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -20,6 +20,11 @@ class _View(BaseModel):
     """Reads its fields from the domain object of the same name."""
 
     model_config = ConfigDict(from_attributes=True)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Name the time zone of a stored date, which a browser would take for local."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 class _Success(BaseModel):
@@ -122,7 +127,7 @@ class DocumentSummary(_View):
     uri: str
     chunk_count: int
     leaf_count: int
-    created_at: datetime
+    created_at: Annotated[datetime, AfterValidator(_as_utc)]
 
 
 class DocumentListResponse(_Success):

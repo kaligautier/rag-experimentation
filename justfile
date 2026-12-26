@@ -38,10 +38,10 @@ migrate-external network="bridge":
         -v "{{ source_directory() }}/src/liquibase:/liquibase/changelog:ro" -w /liquibase/changelog \
         liquibase/liquibase:4.33 --changelog-file=db.changelog-master.yaml update
 
-# Launch agent as API server
+# Launch agent as API server, with ADK's chat at /dev-ui
 [group('run')]
 api port="8000": _check-uv
-    cd {{ source_directory() }}/src && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
+    cd {{ source_directory() }}/src && DEV_UI="${DEV_UI:-true}" uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
 # Format code with ruff
 [group('quality')]
@@ -81,11 +81,11 @@ pre-commit: format lint typecheck test
 build:
     cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
 
-# Run the Docker container with every LITELLM_ and RAG_ setting. From the container, this machine is host.docker.internal, not 127.0.0.1
+# Run the Docker container, for this machine only, with ADK_API_TOKEN, DEV_UI and every LITELLM_ and RAG_ setting. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
 run:
-    docker run -p 8000:8000 \
-        $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+)=.*/-e \1/p') \
+    docker run -p 127.0.0.1:8000:8000 \
+        $(env | sed -nE 's/^((LITELLM|RAG)_[A-Z_]+|ADK_API_TOKEN|DEV_UI)=.*/-e \1/p') \
         adk-agent-template:latest local
 
 # Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.
@@ -118,21 +118,30 @@ eval-abstention *args:
 eval-retrieval *args:
     @just _eval-suite retrieval "$@"
 
-# Recreate the rag_eval database, migrate it and index the evaluation corpus with the configured embedding model
+# Recreate the rag_eval database, migrate it and index the evaluation corpus with the configured embedding model. A database of your own (RAG_EVAL_DB_URL) is never erased: it must be migrated and empty
 [group('eval')]
 eval-index: _check-uv
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ source_directory() }}
-    docker compose up -d --wait postgres
-    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U rag_user -d rag_db \
-        -c "DROP DATABASE IF EXISTS rag_eval WITH (FORCE)" -c "CREATE DATABASE rag_eval"
-    docker compose run --rm liquibase \
-        --url=jdbc:postgresql://postgres:5432/rag_eval --username=rag_user --password=secret \
-        --changelog-file=db.changelog-master.yaml update
+    if [ -z "${RAG_EVAL_DB_URL:-}" ]; then
+        docker compose up -d --wait postgres
+        docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U rag_user -d rag_db \
+            -c "DROP DATABASE IF EXISTS rag_eval WITH (FORCE)" -c "CREATE DATABASE rag_eval"
+        docker compose run --rm liquibase \
+            --url=jdbc:postgresql://postgres:5432/rag_eval --username=rag_user --password=secret \
+            --changelog-file=db.changelog-master.yaml update
+    fi
     export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
     PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
+
+# ADK evaluation of the answers, judged on Vertex AI (billable): rag_correctness or rag_correctness_gr20
+[group('eval')]
+eval-adk dataset="rag_correctness": _check-uv
+    cd {{ source_directory() }} && PYTHONPATH=src:. uv run --group adk-eval adk eval \
+        src/app/components/agents/root "eval/rag/correctness/datasets/{{ dataset }}.test.json" \
+        --config_file_path eval/rag/correctness/eval_config.json --print_detailed_results
 
 # Validate every Promptfoo configuration without calling a model
 [group('eval')]

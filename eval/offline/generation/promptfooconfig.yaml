@@ -11,6 +11,9 @@ providers:
   config:
     timeout: 180000
     otlp_endpoint: http://localhost:4318
+    # An answer without a search fails retrieval_decision and is still judged: as an
+    # error, it would count as a wrong answer in crag_score.
+    require_search: false
 sharing: false
 evaluateOptions:
   maxConcurrency: 1

@@ -112,12 +112,16 @@ that no corpus sentence matches it. A binary `llm-rubric` interpolates
 the query and the expected behaviour, because `llm-rubric` does not see the question
 otherwise. Out-of-corpus and false-premise cases must search before answering;
 should-not cases must call `calculate` or `get_current_time` and never
-`search_documents`. The provider runs with `require_search: false` here.
+`search_documents`.
+
+Both suites run the provider with `require_search: false`. An answer given without a search
+is judged like the others and fails `retrieval_decision`; as an error, it would count as a
+wrong answer in `crag_score`.
 
 ### Retrieval
 
-`retrieve.py` runs one retriever and prints the ranked sections, one block per rank
-(`#1`, the section label, then its text). `tests.py` turns each `golden.yaml` case
+`retrieve.py` runs one retriever and prints the sections, best first, one block each
+(`---`, the section label, then its text). `tests.py` turns each `golden.yaml` case
 into three native assertions over that output:
 
 | Metric | Assertion | Blocking | Formula over the top k |
@@ -366,6 +370,10 @@ measured: `RAG_TOP_K=5` and `RAG_SIMILARITY_THRESHOLD=0`, overridden with
 `RAG_EVAL_TOP_K` and `RAG_EVAL_SIMILARITY_THRESHOLD`. Chunking follows the
 application's settings (300 tokens, overlap 50); gold labels are heading paths, so
 they do not depend on it.
+
+The suites read `rag_eval` in the Docker database, or the database of `RAG_EVAL_DB_URL`.
+`just eval-index` never erases the latter: migrate it with `just migrate-external` and
+leave it empty first.
 
 Each case runs in its own event loop inside one Python process kept by Promptfoo.
 `eval/lifecycle.py` closes the embeddings client and the database pool after every

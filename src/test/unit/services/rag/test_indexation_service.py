@@ -18,8 +18,11 @@ from app.services.rag.models import (
     ParsedChunk,
 )
 from app.utils.error import (
+    DocumentLimitError,
+    DocumentNotFoundError,
     DocumentNotIndexedError,
     EmptyDocumentError,
+    InvalidInputError,
     UnsupportedDocumentError,
 )
 from test.unit.fakes import fake_unit_of_work
@@ -241,15 +244,47 @@ async def should_reject_oversized_content_before_database_or_embeddings():
 
 
 async def should_reject_too_many_chunks_before_embeddings():
-    indexing = Indexing(
-        sections=["# First\nBody", "# Second\nBody"], MAX_CHUNKS_PER_DOC=1
-    )
+    indexing = Indexing(MAX_CHUNKS_PER_DOC=1)
+    indexing.chunker.split.side_effect = DocumentLimitError()
 
-    with pytest.raises(ValueError, match="maximum chunk count"):
+    with pytest.raises(DocumentLimitError):
         await indexing.service.index_document(CONTENT, **UPLOAD)
 
+    indexing.chunker.split.assert_awaited_once_with(TEXT, max_chunks=1)
     indexing.embeddings.embed_documents.assert_not_awaited()
     indexing.uow.rag.create_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize("field", ["title", "uri"])
+async def should_reject_a_text_that_cannot_be_stored_before_embeddings(field):
+    indexing = Indexing()
+
+    with pytest.raises(InvalidInputError):
+        await indexing.service.index_document(CONTENT, **{**UPLOAD, field: "a\0b"})
+
+    indexing.embeddings.embed_documents.assert_not_awaited()
+
+
+async def should_reuse_the_document_that_another_upload_stored_meanwhile():
+    indexing = Indexing()
+    stored = stored_document(**embedding_space(indexing.config))
+    indexing.uow.rag.get_document_by_hash.side_effect = [None, stored]
+    indexing.uow.rag.create_document.return_value = False
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD)
+
+    assert (result.document, result.created, result.chunk_count) == (stored, False, 26)
+    indexing.uow.rag.add_chunks.assert_not_awaited()
+    indexing.uow.commit.assert_not_awaited()
+    indexing.storage.put.assert_not_awaited()
+
+
+async def should_ask_for_a_new_upload_when_the_other_document_is_gone():
+    indexing = Indexing()
+    indexing.uow.rag.create_document.return_value = False
+
+    with pytest.raises(DocumentNotFoundError, match="send it again"):
+        await indexing.service.index_document(CONTENT, **UPLOAD)
 
 
 async def should_reject_a_document_without_text():

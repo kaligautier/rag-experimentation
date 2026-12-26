@@ -36,6 +36,9 @@ RUN_CONFIG = RunConfig(
     telemetry=TelemetryConfig(capture_message_content=ContentCapturingMode.SPAN_ONLY)
 )
 
+# Promptfoo stops the whole case on an empty context instead of scoring it 0.
+NO_PASSAGE = "(aucun passage récupéré)"
+
 _logger = logging.getLogger(__name__)
 
 
@@ -55,7 +58,7 @@ def _otlp_endpoint(options: dict[str, Any]) -> str:
 
 
 def _require_search(options: dict[str, Any]) -> bool:
-    """Answerable suites fail without a search; abstention cases may skip it."""
+    """Whether an answer without a search is an error; the suites score it instead."""
     return options.get("config", {}).get("require_search", True) is not False
 
 
@@ -256,14 +259,16 @@ async def _run_workflow_provider(prompt, options, context):
                 run_config=RUN_CONFIG,
             ):
                 events.append(event)
+        evidence = _capture_documents(
+            _tracer_provider_state.spans.get_finished_spans(),
+            trace.get_current_span().get_span_context().trace_id,
+            require_search=_require_search(options),
+        )
         return {
             "output": _final_text_from_events(events),
             "metadata": {
-                **_capture_documents(
-                    _tracer_provider_state.spans.get_finished_spans(),
-                    trace.get_current_span().get_span_context().trace_id,
-                    require_search=_require_search(options),
-                ),
+                **evidence,
+                "documents": evidence["documents"] or [NO_PASSAGE],
                 "event_count": len(events),
             },
             "tokenUsage": _extract_token_usage(events),

@@ -8,7 +8,7 @@ import pytest
 from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.interrogation_service import InterrogationService
-from app.services.rag.models import MediaType, SearchHit, SearchParameters
+from app.services.rag.models import Document, MediaType, SearchHit, SearchParameters
 from app.utils.error import EmbeddingSchemaMismatchError
 from test.unit.fakes import fake_unit_of_work
 
@@ -53,7 +53,7 @@ async def should_forward_query_embedding_and_search_options(
 
     assert results == [hit]
     uow.require_embedding_schema.assert_awaited_once()
-    uow.rag.find_other_embedding_model.assert_awaited_once_with(
+    uow.rag.find_documents_of_other_models.assert_awaited_once_with(
         settings.rag.EMBEDDING_MODEL
     )
     embeddings.embed_query.assert_awaited_once_with(
@@ -73,7 +73,14 @@ def should_take_the_default_search_parameters_from_the_settings(monkeypatch):
 
 async def should_refuse_to_search_the_vectors_of_another_model():
     embeddings, uow = AsyncMock(spec=EmbeddingsServicePort), fake_unit_of_work()
-    uow.rag.find_other_embedding_model.return_value = "previous-model"
+    blocking = Document(
+        title="Return policy",
+        uri="policy.md",
+        mime_type="text/markdown",
+        content_hash="0",
+        embedding_model="previous-model",
+    )
+    uow.rag.find_documents_of_other_models.return_value = [blocking]
     service = InterrogationService(uow, embeddings, settings.rag)
 
     with pytest.raises(EmbeddingSchemaMismatchError) as error:
@@ -82,6 +89,7 @@ async def should_refuse_to_search_the_vectors_of_another_model():
     assert error.value.details == {
         "stored": "previous-model",
         "expected": settings.rag.EMBEDDING_MODEL,
+        "document_ids": [str(blocking.id)],
     }
     embeddings.embed_query.assert_not_awaited()
 

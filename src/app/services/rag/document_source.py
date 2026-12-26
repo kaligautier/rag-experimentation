@@ -8,7 +8,16 @@ from uuid import UUID
 
 from app.ports.rag import ObjectStoragePort
 from app.services.rag.models import Document
-from app.utils.error import ConfigurationError, UnsafeStoragePathError
+from app.utils.error import (
+    ConfigurationError,
+    InvalidInputError,
+    UnsafeStoragePathError,
+)
+
+# The limit of the usual file systems, and the widths of the columns.
+MAX_FILENAME_BYTES = 255
+MAX_TITLE_LENGTH = 500
+MAX_URI_LENGTH = 1000
 
 
 def is_markdown(filename: str) -> bool:
@@ -28,7 +37,30 @@ def validate_filename(filename: str) -> str:
         or Path(filename).name != filename
     ):
         raise UnsafeStoragePathError("Uploaded filename must not contain a path")
+    if len(filename.encode("utf-8", "surrogatepass")) > MAX_FILENAME_BYTES:
+        raise UnsafeStoragePathError(
+            f"Uploaded filename must not exceed {MAX_FILENAME_BYTES} bytes",
+            details={"limit_bytes": MAX_FILENAME_BYTES},
+        )
     return filename
+
+
+def validate_text(field: str, value: str, max_length: int) -> None:
+    """Refuse what the database cannot store, before the embeddings are computed."""
+    if len(value) > max_length:
+        raise InvalidInputError(
+            f"The {field} must not exceed {max_length} characters",
+            details={"field": field, "limit_characters": max_length},
+        )
+    try:
+        storable = b"\0" not in value.encode("utf-8")
+    except UnicodeEncodeError:  # Half of a surrogate pair.
+        storable = False
+    if not storable:
+        raise InvalidInputError(
+            f"The {field} contains characters that cannot be stored",
+            details={"field": field},
+        )
 
 
 def source_key(document_id: UUID, content_hash: str, filename: str = "") -> str:
