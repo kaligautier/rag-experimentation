@@ -22,32 +22,40 @@ _QUOTE = " \t>"
 
 @dataclass(frozen=True)
 class _Fence:
-    """An open code block, whose lines are never headings."""
+    """The line that opens a code block, whose lines are never headings."""
 
     marks: str
+    info: str
+    # What each line of the block holds before the code: quote signs and indentation.
+    margin: str
     quoted: bool
     nested: bool
 
     @classmethod
-    def opened_by(cls, match: re.Match[str]) -> "_Fence | None":
+    def opened_by(cls, line: str) -> "_Fence | None":
         """Backticks after the opening ones make it inline code, not a block."""
-        marks, container = match["marks"], match["container"]
-        if marks[0] == "`" and "`" in match["info"]:
+        match = _FENCE.match(line)
+        if match is None or (match["marks"][0] == "`" and "`" in match["info"]):
             return None
+        container, indent = match["container"], match["indent"]
         return cls(
-            marks=marks,
+            marks=match["marks"],
+            info=match["info"],
+            # Only the first line of a list item holds its bullet or its number.
+            margin=re.sub(r"[^\s>]", " ", container) + indent,
             quoted=">" in container,
-            nested=bool(container) or len(match["indent"].expandtabs(4)) >= 4,
+            nested=bool(container) or len(indent.expandtabs(4)) >= 4,
         )
 
-    def is_closed_by(self, match: re.Match[str]) -> bool:
+    def is_closed_by(self, line: str) -> bool:
         """The same character, at least as many times, and nothing else."""
-        container = match["container"]
+        match = _FENCE.match(line)
         return (
-            match["marks"].startswith(self.marks)
+            match is not None
+            and match["marks"].startswith(self.marks)
             and not match["info"].strip()
-            and not container.strip(_QUOTE)
-            and (">" in container) == self.quoted
+            and not match["container"].strip(_QUOTE)
+            and (">" in match["container"]) == self.quoted
         )
 
     def is_left_by(self, line: str) -> bool:
@@ -55,6 +63,11 @@ class _Fence:
         if self.quoted:
             return not line.lstrip().startswith(">")
         return self.nested and HEADING.match(line) is not None
+
+    def code_of(self, line: str) -> str:
+        """The line without its margin, nor the spaces of a blank one."""
+        code = line.removeprefix(self.margin)
+        return code if code.strip(_QUOTE) else ""
 
 
 def number_code_blocks(lines: Iterable[str]) -> Iterator[tuple[str, int | None]]:
@@ -64,16 +77,14 @@ def number_code_blocks(lines: Iterable[str]) -> Iterator[tuple[str, int | None]]
     for line in lines:
         if fence and fence.is_left_by(line):
             fence = None
-        marks = _FENCE.match(line)
-        if fence:
-            if marks and fence.is_closed_by(marks):
-                fence = None
+        if fence is None:
+            fence = _Fence.opened_by(line)
+            number += fence is not None
+            yield line, number if fence else None
+        else:
             yield line, number
-            continue
-        fence = _Fence.opened_by(marks) if marks else None
-        if fence:
-            number += 1
-        yield line, number if fence else None
+            if fence.is_closed_by(line):
+                fence = None
 
 
 class BlockKind(Enum):
@@ -114,36 +125,27 @@ class Block:
 
     def _cut_code(self, limit: int, count_tokens: Callable[[str], int]) -> list[str]:
         opening, *body = self.lines
-        fence = _FENCE.match(opening)
+        fence = _Fence.opened_by(opening)
         if fence is None:
             return [self.text]
-        last = _FENCE.match(body[-1]) if body else None
-        opened = _Fence.opened_by(fence)
-        if last and opened and opened.is_closed_by(last):
+        if body and fence.is_closed_by(body[-1]):
             body.pop()
-        # The next parts are in the same quote or list item, but do not start a new one.
-        margin = re.sub(r"[^\s>]", " ", fence["container"]) + fence["indent"]
 
-        def bare(line: str) -> str:
-            if line.startswith(margin):
-                return line[len(margin) :]
-            return line if line.strip(_QUOTE) else ""
+        def follows_blank_line(before: str, line: str) -> bool:
+            return bool(fence.code_of(line)) and not fence.code_of(before)
 
-        def follows_blank(before: str, line: str) -> bool:
-            return bool(bare(line).strip()) and not bare(before).strip()
+        def starts_function(before: str, line: str) -> bool:
+            return (
+                follows_blank_line(before, line)
+                and not fence.code_of(line)[0].isspace()
+            )
 
         return _cut_lines(
             body,
             [opening],
-            [f"{margin}{fence['marks']}{fence['info']}"],
-            [f"{margin}{fence['marks']}"],
-            [
-                lambda before, line: (
-                    follows_blank(before, line) and not bare(line)[0].isspace()
-                ),
-                follows_blank,
-                _any,
-            ],
+            [f"{fence.margin}{fence.marks}{fence.info}"],
+            [f"{fence.margin}{fence.marks}"],
+            [starts_function, follows_blank_line, _any],
             limit,
             count_tokens,
         )

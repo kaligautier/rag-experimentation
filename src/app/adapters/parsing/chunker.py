@@ -226,8 +226,6 @@ class HierarchicalChunker(TextChunkerPort):
 
         parts: list[list[_Piece]] = []
         current: list[_Piece] = []
-        # A short text often introduces the code or the table that follows: the next
-        # part starts with it again, like the overlap between two parts of a text.
         introduction: list[_Piece] = []
         for block in blocks:
             room = budget - _size(introduction)
@@ -237,10 +235,7 @@ class HierarchicalChunker(TextChunkerPort):
                     fits = _size([*introduction, piece]) <= budget
                     current = introduction if fits else []
                 current = [*current, piece]
-                repeated = (
-                    block.kind is BlockKind.TEXT and piece.size <= self.chunk_overlap
-                )
-                introduction = [piece] if repeated else []
+                introduction = self._introduction(block, piece)
         parts.append(current)
         return ["\n\n".join(piece.text for piece in part) for part in parts]
 
@@ -258,6 +253,14 @@ class HierarchicalChunker(TextChunkerPort):
             else:
                 texts = self._cut_text(part.text, budget, heading_tokens)
                 yield from map(self._measure, texts)
+
+    def _introduction(self, block: Block, piece: "_Piece") -> list["_Piece"]:
+        """What the next part repeats, like the overlap between two parts of a text.
+
+        A short text often introduces the code or the table that follows.
+        """
+        is_short = piece.size <= self.chunk_overlap
+        return [piece] if block.kind is BlockKind.TEXT and is_short else []
 
     def _measure(self, text: str) -> "_Piece":
         return _Piece(text, self._count(text))
