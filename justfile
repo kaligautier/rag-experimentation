@@ -153,6 +153,9 @@ eval-api port="8001": _check-uv
     export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
     # Sessions stay in memory: a campaign leaves nothing in the .adk/ of `just api`.
     export ADK_DISABLE_LOCAL_STORAGE=1
+    # The suites send no token, and this server listens on this machine only. Empty, not
+    # unset: the application would read it again from .env.
+    export ADK_API_TOKEN=
     cd src && uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port {{ port }}
 
 # Validate every Promptfoo configuration without calling a model
