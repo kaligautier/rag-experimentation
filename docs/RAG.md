@@ -54,6 +54,10 @@ scores and other options of `POST /rag/search` would fill the context of a small
 Its instruction is
 [`agent_instruction.j2`](../src/app/instructions/templates/agent_instruction.j2).
 
+When you ask it which documents are indexed, the agent calls `list_documents` instead. It
+gets the number of documents and the titles of the 100 newest, images and voice notes
+included. `GET /rag/documents` gives their other details, and the older ones.
+
 ## Embeddings
 
 EmbeddingGemma expects a prefix before each text, which the application adds:
