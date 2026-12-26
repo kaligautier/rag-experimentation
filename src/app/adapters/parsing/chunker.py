@@ -129,6 +129,24 @@ class _Section:
         return self.has_body or bool(self.children)
 
 
+def _read_section(
+    heading: re.Match[str] | None, content: str, ancestors: list[_Section]
+) -> _Section:
+    """Describe a section by its own heading and the titles above it."""
+    titles = [
+        ancestor.metadata.section_title
+        for ancestor in ancestors
+        if ancestor.metadata.section_title
+    ]
+    metadata = ChunkMetadata(
+        header_path=f"/{'/'.join(titles)}/" if titles else "/",
+        section_title=(heading[2].strip() or None) if heading else None,
+        header_level=len(heading[1]) if heading else None,
+    )
+    body = content.partition("\n")[2] if heading else content
+    return _Section(content, metadata, has_body=bool(body.strip()))
+
+
 class HierarchicalChunker(TextChunkerPort):
     """Build a heading tree; split only oversized leaves with LlamaIndex."""
 
@@ -179,18 +197,7 @@ class HierarchicalChunker(TextChunkerPort):
             level = len(heading[1]) if heading else 0
             while ancestors and ancestors[-1].level >= level:
                 ancestors.pop()
-            titles = [
-                ancestor.metadata.section_title
-                for ancestor in ancestors
-                if ancestor.metadata.section_title
-            ]
-            metadata = ChunkMetadata(
-                header_path=f"/{'/'.join(titles)}/" if titles else "/",
-                section_title=(heading[2].strip() or None) if heading else None,
-                header_level=level or None,
-            )
-            body = content.partition("\n")[2] if heading else content
-            section = _Section(content, metadata, has_body=bool(body.strip()))
+            section = _read_section(heading, content, ancestors)
             (ancestors[-1].children if ancestors else roots).append(section)
             if heading:
                 ancestors.append(section)
