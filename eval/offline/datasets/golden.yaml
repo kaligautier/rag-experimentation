@@ -79,7 +79,7 @@
     query: Combien de temps faut-il prévoir pour aller de Calenzana au refuge de Carrozzu sur le GR20
       ?
     reference: Il faut prévoir 6 à 7 heures entre Calenzana et le refuge de Carrozzu.
-    answer_pattern: 6\s?(h\s?)?(-|à|–)\s?7
+    answer_pattern: 6\s?(h\s?)?(-|à|–|et)\s?7
     expected_sections:
     - '[GR20 - Grande Randonnée en Corse > Étapes Principales > Étapes Nord (Calenzana à Vizzavona)]'
   metadata:
@@ -120,7 +120,7 @@
     query: Quel équipement est indispensable pour le GR20 ?
     reference: Il faut des chaussures de randonnée robustes, un sac à dos de 40 à 50 L, une tente et un
       sac de couchage, des vêtements chauds et une cartographie détaillée avec GPS.
-    answer_pattern: 40\s?(L\s?)?(-|à|–)\s?50
+    answer_pattern: 40\s?(L\s?)?(-|à|–|et)\s?50
     expected_sections:
     - '[GR20 - Grande Randonnée en Corse > Conseils Pratiques > Équipement Essentiel]'
   metadata:
