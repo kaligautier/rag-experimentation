@@ -357,6 +357,60 @@ async def should_refuse_a_document_without_source_key_without_reading_uri(
     ).uri == "https://example.test/original"
 
 
+async def upload_twice_at_once(repository, storage, *, force):
+    """Two requests that have both finished their reads before either one writes."""
+    both_embedding = asyncio.Barrier(2)
+
+    async def embed_documents(texts):
+        await both_embedding.wait()
+        return [vector(1, 0) for _ in texts]
+
+    embeddings = AsyncMock()
+    embeddings.embed_documents.side_effect = embed_documents
+    sessions = async_sessionmaker(repository.session.bind, expire_on_commit=False)
+
+    async def send():
+        async with sessions() as session:
+            uow = SqlAlchemyRagUnitOfWork(session)
+            return await indexation_service(uow, embeddings, storage).index_document(
+                CONTENT,
+                title="Original",
+                mime_type="text/markdown",
+                filename="original.md",
+                force=force,
+            )
+
+    async with asyncio.timeout(30):
+        return await asyncio.gather(send(), send())
+
+
+async def should_store_one_document_for_two_simultaneous_first_uploads(
+    repository, source_service, tmp_path
+):
+    _, storage, _ = source_service
+
+    results = await upload_twice_at_once(repository, storage, force=False)
+
+    assert sorted(result.created for result in results) == [False, True]
+    [document_id] = {result.document.id for result in results}
+    document = await stored_document(repository, document_id)
+    assert len(document.chunks) == document.chunk_count
+    assert await storage.get(document.storage_key) == CONTENT
+    assert len([path for path in tmp_path.rglob("*") if path.is_file()]) == 1
+
+
+async def should_not_duplicate_the_chunks_on_simultaneous_forced_uploads(
+    repository, source_service
+):
+    service, storage, _ = source_service
+    original = await upload(service)
+
+    await upload_twice_at_once(repository, storage, force=True)
+
+    document = await stored_document(repository, original.document.id)
+    assert len(document.chunks) == document.chunk_count == original.chunk_count
+
+
 async def should_serialize_source_deletion_with_concurrent_forced_reindex(
     repository, source_service, monkeypatch, tmp_path
 ):

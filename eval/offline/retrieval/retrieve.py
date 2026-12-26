@@ -5,8 +5,9 @@ agent's tool and embeds the query with the configured embedding model, so this s
 is not a PR check;
 ``random``, ``bm25`` and ``hybrid`` are reference columns.
 
-The output is one block per rank: a ``#rank`` line, one line per bracketed label
-of every section the hit covers, then the passage text. ``contains`` assertions on
+The output is one block per hit, best first: a ``---`` line, one line per bracketed
+label of every section the hit covers, then the passage text. The rank is not written:
+the ``answer_pattern`` of a case can be a single digit. ``contains`` assertions on
 labels give hit@k and recall@k; the ``answer_pattern`` regex on the passages gives
 a chunker-independent "key fact retrieved in the top k".
 """
@@ -49,8 +50,7 @@ async def _retrieve(prompt: str, options: dict[str, Any]) -> list[Section]:
 
 def render(sections: list[Section]) -> str:
     return "\n\n".join(
-        "\n".join([f"#{rank}", *section.labels, section.content])
-        for rank, section in enumerate(sections, start=1)
+        "\n".join(["---", *section.labels, section.content]) for section in sections
     )
 
 

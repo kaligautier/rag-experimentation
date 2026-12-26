@@ -90,7 +90,10 @@ def _text(invocation: Invocation, attribute: str) -> str:
     content = getattr(invocation, attribute)
     if not content or not content.parts:
         return ""
-    return "\n".join(part.text for part in content.parts if part.text).strip()
+    # The model's hidden reasoning is not its answer.
+    return "\n".join(
+        part.text for part in content.parts if part.text and not part.thought
+    ).strip()
 
 
 def _status(score: float, threshold: float) -> EvalStatus:

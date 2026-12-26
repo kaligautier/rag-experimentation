@@ -54,10 +54,16 @@ class InterrogationService:
     async def _require_one_embedding_model(self) -> None:
         """Refuse to rank a question against the vectors of another model."""
         model = self._config.EMBEDDING_MODEL
-        other = await self._uow.rag.find_other_embedding_model(model)
-        if other is not None:
+        others = await self._uow.rag.find_documents_of_other_models(model)
+        if others:
+            stored = others[0].embedding_model
             raise EmbeddingSchemaMismatchError(
-                f"Some documents were embedded with {other}, not {model}. "
+                f"Some documents were embedded with {stored}, not {model}. "
                 "Upload them again or delete them.",
-                details={"stored": other, "expected": model},
+                details={
+                    "stored": stored,
+                    "expected": model,
+                    # The first ones only: there can be thousands of them.
+                    "document_ids": [str(document.id) for document in others],
+                },
             )

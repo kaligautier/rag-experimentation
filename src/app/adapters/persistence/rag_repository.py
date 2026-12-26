@@ -7,11 +7,12 @@ from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import cast, delete, desc, func, select
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
+from app.config.settings import settings
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
     Chunk,
@@ -37,9 +38,13 @@ class RagRepository(RagRepositoryPort):
         """Initialize repository with async session."""
         self.session = session
 
-    async def create_document(self, document: Document) -> Document:
-        """Create a new document."""
-        entity = RagDocumentEntity(
+    async def create_document(self, document: Document) -> bool:
+        """Create a document, unless another one already has the same content.
+
+        PostgreSQL waits for a transaction that is storing the same content: two
+        simultaneous uploads give one document, not a violated constraint.
+        """
+        statement = insert(RagDocumentEntity).values(
             id=document.id,
             title=document.title,
             uri=document.uri,
@@ -54,10 +59,15 @@ class RagRepository(RagRepositoryPort):
             created_at=document.created_at,
             updated_at=document.updated_at,
         )
-        self.session.add(entity)
-        await self.session.flush()  # Flush to get any DB-generated values
+        created = await self.session.scalar(
+            statement.on_conflict_do_nothing(
+                index_elements=[RagDocumentEntity.content_hash]
+            ).returning(RagDocumentEntity.id)
+        )
+        if created is None:
+            return False
         logger.info("Created document: %s", document.id)
-        return document
+        return True
 
     async def get_document(self, document_id: UUID) -> Document:
         """Get document by ID with chunks."""
@@ -106,9 +116,7 @@ class RagRepository(RagRepositoryPort):
 
     async def update_document(self, document: Document) -> Document:
         """Update what indexing changes and return it with the stored timestamp."""
-        entity = self._require_found(
-            await self.session.get(RagDocumentEntity, document.id), document.id
-        )
+        entity = await self._lock_document(document.id)
         entity.title = document.title
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
@@ -123,9 +131,7 @@ class RagRepository(RagRepositoryPort):
 
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document; the foreign key cascade deletes its chunks."""
-        entity = self._require_found(
-            await self.session.get(RagDocumentEntity, document_id), document_id
-        )
+        entity = await self._lock_document(document_id)
         await self.session.delete(entity)
         await self.session.flush()
         logger.info("Deleted document: %s", document_id)
@@ -168,20 +174,23 @@ class RagRepository(RagRepositoryPort):
         )
         return [self._chunk_to_model(chunk, children or []) for chunk, children in rows]
 
-    async def find_other_embedding_model(self, model: str) -> str | None:
-        """Name a model, other than this one, that indexed documents were built with.
+    async def find_documents_of_other_models(
+        self, model: str, limit: int = 10
+    ) -> list[Document]:
+        """Find indexed documents that were built with a model other than this one.
 
         Documents that record no model are left out: SQL compares NULL to nothing.
         """
-        stored = RagDocumentEntity.embedding_model
-        return await self.session.scalar(
-            select(stored)
+        entities = await self.session.scalars(
+            select(RagDocumentEntity)
             .where(
                 RagDocumentEntity.status == DocumentStatus.INDEXED.value,
-                stored != model,
+                RagDocumentEntity.embedding_model != model,
             )
-            .limit(1)
+            .order_by(RagDocumentEntity.created_at, RagDocumentEntity.id)
+            .limit(limit)
         )
+        return [self._entity_to_model(entity) for entity in entities]
 
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]
@@ -193,11 +202,11 @@ class RagRepository(RagRepositoryPort):
                 "Query embedding dimension does not match requested search dimension",
                 details={"embedding": len(query_embedding), "requested": dimensions},
             )
-        stored_prefix = cast(
-            func.subvector(RagChunkEntity.embedding, 1, dimensions),
-            Vector(dimensions),
-        )
-        distance = stored_prefix.cosine_distance(query_embedding)
+        stored = RagChunkEntity.embedding
+        if dimensions != settings.rag.EMBEDDING_DIMENSIONS:
+            # subvector() needs pgvector 0.7: call it only for a shorter comparison.
+            stored = cast(func.subvector(stored, 1, dimensions), Vector(dimensions))
+        distance = stored.cosine_distance(query_embedding)
         similarity = (1 - distance).label("similarity_score")
         statement = (
             select(RagChunkEntity, RagDocumentEntity, similarity)
@@ -241,6 +250,20 @@ class RagRepository(RagRepositoryPort):
             delete(RagChunkEntity).where(RagChunkEntity.document_id == document_id)
         )
         await self.add_chunks(document_id, chunks)
+
+    async def _lock_document(self, document_id: UUID) -> RagDocumentEntity:
+        """Read a document and keep other transactions from changing it.
+
+        Writing the same values sends no UPDATE, so only an explicit lock makes two
+        forced uploads replace the chunks one after the other.
+        """
+        entity = await self.session.get(
+            RagDocumentEntity,
+            document_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
+        return self._require_found(entity, document_id)
 
     @staticmethod
     def _require_found(

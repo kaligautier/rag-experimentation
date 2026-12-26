@@ -116,6 +116,33 @@ async def should_anchor_answerable_cases_on_existing_sections(corpus):
             assert any(re.search(pattern, corpus[label]) for label in sections), name
 
 
+def should_never_find_a_key_fact_in_the_layout_of_the_results(modules):
+    empty = modules.retrieve.render([modules.retrievers.Section((), "")] * 20)
+    for case in load("golden.yaml"):
+        assert not re.search(case["vars"]["answer_pattern"], empty), case["description"]
+
+
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [
+        ("gr20-simple-length", "Le GR20 mesure 180 kilomètres."),
+        ("gr20-numeric-duration-calenzana-carrozzu", "Entre 6 et 7 heures."),
+        ("gr20-numeric-duration-calenzana-carrozzu", "De 6 heures à 7 heures."),
+        ("gr20-numeric-duration-calenzana-carrozzu", "6h-7h"),
+        ("gr20-list-equipment", "Un sac de 40 à 50 litres."),
+        ("gr20-list-equipment", "Un sac de 40 litres à 50 litres."),
+        ("gr20-simple-refuges", "Il compte dix-sept refuges."),
+        ("gr20-paraphrase-days", "Environ seize jours."),
+        ("tmb-paraphrase-days", "Onze jours en moyenne."),
+        ("gr20-simple-direction", "Du nord (Calenzana) vers le sud (Conca)."),
+    ],
+)
+def should_accept_every_correct_wording(name, answer):
+    [case] = [case for case in load("golden.yaml") if case["description"] == name]
+
+    assert re.search(case["vars"]["answer_pattern"], answer)
+
+
 async def should_keep_lexical_gap_queries_off_the_gold_words(modules, corpus):
     tokenize = modules.retrievers.tokenize
     for case in load("golden.yaml"):
@@ -361,8 +388,8 @@ def should_print_rank_labels_and_passages_from_the_search_service(modules, searc
         "Question", {"config": {"top_k": 2, "hierarchical": True}}, {}
     )
     assert result["output"] == (
-        "#1\n[GR20 > Caractéristiques > Altitude]\n### Altitude\n- 2 706 m\n\n"
-        "#2\n[GR20 > Statistiques]\n## Statistiques\n| a | b |"
+        "---\n[GR20 > Caractéristiques > Altitude]\n### Altitude\n- 2 706 m\n\n"
+        "---\n[GR20 > Statistiques]\n## Statistiques\n| a | b |"
     )
     search.assert_awaited_once_with(
         SearchParameters(

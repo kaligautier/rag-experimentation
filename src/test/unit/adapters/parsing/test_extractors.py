@@ -40,3 +40,9 @@ async def should_reject_invalid_utf8():
     with pytest.raises(UnsupportedDocumentError) as caught:
         await MarkdownExtractor().extract(b"# Titre\n\n\xff\xfe")
     assert caught.value.details["offset"] == 9
+
+
+async def should_reject_the_null_characters_that_postgresql_cannot_store():
+    with pytest.raises(UnsupportedDocumentError, match="null characters") as caught:
+        await MarkdownExtractor().extract("# Titre".encode("utf-16-le"))
+    assert caught.value.details == {"offset": 1}

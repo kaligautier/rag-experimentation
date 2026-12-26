@@ -40,10 +40,16 @@ async def index_document(
             )
     except Exception as e:
         return tool_error_result(e, "Document indexation", logger)
+    if result.created:
+        message = f"Indexed {result.chunk_count} chunks from '{title}'"
+    elif result.embedding_time_ms:
+        message = f"Indexed '{title}' again: {result.chunk_count} chunks"
+    else:
+        message = f"The content of '{title}' was already indexed; nothing changed"
     return {
         "status": "success",
         "document_id": str(result.document.id),
         "title": result.document.title,
         "chunk_count": result.chunk_count,
-        "message": f"Indexed {result.chunk_count} chunks from '{title}'",
+        "message": message,
     }

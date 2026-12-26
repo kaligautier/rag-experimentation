@@ -1,5 +1,6 @@
 """Application configuration using Pydantic BaseSettings."""
 
+import logging
 import os
 from pathlib import Path
 from typing import ClassVar, Self
@@ -19,6 +20,8 @@ from app.utils.error import ConfigurationError
 
 LITELLM_API_BASE_MESSAGE = "LITELLM_API_BASE must be a valid http:// or https:// URL"
 LITELLM_API_KEY_MESSAGE = "LITELLM_API_KEY must hold printable ASCII characters only"
+LOG_LEVEL_MESSAGE = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL"
+CHUNK_OVERLAP_MESSAGE = "RAG_CHUNK_OVERLAP must be smaller than RAG_CHUNK_SIZE"
 
 
 class RagSettings(BaseSettings):
@@ -115,6 +118,13 @@ class RagSettings(BaseSettings):
         description="Directory of the source files",
     )
 
+    @model_validator(mode="after")
+    def validate_chunk_overlap(self) -> Self:
+        """Refuse at start-up a pair of values that no document can be split with."""
+        if self.CHUNK_OVERLAP >= self.CHUNK_SIZE:
+            raise ValueError(CHUNK_OVERLAP_MESSAGE)
+        return self
+
 
 class Settings(BaseSettings):
     """
@@ -155,7 +165,12 @@ class Settings(BaseSettings):
     )
     DEBUG: bool = Field(
         default=False,
-        description="Log the SQL statements",
+        description="Log the SQL statements, without their values",
+    )
+    DEV_UI: bool = Field(
+        default=False,
+        description="Serve ADK's chat at /dev-ui and its debug routes, which show "
+        "every conversation; for local development only",
     )
 
     # Logging configuration
@@ -215,6 +230,15 @@ class Settings(BaseSettings):
     def rag(self) -> RagSettings:  # noqa: N802
         """Get RAG-specific configuration."""
         return RagSettings()
+
+    @field_validator("LOG_LEVEL")
+    @classmethod
+    def normalize_log_level(cls, value: str) -> str:
+        """Accept any case: ``logging`` only knows the names in capitals."""
+        level = value.strip().upper()
+        if level not in logging.getLevelNamesMapping():
+            raise ValueError(LOG_LEVEL_MESSAGE)
+        return level
 
     @field_validator("LITELLM_API_BASE")
     @classmethod

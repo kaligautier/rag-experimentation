@@ -16,12 +16,15 @@ from app.ports.rag import (
     TextChunkerPort,
 )
 from app.services.rag.document_source import (
+    MAX_TITLE_LENGTH,
+    MAX_URI_LENGTH,
     changing_source,
     is_markdown,
     source_filename,
     source_key,
     stored_source_key,
     validate_filename,
+    validate_text,
 )
 from app.services.rag.embedding_space import embedding_space, was_embedded_with
 from app.services.rag.media import MediaFormat, get_media_format
@@ -34,6 +37,7 @@ from app.services.rag.models import (
 )
 from app.utils.error import (
     DocumentLimitError,
+    DocumentNotFoundError,
     DocumentNotIndexedError,
     EmptyDocumentError,
 )
@@ -90,6 +94,8 @@ class IndexationService:
         """
         started = time.perf_counter()
         validate_filename(filename)
+        validate_text("title", title, MAX_TITLE_LENGTH)
+        validate_text("uri", uri, MAX_URI_LENGTH)
         self._require_upload_size(content)
         await self._uow.require_embedding_schema()
 
@@ -99,9 +105,7 @@ class IndexationService:
         if existing is not None and not force:
             _require_indexed(existing)
             if was_embedded_with(self._config, existing):
-                return IndexationResult(
-                    document=existing, created=False, chunk_count=existing.chunk_count
-                )
+                return _reused(existing)
             logger.info("Embedding settings changed; indexing %s again", existing.id)
 
         if existing is None:
@@ -132,7 +136,8 @@ class IndexationService:
         chunks = _build_chunks(document, sections, vectors)
 
         if existing is None:
-            await self._uow.rag.create_document(document)
+            if not await self._uow.rag.create_document(document):
+                return await self._reuse_concurrent_upload(content_hash)
             await self._uow.rag.add_chunks(document.id, chunks)
         else:
             document = await self._uow.rag.update_document(document)
@@ -164,6 +169,18 @@ class IndexationService:
         async with self._changing_source(key, None):
             await self._uow.commit()
 
+    async def _reuse_concurrent_upload(self, content_hash: str) -> IndexationResult:
+        """Answer with the document that another request stored in the meantime."""
+        await self._uow.rollback()
+        stored = await self._uow.rag.get_document_by_hash(content_hash)
+        if stored is None:
+            raise DocumentNotFoundError(
+                "The same file was indexed, then deleted, during this upload; "
+                "send it again"
+            )
+        _require_indexed(stored)
+        return _reused(stored)
+
     def _require_upload_size(self, content: bytes) -> None:
         limit = self._config.MAX_UPLOAD_BYTES
         if len(content) > limit:
@@ -177,15 +194,11 @@ class IndexationService:
     ) -> list[ParsedChunk]:
         """Extract the text and split it into sections, within the chunk limit."""
         text = await self._select_extractor(mime_type, filename).extract(content)
-        sections = await self._chunker.split(text)
+        sections = await self._chunker.split(
+            text, max_chunks=self._config.MAX_CHUNKS_PER_DOC
+        )
         if not sections:
             raise EmptyDocumentError()
-        limit = self._config.MAX_CHUNKS_PER_DOC
-        if len(sections) > limit:
-            raise DocumentLimitError(
-                f"Document exceeds the maximum chunk count of {limit}",
-                details={"limit_chunks": limit, "chunks": len(sections)},
-            )
         return sections
 
     async def _embed(
@@ -230,6 +243,13 @@ class IndexationService:
         return changing_source(
             self._storage, key, content, max_bytes=self._config.MAX_UPLOAD_BYTES
         )
+
+
+def _reused(document: Document) -> IndexationResult:
+    """The result of an upload that changed nothing."""
+    return IndexationResult(
+        document=document, created=False, chunk_count=document.chunk_count
+    )
 
 
 def _require_indexed(document: Document) -> None:

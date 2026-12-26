@@ -7,8 +7,9 @@ the commands; this page explains what they do.
 
 1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
    file and stores it under `RAG_STORAGE_PATH`.
-2. The file is split by headings. A section longer than `RAG_CHUNK_SIZE` tokens (300) is
-   cut into smaller chunks, linked to their parent section.
+2. The file is split by headings; a `#` line inside a code block is not one. A section
+   longer than `RAG_CHUNK_SIZE` tokens (300) is cut into smaller chunks, linked to their
+   parent section.
 3. EmbeddingGemma 2 turns each chunk, preceded by the titles above it, into a vector.
 4. The document, its chunks and their vectors are saved in one transaction.
 
@@ -18,6 +19,9 @@ transcription. The chunk's text is the title of the upload, only there to be dis
 
 Uploading the same content again changes nothing, unless the embedding model or its
 prefix changed. `force=true` rebuilds the chunks and keeps the document ID.
+
+A corrected file is another content, so it becomes a second document. The first one is
+still found by searches until you delete it.
 
 ## Search
 
@@ -32,7 +36,8 @@ water should I carry?" gives 0.75 to the passage on water treatment and 0.73 to 
 note that says three litres.
 
 `embedding_dimensions`, from 128 to 768, compares only the start of the vectors.
-EmbeddingGemma is trained for this (Matryoshka Representation Learning).
+EmbeddingGemma is trained for this (Matryoshka Representation Learning). Below 768, it
+needs pgvector 0.7 or later.
 
 The agent calls `search_documents` before it answers a question about facts, uses only
 the passages it receives, names the document, and says so when the documents do not
@@ -63,31 +68,39 @@ vectors are the same.
 - Liquibase owns the tables; the application only checks them at start-up.
 - The migration converts a table made for another model: the vector column becomes
   `vector(768)`, and the documents that held vectors of another width are **deleted**.
-  Index their files again.
+  Index their files again. Their source files stay under `RAG_STORAGE_PATH`, each in a
+  folder named after the ID of its document: remove them yourself.
 - All chunks share one table. `rag_chunks.media_type` says what a vector represents:
   `text`, `image`, `audio`, or `video`, which nothing indexes yet.
 - Every value has its own typed column. A chunk keeps the titles above it
   (`header_path`), its own title and level, and `parent_id`, the section it belongs to.
 - Each document records the model that embedded it. A search is refused while a
-  document records another one, because vectors of two models are not comparable.
+  document records another one, because vectors of two models are not comparable. The
+  error gives the IDs of the first ten in `details.document_ids`.
 
 ## Errors
 
 Every error is `{error_code, message, details}`. The agent's tools return the same codes.
+The errors of the router and of ADK are named after their status, such as `NOT_FOUND`. One
+answer comes before all this: without the right `ADK_API_TOKEN`, ADK sends a 401 with
+`{error}`.
 
 | Status | `error_code` | Meaning |
 | --- | --- | --- |
 | 400 | `UNSUPPORTED_DOCUMENT`, `UNSAFE_FILENAME`, `EMPTY_DOCUMENT` | The file cannot be indexed |
+| 400 | `INVALID_INPUT` | The title or the URI cannot be stored, or the upload was interrupted |
 | 404 | `DOCUMENT_NOT_FOUND` | Unknown document ID |
 | 409 | `DOCUMENT_NOT_INDEXED` | An earlier upload of this content did not finish: send `force=true` |
 | 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000) |
+| 422 | `INVALID_INPUT` | A field is missing or wrong: see `details.errors` |
 | 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
 | 502 | `EMBEDDING_ERROR` | The proxy failed, or its answer is not one valid vector per text |
 | 503 | `EMBEDDING_UNAVAILABLE` | The proxy is unreachable or overloaded |
 | 503 | `EMBEDDING_SCHEMA_MISMATCH` | The tables hold vectors of another width or model |
 | 504 | `EMBEDDING_TIMEOUT` | No answer from the proxy within 60 seconds |
 
-Neither the errors nor the logs quote the embedded texts or the key.
+Neither the errors nor the logs quote the embedded texts or the key. With `DEBUG=true`, the
+SQL statements are logged without their values.
 
 ## Limits
 

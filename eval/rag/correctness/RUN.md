@@ -1,24 +1,15 @@
 # Run the ADK / Vertex evaluation
 
-From the repository root, copy this command **as a single line**:
-
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root eval/rag/correctness/datasets/rag_correctness.test.json --config_file_path eval/rag/correctness/eval_config.json --print_detailed_results
+just eval-adk
 ```
 
-Equivalent multiline version: each `\` must be the final character on its line.
-
-```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \
-  eval/rag/correctness/datasets/rag_correctness.test.json \
-  --config_file_path eval/rag/correctness/eval_config.json \
-  --print_detailed_results
-```
+The first run installs the `adk-eval` dependency group, which `adk eval` needs.
 
 Evaluate RAG questions against the GR20 document already indexed locally:
 
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root eval/rag/correctness/datasets/rag_correctness_gr20.test.json --config_file_path eval/rag/correctness/eval_config.json --print_detailed_results
+just eval-adk rag_correctness_gr20
 ```
 
 Prerequisites: the agent and its embeddings run on the local LiteLLM proxy, as for the

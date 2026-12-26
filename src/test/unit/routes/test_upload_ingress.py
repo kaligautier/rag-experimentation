@@ -76,6 +76,43 @@ async def should_stop_oversized_bodies_before_parsing_multipart(
         assert consumed == 0
 
 
+async def should_answer_an_upload_that_the_client_abandons():
+    app = FastAPI()
+    app.include_router(rag.router)
+    register_error_handlers(app)
+    app.dependency_overrides[get_indexation_service] = lambda: AsyncMock()
+
+    @app.middleware("http")
+    async def like_adk(request, call_next):
+        return await call_next(request)
+
+    messages = iter([{"type": "http.request", "body": b"--b", "more_body": True}])
+    statuses = []
+
+    async def receive():
+        return next(messages, {"type": "http.disconnect"})
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/rag/index",
+        "raw_path": b"/rag/index",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"content-type", b"multipart/form-data; boundary=b")],
+    }
+
+    await app(scope, receive, send)
+
+    assert statuses == [400]
+
+
 async def should_keep_non_upload_streaming_routes_unchanged(upload_client, monkeypatch):
     monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
     body = b"x" * (128 * 1024)

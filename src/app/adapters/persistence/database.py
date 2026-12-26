@@ -15,6 +15,9 @@ from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 
 logger = logging.getLogger(__name__)
 
+# The first version with subvector().
+MIN_PGVECTOR_VERSION = (0, 7)
+
 
 async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -> None:
     """Reject missing or incompatible vectors before calling the embedding provider."""
@@ -44,11 +47,27 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
         )
 
 
+async def _warn_about_old_pgvector(connection: AsyncConnection) -> None:
+    """Say which searches an old extension cannot run, instead of a later error 500."""
+    version = await connection.scalar(
+        text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+    )
+    if version and tuple(map(int, version.split(".")[:2])) < MIN_PGVECTOR_VERSION:
+        logger.warning(
+            "pgvector %s is older than %s.%s: a search with embedding_dimensions "
+            "fails. Update the extension.",
+            version,
+            *MIN_PGVECTOR_VERSION,
+        )
+
+
 def _get_async_engine():
     """Create the async engine; the Vector SQLAlchemy type handles conversion."""
     engine = create_async_engine(
         settings.rag.DB_URL,
         echo=settings.DEBUG,
+        # The values are passages and titles: keep them out of errors and logs.
+        hide_parameters=True,
         pool_size=settings.rag.DB_POOL_SIZE,
         max_overflow=settings.rag.DB_MAX_OVERFLOW,
         pool_pre_ping=True,
@@ -97,5 +116,6 @@ async def init_db() -> None:
             await require_embedding_schema(connection)
         except EmbeddingSchemaMismatchError as error:
             logger.warning("%s Document browsing remains available.", error)
+        await _warn_about_old_pgvector(connection)
 
     logger.info("Database schema check complete")

@@ -21,10 +21,7 @@ Vertex AI: it uses `EVAL_MODEL` (default: `gemini-3.1-pro-preview`),
 ## Run the Vertex smoke test
 
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \
-  eval/rag/correctness/datasets/rag_correctness.test.json \
-  --config_file_path eval/rag/correctness/eval_config.json \
-  --print_detailed_results
+just eval-adk
 ```
 
 The supplied dataset checks end-to-end integration with a question that does not
@@ -42,8 +39,5 @@ database, first initialize it and index the fixture using the
 [setup commands](../../../docs/SETUP.md). Then run:
 
 ```bash
-PYTHONPATH=src:. uv run adk eval src/app/components/agents/root \
-  eval/rag/correctness/datasets/rag_correctness_gr20.test.json \
-  --config_file_path eval/rag/correctness/eval_config.json \
-  --print_detailed_results
+just eval-adk rag_correctness_gr20
 ```

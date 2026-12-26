@@ -20,8 +20,11 @@ class RagRepositoryPort(ABC):
     """Port for RAG document and chunk persistence."""
 
     @abstractmethod
-    async def create_document(self, document: Document) -> Document:
-        """Create a new document."""
+    async def create_document(self, document: Document) -> bool:
+        """Create a document, unless another one already has the same content.
+
+        Returns False in that case, after waiting for a transaction that is storing it.
+        """
 
     @abstractmethod
     async def get_document(self, document_id: UUID) -> Document:
@@ -58,8 +61,10 @@ class RagRepositoryPort(ABC):
         """Load linked parent contexts in a batch."""
 
     @abstractmethod
-    async def find_other_embedding_model(self, model: str) -> str | None:
-        """Name a model, other than this one, that indexed documents were built with."""
+    async def find_documents_of_other_models(
+        self, model: str, limit: int = 10
+    ) -> list[Document]:
+        """Find indexed documents that were built with a model other than this one."""
 
     @abstractmethod
     async def search(
@@ -155,5 +160,11 @@ class TextChunkerPort(ABC):
     """Port for text chunking."""
 
     @abstractmethod
-    async def split(self, text: str) -> list[ParsedChunk]:
-        """Split text into chunks."""
+    async def split(
+        self, text: str, max_chunks: int | None = None
+    ) -> list[ParsedChunk]:
+        """Split text into chunks.
+
+        Raises:
+            DocumentLimitError: The text gives more than ``max_chunks`` chunks.
+        """

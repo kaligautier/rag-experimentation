@@ -1,5 +1,7 @@
 """Markdown sections retain their body and inherit ancestor heading context."""
 
+import threading
+
 import pytest
 
 from app.adapters.parsing.chunker import HierarchicalChunker
@@ -169,6 +171,106 @@ async def should_report_token_limit_when_the_budget_cannot_hold_one_token():
         "heading_tokens": 4,
         "body_budget_tokens": 1,
     }
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "~~~sh\n# install the packages\nmake\n~~~",
+        "```npm install```",
+        "````md\n```\n# not a title\n```\n````",
+        "1. Run:\n\n    ```sh\n    # comment\n    ```",
+        "> ```sh\n> # comment\n> ```",
+        # The end of the quote or of the list ends a block that is never closed.
+        "> ```sh\n> make",
+        "- ```sh\n  make",
+    ],
+)
+async def should_only_take_headings_outside_code_blocks(block):
+    markdown = f"# Guide\n\n{block}\n\n## Usage\n\nCall it."
+
+    chunks = await HierarchicalChunker().split(markdown)
+
+    leaves = [chunk for chunk in chunks if chunk.is_leaf]
+    assert [leaf.content for leaf in leaves] == [
+        f"# Guide\n\n{block}",
+        "## Usage\n\nCall it.",
+    ]
+    assert leaves[1].metadata.header_path == "/Guide/"
+
+
+async def should_treat_an_empty_heading_as_a_heading():
+    chunks = await HierarchicalChunker().split(
+        "# Guide\n\n## Install\nRun setup.\n\n## \n\n## Usage\nCall the tool."
+    )
+
+    root, *leaves = chunks
+    assert [leaf.metadata.section_title for leaf in leaves] == ["Install", "Usage"]
+    assert root.hierarchy.child_ids == [leaf.id for leaf in leaves]
+    assert root.content.endswith("Call the tool.")
+    assert await HierarchicalChunker().split("## \n") == []
+
+
+async def should_keep_the_text_below_an_empty_heading():
+    [guide, untitled, note] = await HierarchicalChunker().split(
+        "# Guide\n\n##\n\n### Note\n\nText."
+    )
+
+    assert note.metadata.header_path == "/Guide/"
+    assert note.hierarchy.parent_id == untitled.id
+    assert untitled.hierarchy.parent_id == guide.id
+
+
+async def should_not_take_a_line_of_hashes_for_a_heading():
+    text = "Intro.\n\n##########\n\nStill the same text."
+
+    [chunk] = await HierarchicalChunker().split(text)
+
+    assert chunk.content == text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```csv\n" + "\n".join(f"{i},February" for i in range(1, 200)) + "\n```",
+        ",".join(["homme", "femme", "homme"] * 80),
+    ],
+)
+async def should_split_comma_separated_values_within_the_token_limit(body):
+    root, *leaves = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(
+        f"# Data\n\n{body}"
+    )
+
+    assert len(leaves) > 1
+    assert all(leaf.is_leaf and leaf.hierarchy.level == 1 for leaf in leaves)
+    assert all(leaf.hierarchy.token_count <= 300 for leaf in leaves)
+    kept = "".join(leaf.content.removeprefix("# Data\n\n") for leaf in leaves)
+    assert "".join(kept.split()) == "".join(body.split())
+
+
+@pytest.mark.parametrize(
+    "text", ["# A\n\nOne.\n\n# B\n\nTwo.\n\n# C\n\nThree.", "word " * 2000]
+)
+async def should_refuse_more_chunks_than_the_limit(text):
+    with pytest.raises(DocumentLimitError, match="maximum chunk count") as caught:
+        await HierarchicalChunker().split(text, max_chunks=2)
+
+    assert caught.value.details == {"limit_chunks": 2}
+
+
+async def should_leave_the_event_loop_free_while_splitting():
+    chunker = HierarchicalChunker()
+    count_tokens, threads = chunker.tokenizer, set()
+
+    def record_thread(text):
+        threads.add(threading.current_thread())
+        return count_tokens(text)
+
+    chunker.tokenizer = record_thread
+
+    await chunker.split("# Guide\n\nText.")
+
+    assert threads and threading.current_thread() not in threads
 
 
 async def should_split_markdown_nesting_headings_deeper_than_six_levels():

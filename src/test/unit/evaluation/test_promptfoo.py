@@ -200,6 +200,34 @@ def should_report_provider_failure_without_raw_error(provider, monkeypatch):
     }
 
 
+async def should_let_an_answer_without_a_search_be_judged(provider, monkeypatch):
+    class Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def run_async(self, **kwargs):
+            yield event()
+
+    monkeypatch.setattr(provider, "Runner", Runner)
+    monkeypatch.setattr(provider, "init_db", AsyncMock())
+    monkeypatch.setattr(provider, "release_loop_resources", AsyncMock())
+    options = {"config": {"require_search": False}}
+
+    with provider._provider_span({}, provider.DEFAULT_OTLP_ENDPOINT):
+        result = await provider._run_workflow_provider("Question", options, {})
+
+    assert result["output"] == "Answer"
+    assert result["metadata"]["searches"] == []
+    # Promptfoo refuses an empty context and would turn the case into an error.
+    assert result["metadata"]["documents"] == [provider.NO_PASSAGE]
+
+
 @pytest.mark.parametrize("fail", [False, True])
 async def should_run_adapter_keep_reference_out_and_close_database(
     provider, monkeypatch, fail

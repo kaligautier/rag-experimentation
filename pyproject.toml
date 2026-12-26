@@ -31,6 +31,8 @@ build-backend = "hatchling.build"
 packages = ["src/app"]
 
 [tool.uv]
+# NLTK refuses the hard links that uv creates on Linux: the first long section would fail.
+link-mode = "copy"
 # Patched versions of indirect dependencies: see docs/dependency-security.md.
 constraint-dependencies = [
     "httpcore2>=2.10.0",
@@ -108,6 +110,13 @@ env = [
 ]
 
 [dependency-groups]
+# What `adk eval` imports. The extra google-adk[eval] is not used: it limits litellm to
+# versions older than the one this project needs.
+adk-eval = [
+    "google-cloud-aiplatform>=2.2,<3",
+    "pandas>=2.2.3",
+    "rouge-score>=0.1.2",
+]
 dev = [
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "pytest>=8.4.1",

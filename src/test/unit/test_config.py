@@ -7,8 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.config.settings import (
+    CHUNK_OVERLAP_MESSAGE,
     LITELLM_API_BASE_MESSAGE,
     LITELLM_API_KEY_MESSAGE,
+    LOG_LEVEL_MESSAGE,
     RagSettings,
     Settings,
     load_settings,
@@ -59,6 +61,28 @@ def should_report_a_wrong_rag_setting_at_start_up(monkeypatch):
 
     with pytest.raises(ConfigurationError, match="EMBEDDING_BATCH_SIZE"):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("RAG_CHUNK_SIZE", "50"), ("RAG_CHUNK_OVERLAP", "300")]
+)
+def should_refuse_at_start_up_an_overlap_as_long_as_a_chunk(monkeypatch, name, value):
+    monkeypatch.setenv("RAG_CHUNK_SIZE", "300")
+    monkeypatch.setenv("RAG_CHUNK_OVERLAP", "50")
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigurationError, match=CHUNK_OVERLAP_MESSAGE):
+        load_settings()
+
+
+def should_accept_a_log_level_in_any_case():
+    assert Settings(LOG_LEVEL="info").LOG_LEVEL == "INFO"
+    with pytest.raises(ValidationError, match=LOG_LEVEL_MESSAGE):
+        Settings(LOG_LEVEL="verbose")
+
+
+def should_not_serve_the_development_interface_by_default():
+    assert Settings.model_fields["DEV_UI"].default is False
 
 
 @pytest.mark.parametrize(

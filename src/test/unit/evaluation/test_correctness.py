@@ -59,6 +59,14 @@ def invocation(question="Question?", answer="Answer"):
     )
 
 
+def should_only_judge_the_visible_answer(metric):
+    thought = types.Part(text="Maybe 16?", thought=True)
+    actual = invocation(answer="17 refuges.")
+    actual.final_response.parts.insert(0, thought)
+
+    assert metric._text(actual, "final_response") == "17 refuges."
+
+
 def criterion(threshold=1.0):
     return EvalMetric(
         metric_name="rag_correctness", criterion=BaseCriterion(threshold=threshold)
