@@ -232,8 +232,10 @@ async def should_not_take_a_line_of_hashes_for_a_heading():
 @pytest.mark.parametrize(
     "body",
     [
-        "```csv\n" + "\n".join(f"{i},February" for i in range(1, 200)) + "\n```",
+        "\n".join(f"{i},February" for i in range(1, 200)),
         ",".join(["homme", "femme", "homme"] * 80),
+        # A single line of code longer than a chunk is cut as text.
+        "```json\n" + ",".join(["homme", "femme", "homme"] * 80) + "\n```",
     ],
 )
 async def should_split_comma_separated_values_within_the_token_limit(body):
@@ -246,6 +248,103 @@ async def should_split_comma_separated_values_within_the_token_limit(body):
     assert all(leaf.hierarchy.token_count <= 300 for leaf in leaves)
     kept = "".join(leaf.content.removeprefix("# Data\n\n") for leaf in leaves)
     assert "".join(kept.split()) == "".join(body.split())
+
+
+def _function(name: str) -> str:
+    steps = "\n".join(f"    total = total + {step}" for step in range(12))
+    return f"def {name}(total):\n{steps}\n\n    return total"
+
+
+async def _split_section(body: str) -> list[str]:
+    """Give the text of each part of a long section, without its heading."""
+    chunks = await HierarchicalChunker(chunk_size=200, chunk_overlap=30).split(
+        f"## Usage\n\n{body}"
+    )
+    leaves = [chunk for chunk in chunks if chunk.is_leaf]
+    assert len(leaves) > 1
+    assert all(leaf.hierarchy.token_count <= 200 for leaf in leaves)
+    assert all(leaf.content.startswith("## Usage\n\n") for leaf in leaves)
+    return [leaf.content.removeprefix("## Usage\n\n") for leaf in leaves]
+
+
+async def should_keep_a_block_whole_when_it_fits_in_a_chunk():
+    code = f"```python\n{_function('first')}\n```"
+    table = "| Name | Use |\n| --- | --- |\n" + "\n".join(
+        f"| tool {row} | does the task {row} |" for row in range(10)
+    )
+
+    parts = await _split_section(f"{'Some words. ' * 40}\n\n{code}\n\n{table}")
+
+    assert sum(code in part for part in parts) == 1
+    assert sum(table in part for part in parts) == 1
+
+
+async def should_cut_long_code_between_functions_and_close_each_part():
+    names = ["first", "second", "third"]
+    code = "\n\n\n".join(_function(name) for name in names)
+
+    parts = await _split_section(f"```python\n{code}\n```")
+
+    assert parts == [f"```python\n{_function(name)}\n```" for name in names]
+
+
+async def should_cut_a_long_function_at_a_blank_line_or_between_two_lines():
+    lines = [f"    value_{line} = compute({line})" for line in range(60)]
+    lines[10:10] = [""]
+    code = "\n".join(["def run():", *lines])
+
+    parts = await _split_section(f"~~~py\n{code}\n~~~")
+
+    assert all(part.startswith("~~~py\n") and part.endswith("\n~~~") for part in parts)
+    assert parts[0].endswith("compute(9)\n~~~")
+    kept = [line for part in parts for line in part.split("\n")[1:-1]]
+    assert kept == [line for line in code.split("\n") if line]
+
+
+async def should_cut_a_long_table_between_rows_and_repeat_its_header():
+    header = "| Name | Use |\n| :--- | ---: |"
+    rows = [f"| tool {row} | does the long task number {row} |" for row in range(40)]
+
+    parts = await _split_section("\n".join([header, *rows]))
+
+    assert all(part.startswith(f"{header}\n| tool ") for part in parts)
+    assert [row for part in parts for row in part.split("\n")[2:]] == rows
+
+
+async def should_cut_blocks_inside_quotes_and_lists_without_leaving_them():
+    rows = [f"> | tool {row} | does the long task {row} |" for row in range(30)]
+    quoted = "\n".join(["> | Name | Use |", "> | --- | --- |", *rows])
+    lines = [f"  echo {line}" for line in range(80)]
+    listed = "\n".join(["- ```sh", *lines, "  ```"])
+
+    parts = await _split_section(f"{quoted}\n\n{listed}")
+
+    tables = [part for part in parts if "tool" in part]
+    assert len(tables) > 1
+    assert all(part.startswith("> | Name | Use |\n> | ---") for part in tables)
+    first, *others = [part for part in parts if "echo" in part]
+    assert "- ```sh\n  echo 0\n" in first
+    assert others
+    assert all(part.startswith("  ```sh\n  echo ") for part in others)
+    assert all(part.endswith("\n  ```") for part in [first, *others])
+
+
+async def should_repeat_the_short_text_that_introduces_a_block():
+    introduction = "Run the function below:"
+    code = f"```python\n{_function('first')}\n```"
+
+    parts = await _split_section(f"{'Some words. ' * 50}\n\n{introduction}\n\n{code}")
+
+    assert parts[-1] == f"{introduction}\n\n{code}"
+
+
+async def should_cut_a_table_row_longer_than_a_chunk_as_text():
+    row = f"| tool | {'word ' * 300}|"
+
+    parts = await _split_section(f"| Name | Use |\n| --- | --- |\n| a | b |\n{row}")
+
+    assert parts[0] == "| Name | Use |\n| --- | --- |\n| a | b |"
+    assert sum(part.count("word") for part in parts) >= 300
 
 
 @pytest.mark.parametrize(

@@ -233,9 +233,10 @@ Introduction.
 | a | b |
 """
 
-# Without any heading, some parts of the split text start with a "# Step" comment.
+# Without any heading, some parts of the split text start with a "# Step" comment: a
+# line of code longer than a chunk is cut as text, without its fences.
 HEADINGLESS_MARKDOWN = "Notes sans titre.\n\n```sh\n{}\n```".format(
-    "\n\n\n".join(f"# Step {n}\n" + "run-step --verbose. " * 3 for n in range(40))
+    " ".join(f"# Step {n} runs the script again." for n in range(80))
 )
 
 
