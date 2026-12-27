@@ -657,8 +657,9 @@ async def should_keep_the_index_without_the_right_original(
     else:
         await storage.put(original.storage_key, stored)
 
+    reindexation = reindexation_service(service)
     with pytest.raises(SourceMissingError if stored is None else SourceAlteredError):
-        await reindexation_service(service).reindex_document(original.id)
+        await reindexation.reindex_document(original.id)
     await repository.session.rollback()
 
     assert await stored_document(repository, original.id) == before
@@ -818,9 +819,10 @@ async def should_not_bring_back_a_document_deleted_during_its_rebuild(
         return [vector(1, 0) for _ in texts]
 
     embeddings.embed_documents.side_effect = delete_meanwhile
+    reindexation = reindexation_service(service)
 
     with pytest.raises(DocumentNotFoundError):
-        await reindexation_service(service).reindex_document(original.id)
+        await reindexation.reindex_document(original.id)
 
     assert source_files(tmp_path) == {}
 

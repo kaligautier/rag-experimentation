@@ -351,8 +351,10 @@ async def should_cut_a_table_row_longer_than_a_chunk_as_text():
     "text", ["# A\n\nOne.\n\n# B\n\nTwo.\n\n# C\n\nThree.", "word " * 2000]
 )
 async def should_refuse_more_chunks_than_the_limit(text):
+    chunker = get_chunker()
+
     with pytest.raises(DocumentLimitError, match="maximum chunk count") as caught:
-        await get_chunker().split(text, max_chunks=2)
+        await chunker.split(text, max_chunks=2)
 
     assert caught.value.details == {"limit_chunks": 2}
 

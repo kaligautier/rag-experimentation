@@ -26,8 +26,8 @@ def should_render_the_variables(write_template, tmp_path):
         "Été, {{ name }}!{% if polite %} Merci.{% endif %}"
     )
 
-    assert load_instructions("greeting", tmp_path, name="Alice", polite=True) == (
-        "Été, Alice! Merci."
+    assert load_instructions("greeting", tmp_path, name="A & B", polite=True) == (
+        "Été, A & B! Merci."
     )
 
 

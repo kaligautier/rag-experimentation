@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import frontmatter
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, StrictUndefined, select_autoescape
 
 from app.utils.error import InstructionError
 
@@ -22,7 +22,11 @@ def load_instructions(
     path = templates_dir / f"{template}.j2"
     try:
         content = frontmatter.loads(path.read_text(encoding="utf-8")).content
-        environment = Environment(undefined=StrictUndefined)
+        environment = Environment(
+            undefined=StrictUndefined,
+            # A model reads this text, not a browser: "&" must not become "&amp;".
+            autoescape=select_autoescape(default_for_string=False),
+        )
         return environment.from_string(content).render(**variables)
     except Exception as error:  # Of the file system, the YAML parser or Jinja2.
         raise InstructionError(
