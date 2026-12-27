@@ -83,12 +83,12 @@ async def should_let_the_admin_create_and_delete_a_domain(client, service, monke
     created = await client.post("/rag/admin/domains", json={"name": "GR20"})
     refused = [
         await client.post("/rag/admin/domains", json={"name": name})
-        for name in ("python ia", "OOD")
+        for name in ("python ia", "OOD", "hors-sujet")
     ]
     deleted = await client.delete("/rag/admin/domains/GR20")
 
     assert (created.status_code, created.json()["domain"]["name"]) == (201, "gr20")
-    assert [response.status_code for response in refused] == [422, 422]
+    assert [response.status_code for response in refused] == [422, 422, 422]
     assert deleted.status_code == 200
     service.create_domain.assert_awaited_once_with("gr20", None)
     service.delete_domain.assert_awaited_once_with("gr20")

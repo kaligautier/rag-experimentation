@@ -216,12 +216,17 @@ class Settings(BaseSettings):
         "decision model on the proxy, or openai/ followed by the name of a chat model; "
         "empty, no model chooses",
     )
+    DOMAIN_ROUTER_NOT_COVERED_KEYWORDS: str = Field(
+        default="cuisine, sport, météo, histoire, santé, argent, jardinage, animaux",
+        description="Subjects that no domain covers, in a few words: the model can "
+        "choose them, as hors-sujet, instead of a domain; empty, it cannot",
+    )
     DOMAIN_ROUTER_THRESHOLD: float = Field(
         default=0.95,
         ge=0.0,
         le=1.0,
-        description="Probability below which a question is out of domain (OOD): the "
-        "search then covers every document",
+        description="Probability below which the answer of the model is not used: the "
+        "question is out of domain (OOD) and the search covers every document",
     )
 
     # Access to the admin routes

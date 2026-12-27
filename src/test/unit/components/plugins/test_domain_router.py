@@ -46,7 +46,8 @@ def uow(monkeypatch):
 
 
 @pytest.fixture
-def classifier():
+def classifier(monkeypatch):
+    monkeypatch.setattr(settings, "DOMAIN_ROUTER_NOT_COVERED_KEYWORDS", "cuisine")
     classifier = AsyncMock(spec=DomainClassifier)
     classifier.classify.return_value = DomainChoice(domain="gr20", probability=0.95)
     return classifier
@@ -99,14 +100,46 @@ async def should_search_the_domain_of_the_question(uow, ask, classifier):
     state = await ask()
 
     assert searched(uow) == "gr20"
-    # Once per question, among the domains that hold documents. Without keywords, a
-    # domain is described by its name.
+    # Once per question, among the domains that hold documents and what none of them
+    # covers. Without keywords, a domain is described by its name.
     classifier.classify.assert_awaited_once_with(
-        QUESTION, {"gr20": "randonnée, Corse", "python-ia": "python-ia"}
+        QUESTION,
+        {"gr20": "randonnée, Corse", "python-ia": "python-ia", "hors-sujet": "cuisine"},
     )
     # The session keeps the decision to show it, never the domain itself.
     assert state == {
         DECISION_KEY: {"domain": "gr20", "choice": "gr20", "probability": 0.95}
+    }
+
+
+async def should_only_offer_the_domains_without_subjects_that_none_covers(
+    ask, classifier, monkeypatch
+):
+    monkeypatch.setattr(settings, "DOMAIN_ROUTER_NOT_COVERED_KEYWORDS", "")
+
+    await ask()
+
+    assert list(classifier.classify.await_args.args[1]) == ["gr20", "python-ia"]
+
+
+@pytest.mark.parametrize(
+    ("probability", "domain"), [(0.97, "hors-sujet"), (0.94, "OOD")]
+)
+async def should_search_everything_when_no_domain_covers_the_subject(
+    uow, ask, classifier, probability, domain
+):
+    classifier.classify.return_value = DomainChoice("hors-sujet", probability)
+
+    state = await ask()
+
+    # A wrong answer of the model must not hide the documents.
+    assert every_search(uow) == [None]
+    assert state == {
+        DECISION_KEY: {
+            "domain": domain,
+            "choice": "hors-sujet",
+            "probability": probability,
+        }
     }
 
 
