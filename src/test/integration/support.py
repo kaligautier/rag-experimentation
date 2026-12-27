@@ -13,6 +13,7 @@ from app.adapters.persistence.entities import Base
 from app.config.settings import RagSettings, settings
 from app.ports.rag import RagUnitOfWork
 from app.services.rag.indexation_service import IndexationService
+from app.services.rag.reindexation_service import ReindexationService
 
 
 def vector(x: float, y: float) -> list[float]:
@@ -28,6 +29,17 @@ def indexation_service(uow: RagUnitOfWork, embeddings, storage) -> IndexationSer
         storage=storage,
         select_extractor=get_extractor,
         chunker=get_chunker(),
+        config=settings.rag,
+    )
+
+
+def reindexation_service(indexation: IndexationService) -> ReindexationService:
+    """The service that rebuilds documents through this one, as the application does."""
+    return ReindexationService(
+        indexation=indexation,
+        uow=indexation._uow,
+        embeddings=indexation._embeddings,
+        storage=indexation._storage,
         config=settings.rag,
     )
 

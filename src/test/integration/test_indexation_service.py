@@ -33,7 +33,11 @@ from app.utils.error import (
     SourceAlteredError,
     SourceMissingError,
 )
-from test.integration.support import indexation_service, vector
+from test.integration.support import (
+    indexation_service,
+    reindexation_service,
+    vector,
+)
 
 CONTENT = b"# Source\n\nKeep this original document."
 
@@ -628,8 +632,8 @@ async def should_rebuild_from_the_original_after_a_change_of_chunk_size(
     monkeypatch.setattr(settings.rag, "CHUNK_SIZE", 200)
     service = indexation_service(service._uow, embeddings, storage)
 
-    first = await service.reindex_stale_documents()
-    second = await service.reindex_stale_documents()
+    first = await reindexation_service(service).reindex_stale_documents()
+    second = await reindexation_service(service).reindex_stale_documents()
 
     assert [o.status for o in first + second] == [
         ReindexStatus.REINDEXED,
@@ -654,7 +658,7 @@ async def should_keep_the_index_without_the_right_original(
         await storage.put(original.storage_key, stored)
 
     with pytest.raises(SourceMissingError if stored is None else SourceAlteredError):
-        await service.reindex_document(original.id)
+        await reindexation_service(service).reindex_document(original.id)
     await repository.session.rollback()
 
     assert await stored_document(repository, original.id) == before
@@ -717,7 +721,7 @@ async def should_report_each_document_when_reindexing_all(repository, source_ser
             await storage.delete(document.storage_key)
             (storage.base_path / document.storage_key).mkdir()
 
-    outcomes = await service.reindex_stale_documents()
+    outcomes = await reindexation_service(service).reindex_stale_documents()
 
     assert {documents[o.document_id]: (o.status, o.error_code) for o in outcomes} == {
         "current": (ReindexStatus.UP_TO_DATE, None),
@@ -758,7 +762,10 @@ async def should_store_the_chunks_once_after_two_concurrent_rebuilds(
 
     async with asyncio.timeout(30):
         await asyncio.gather(
-            *(service.reindex_document(original.id) for service in two_services)
+            *(
+                reindexation_service(service).reindex_document(original.id)
+                for service in two_services
+            )
         )
 
     persisted = await stored_document(repository, original.id)
@@ -785,7 +792,9 @@ async def should_not_overwrite_a_replacement_with_a_concurrent_rebuild(
 
     async with asyncio.timeout(30):
         rebuild, _ = await asyncio.gather(
-            rebuilding.reindex_document(original.id), correct(), return_exceptions=True
+            reindexation_service(rebuilding).reindex_document(original.id),
+            correct(),
+            return_exceptions=True,
         )
 
     assert isinstance(rebuild, DocumentChangedError)
@@ -811,7 +820,7 @@ async def should_not_bring_back_a_document_deleted_during_its_rebuild(
     embeddings.embed_documents.side_effect = delete_meanwhile
 
     with pytest.raises(DocumentNotFoundError):
-        await service.reindex_document(original.id)
+        await reindexation_service(service).reindex_document(original.id)
 
     assert source_files(tmp_path) == {}
 

@@ -39,24 +39,14 @@ from app.services.rag.models import (
     IndexationOutcome,
     IndexationResult,
     ParsedChunk,
-    ReindexOutcome,
-    ReindexStatus,
 )
 from app.utils.error import (
-    AppError,
-    ConfigurationError,
     DocumentChangedError,
     DocumentLimitError,
     DocumentNotFoundError,
     DocumentNotIndexedError,
     DuplicateDocumentError,
-    EmbeddingError,
-    EmbeddingTimeoutError,
-    EmbeddingUnavailableError,
     EmptyDocumentError,
-    SourceAlteredError,
-    SourceMissingError,
-    SourceUnreadableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,7 +125,7 @@ class IndexationService:
             if not is_stale(self._config, existing):
                 return await self._reuse(existing, domain)
             logger.info("Index settings changed; indexing %s again", existing.id)
-        return await self._rebuild(existing, content, title, filename, domain)
+        return await self.rebuild_document(existing, content, title, filename, domain)
 
     async def replace_document(
         self,
@@ -180,54 +170,34 @@ class IndexationService:
             await self._remove_replaced_source(document_id, old_key)
         return result
 
-    async def reindex_document(self, document_id: UUID) -> IndexationResult:
-        """Rebuild the chunks and vectors of a document from its stored original.
+    async def rebuild_document(
+        self,
+        existing: Document,
+        content: bytes,
+        title: str,
+        filename: str = "",
+        domain: str | None = None,
+    ) -> IndexationResult:
+        """Index the same content again.
 
-        Raises:
-            DocumentNotFoundError: No document has this ID.
-            SourceMissingError: Its original is not stored.
-            SourceAlteredError: The stored file is not the one that was indexed.
-            SourceUnreadableError: The stored file cannot be read.
-            DocumentLimitError: The stored file exceeds the upload limit.
+        The location and media type of the original stay, even when the incoming
+        display name changes. A document that names no original gets this one. As for
+        ``index_document``, the unit of work must have no pending changes.
         """
-        await self._uow.require_embedding_schema()
-        document = await self._uow.rag.get_document_header(document_id)
-        return await self._reindex(document)
-
-    async def reindex_stale_documents(self) -> list[ReindexOutcome]:
-        """Rebuild the stale documents one by one, each in its own transaction.
-
-        A document that fails keeps its index and does not stop the others. An
-        unavailable embedding service does, or one that fails even for a short text:
-        every document would fail. Those already done stay done, and the next call
-        skips them.
-        """
-        await self._uow.require_embedding_schema()
-        outcomes = []
-        for document_id in await self._uow.rag.list_document_ids():
-            outcome = ReindexOutcome(
-                document_id=document_id, status=ReindexStatus.UP_TO_DATE
-            )
-            try:
-                document = await self._uow.rag.get_document_header(document_id)
-                if is_stale(self._config, document):
-                    await self._reindex(document)
-                    outcome.status = ReindexStatus.REINDEXED
-            except EmbeddingUnavailableError:
-                raise
-            except AppError as error:
-                if isinstance(
-                    error, (EmbeddingError, EmbeddingTimeoutError, ConfigurationError)
-                ):
-                    await self._require_embedding_service()
-                logger.warning("Document %s was not reindexed: %s", document_id, error)
-                outcome.status = ReindexStatus.FAILED
-                outcome.error_code = error.error_code.name
-                outcome.message = error.message
-            # Nothing of this document must stay pending in the next transaction.
-            await self._uow.rollback()
-            outcomes.append(outcome)
-        return outcomes
+        if existing.storage_key is None:
+            key = source_key(existing.id, existing.content_hash, filename)
+        else:
+            key = stored_source_key(existing)
+        document = existing.model_copy(
+            update={
+                "title": title,
+                "storage_key": key,
+                "domain": domain or existing.domain,
+            }
+        )
+        return await self._build(
+            document, content, _reindexed_filename(key, filename), previous=existing
+        )
 
     async def delete_document(self, document_id: UUID) -> None:
         """Delete a document, its chunks and its source; a missing source is harmless.
@@ -279,7 +249,7 @@ class IndexationService:
             or current.storage_key is None
             or (renamed and is_media_document(current))
         ):
-            return await self._rebuild(current, content, title, filename)
+            return await self.rebuild_document(current, content, title, filename)
         current = await self._lock_unchanged(current)
         if renamed:
             current = await self._uow.rag.update_document(
@@ -288,70 +258,6 @@ class IndexationService:
         async with self._changing_source(stored_source_key(current), content):
             await self._uow.commit()
         return _reused(current)
-
-    async def _require_embedding_service(self) -> None:
-        """Raise the error of the embedding service when it fails for any text.
-
-        The proxy fails in the same way when the model behind it is down as when one
-        text is too long: only a short text tells them apart. It is sent as a chunk, not
-        as a question, to wait like the chunks for an overloaded proxy.
-        """
-        await self._uow.rollback()
-        await self._embeddings.embed_documents(["reindex"])
-
-    async def _reindex(self, document: Document) -> IndexationResult:
-        """Rebuild a document from its original, after checking that it is intact."""
-        details = {"document_id": str(document.id)}
-        if document.storage_key is None:
-            raise SourceMissingError(details=details)
-        try:
-            content = await self._storage.get(
-                stored_source_key(document), max_bytes=self._config.MAX_UPLOAD_BYTES
-            )
-        except FileNotFoundError as error:
-            raise SourceMissingError(details=details) from error
-        except OSError as error:
-            raise SourceUnreadableError(details=details) from error
-        except DocumentLimitError as error:
-            limit = self._config.MAX_UPLOAD_BYTES
-            raise DocumentLimitError(
-                f"The stored original exceeds RAG_MAX_UPLOAD_BYTES ({limit} bytes): "
-                "raise the limit if it was lowered; if the file was altered, move it "
-                "out of the storage and upload the right one with force=true",
-                details={**details, "limit_bytes": limit},
-            ) from error
-        if hashlib.sha256(content).hexdigest() != document.content_hash:
-            raise SourceAlteredError(details=details)
-        logger.info("Reindexing document %s", document.id)
-        return await self._rebuild(document, content, document.title)
-
-    async def _rebuild(
-        self,
-        existing: Document,
-        content: bytes,
-        title: str,
-        filename: str = "",
-        domain: str | None = None,
-    ) -> IndexationResult:
-        """Index the same content again.
-
-        The location and media type of the original stay, even when the incoming
-        display name changes. A document that names no original gets this one.
-        """
-        if existing.storage_key is None:
-            key = source_key(existing.id, existing.content_hash, filename)
-        else:
-            key = stored_source_key(existing)
-        document = existing.model_copy(
-            update={
-                "title": title,
-                "storage_key": key,
-                "domain": domain or existing.domain,
-            }
-        )
-        return await self._build(
-            document, content, _reindexed_filename(key, filename), previous=existing
-        )
 
     async def _build(
         self,

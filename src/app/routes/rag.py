@@ -16,6 +16,7 @@ from app.dependencies import (
     get_indexation_service,
     get_interrogation_service,
     get_rag_repository,
+    get_reindexation_service,
 )
 from app.models.rag import (
     DeletionResponse,
@@ -36,11 +37,13 @@ from app.services.rag.indexation_service import IndexationService
 from app.services.rag.interrogation_service import InterrogationService
 from app.services.rag.media import get_media_format
 from app.services.rag.models import Domain, SearchParameters
+from app.services.rag.reindexation_service import ReindexationService
 from app.utils.error import UnsupportedDocumentError
 
 router = APIRouter(prefix="/rag", tags=["rag"])
 
 Indexation = Annotated[IndexationService, Depends(get_indexation_service)]
+Reindexation = Annotated[ReindexationService, Depends(get_reindexation_service)]
 Interrogation = Annotated[InterrogationService, Depends(get_interrogation_service)]
 Repository = Annotated[RagRepositoryPort, Depends(get_rag_repository)]
 
@@ -107,13 +110,13 @@ router.add_api_route(
 
 
 @router.post("/documents/{document_id}/reindex")
-async def reindex_document(document_id: UUID, service: Indexation) -> IndexResponse:
+async def reindex_document(document_id: UUID, service: Reindexation) -> IndexResponse:
     """Rebuild the chunks and vectors of a document from its stored original."""
     return IndexResponse.of(await service.reindex_document(document_id))
 
 
 @router.post("/reindex")
-async def reindex_stale_documents(service: Indexation) -> ReindexResponse:
+async def reindex_stale_documents(service: Reindexation) -> ReindexResponse:
     """Rebuild every document that was indexed with other settings."""
     return ReindexResponse(documents=await service.reindex_stale_documents())
 
