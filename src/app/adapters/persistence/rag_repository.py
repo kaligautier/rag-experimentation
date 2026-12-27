@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ColumnElement, cast, delete, desc, func, select
+from sqlalchemy import ColumnElement, Select, cast, delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,21 @@ logger = logging.getLogger(__name__)
 def _total_chunks() -> ColumnElement[int]:
     """The chunks of the selected documents, 0 without any document."""
     return func.coalesce(func.sum(RagDocumentEntity.chunk_count), 0)
+
+
+def _domains_and_counts() -> Select:
+    """The fields of a DomainRecord, one row per domain, even for an empty one."""
+    return (
+        select(
+            RagDomainEntity.name,
+            RagDomainEntity.keywords,
+            RagDomainEntity.created_at,
+            func.count(RagDocumentEntity.id).label("document_count"),
+            _total_chunks().label("chunk_count"),
+        )
+        .outerjoin(RagDocumentEntity, RagDocumentEntity.domain == RagDomainEntity.name)
+        .group_by(RagDomainEntity.name)
+    )
 
 
 class RagRepository(RagRepositoryPort):
@@ -258,7 +273,11 @@ class RagRepository(RagRepositoryPort):
         """Create an empty domain; two simultaneous requests create one."""
         created = await self.session.scalar(
             insert(RagDomainEntity)
-            .values(name=domain.name, created_at=domain.created_at)
+            .values(
+                name=domain.name,
+                keywords=domain.keywords,
+                created_at=domain.created_at,
+            )
             .on_conflict_do_nothing(index_elements=[RagDomainEntity.name])
             .returning(RagDomainEntity.name)
         )
@@ -267,20 +286,26 @@ class RagRepository(RagRepositoryPort):
         logger.info("Created domain: %s", domain.name)
         return True
 
+    async def describe_domain(self, name: str, keywords: str | None) -> DomainRecord:
+        """Replace the keywords of a domain, and nothing else."""
+        described = await self.session.scalar(
+            update(RagDomainEntity)
+            .where(RagDomainEntity.name == name)
+            .values(keywords=keywords)
+            .returning(RagDomainEntity.name)
+        )
+        if described is None:
+            raise DomainNotFoundError(details={"domain": name})
+        logger.info("Changed the keywords of the domain: %s", name)
+        rows = await self.session.execute(
+            _domains_and_counts().where(RagDomainEntity.name == name)
+        )
+        return DomainRecord(**rows.mappings().one())
+
     async def list_domains(self) -> list[DomainRecord]:
         """List every domain by name; an empty one counts zero documents."""
         rows = await self.session.execute(
-            select(
-                RagDomainEntity.name,
-                RagDomainEntity.created_at,
-                func.count(RagDocumentEntity.id).label("document_count"),
-                _total_chunks().label("chunk_count"),
-            )
-            .outerjoin(
-                RagDocumentEntity, RagDocumentEntity.domain == RagDomainEntity.name
-            )
-            .group_by(RagDomainEntity.name)
-            .order_by(RagDomainEntity.name)
+            _domains_and_counts().order_by(RagDomainEntity.name)
         )
         return [DomainRecord(**row) for row in rows.mappings()]
 

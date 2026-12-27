@@ -27,3 +27,6 @@ databaseChangeLog:
   - include:
       file: changelog/008-add-document-domain.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog/009-add-domain-keywords.yaml
+      relativeToChangelogFile: true

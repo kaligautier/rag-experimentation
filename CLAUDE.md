@@ -79,7 +79,8 @@ src/test/{unit,integration}/
 
 - **Schema:** Liquibase owns it. The application never creates a table, and a missing
   schema stops its start-up. Change it with a new changeset, never by editing an existing
-  one, together with `adapters/persistence/entities.py` and `services/rag/models.py`.
+  one, together with `adapters/persistence/entities.py`, `services/rag/models.py` and the
+  start-up check of `adapters/persistence/database.py`, which looks for the last column.
 - **No JSON columns:** a new piece of metadata is a typed column. `parent_id` links a chunk
   to its section; `hierarchy.child_ids` is read from it and never stored.
 - **Domain:** a row of `rag_domains`, named by the document, never by its chunks. An unknown

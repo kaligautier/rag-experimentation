@@ -53,10 +53,25 @@ Domain = Annotated[
 ]
 
 
+# What a decision model reads to recognise the questions of a domain. It chooses better
+# from a few words than from a sentence, hence the short limit.
+DomainKeywords = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=100,
+        # PostgreSQL cannot store a NUL character, and the others have no use here.
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    ),
+]
+
+
 class DomainRecord(BaseModel):
     """A domain that documents can belong to, and what it holds."""
 
     name: Domain
+    keywords: DomainKeywords | None = None
     document_count: int = 0
     chunk_count: int = 0
     created_at: datetime = Field(default_factory=naive_utcnow)

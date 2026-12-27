@@ -24,6 +24,7 @@ class RagDomainEntity(Base):
     __tablename__ = "rag_domains"
 
     name: Mapped[str] = mapped_column(String(50), primary_key=True)
+    keywords: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=naive_utcnow
     )

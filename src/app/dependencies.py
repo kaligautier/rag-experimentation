@@ -39,7 +39,7 @@ async def get_indexation_service() -> AsyncGenerator[IndexationService]:
 
 
 async def get_domain_service() -> AsyncGenerator[DomainService]:
-    """Create and delete domains, one transaction per call."""
+    """Create, describe and delete domains, one transaction per call."""
     async with open_unit_of_work() as uow:
         yield DomainService(uow)
 

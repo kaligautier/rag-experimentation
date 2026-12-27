@@ -1,0 +1,30 @@
+meta {
+  name: 07 Change the keywords
+  type: http
+  seq: 7
+}
+
+patch {
+  url: {{baseUrl}}/rag/admin/domains/gr20
+  body: json
+  auth: none
+}
+
+headers {
+  X-Admin-Token: {{adminToken}}
+}
+
+body:json {
+  {
+    "keywords": "randonnée, montagne, Corse"
+  }
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the domain has its new keywords", function () {
+    expect(res.getBody().domain.keywords).to.equal("randonnée, montagne, Corse");
+  });
+}
