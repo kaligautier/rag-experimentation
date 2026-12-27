@@ -45,6 +45,9 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/007-record-chunking-settings.yaml": (
         "d9fd37e73580795431740407dc806b514ee2abdf71e227ffd7944ab48946148f"
     ),
+    "changelog/008-add-document-domain.yaml": (
+        "773d9275b3a91e7b656406070bc2b3176c9e700e6c4adf495f3f2e35310cc574"
+    ),
 }
 
 
