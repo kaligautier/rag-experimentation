@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -41,6 +42,16 @@ class MediaType(str, Enum):
     VIDEO = "video"
 
 
+# "Out of domain": a question that the model is not sure enough to place in a domain.
+OUT_OF_DOMAIN = "OOD"
+
+
+def _refuse_out_of_domain(name: str) -> str:
+    if name == OUT_OF_DOMAIN.lower():
+        raise ValueError(f"{OUT_OF_DOMAIN} means out of domain: choose another name")
+    return name
+
+
 # The subject of a document. In lowercase, so that "GR20" and "gr20" are one domain.
 Domain = Annotated[
     str,
@@ -50,6 +61,7 @@ Domain = Annotated[
         max_length=50,
         pattern=r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$",
     ),
+    AfterValidator(_refuse_out_of_domain),
 ]
 
 

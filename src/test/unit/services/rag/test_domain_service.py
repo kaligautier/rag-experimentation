@@ -48,9 +48,10 @@ async def should_commit_the_new_keywords_of_a_domain():
 async def should_commit_nothing_when_the_domain_to_describe_is_unknown():
     uow = fake_unit_of_work()
     uow.rag.describe_domain.side_effect = DomainNotFoundError()
+    service = DomainService(uow)
 
     with pytest.raises(DomainNotFoundError):
-        await DomainService(uow).describe_domain("gr20", None)
+        await service.describe_domain("gr20", None)
 
     uow.commit.assert_not_awaited()
 

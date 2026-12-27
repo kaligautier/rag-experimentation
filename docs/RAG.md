@@ -166,24 +166,27 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
 
 - The model chooses among the domains that hold documents. With fewer than two, it is not
   asked.
-- The search covers every document when the probability is below `DOMAIN_ROUTER_THRESHOLD`
-  (`0.9`), or when the model fails or takes more than 5 seconds.
+- Below `DOMAIN_ROUTER_THRESHOLD` (`0.8`), the domain of the question is `OOD`, for "out of
+  domain", and the search covers every document. No domain can be called `ood`.
+- When the model fails or takes more than 5 seconds, the search also covers every document,
+  and the state holds the error instead of `OOD`.
 - A domain set in the session's state always wins, and the model is not asked.
 - The choice limits the first search of the question. The agent searches again when the
   passages do not hold the answer, and that search covers every document: it can still find
   what a wrong choice hid, or a document that names no domain.
 - The choice never decides where a document is stored, nor which ones are listed.
-- To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain
-  searched, the model's answer and its probability. The logs have them too, never the
-  question.
+- To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain of
+  the question or `OOD`, the model's answer and its probability. The logs have them too,
+  never the question.
 - The evaluation suites run the agent without this choice.
 
 **Known limits.** On 48 short questions in French about hiking or Python, with keywords,
-Julia-1 found the domain of 41. At 0.9 or more, it was right 34 times out of 37: the other
-questions search every document, but a wrong and sure choice hides the right passages from
-the first search. It does not recognise a question about neither subject. Measure again after adding a domain.
-In an earlier test of 16 questions, 3 of them about neither, Gemma 4 made no mistake, in
-about 1.1 seconds instead of 0.03.
+Julia-1 found the domain of 41. At 0.8 or more, it was right 35 times out of 38: the 10
+others are `OOD`, but a wrong and sure choice hides the right passages from the first
+search. `OOD` means that the model hesitates, not that the question is off topic: 5 of 6
+questions about neither subject, such as a greeting, still went to `python-ia` at 0.8 or
+more. Measure again after adding a domain. In an earlier test of 16 questions, 3 of them
+about neither, Gemma 4 made no mistake, in about 1.1 seconds instead of 0.03.
 
 ## Embeddings
 

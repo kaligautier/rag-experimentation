@@ -217,10 +217,11 @@ class Settings(BaseSettings):
         "empty, no model chooses",
     )
     DOMAIN_ROUTER_THRESHOLD: float = Field(
-        default=0.9,
+        default=0.8,
         ge=0.0,
         le=1.0,
-        description="Probability below which every document is searched",
+        description="Probability below which a question is out of domain (OOD): the "
+        "search then covers every document",
     )
 
     # Access to the admin routes
