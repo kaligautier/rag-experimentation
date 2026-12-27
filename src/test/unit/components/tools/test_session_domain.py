@@ -76,7 +76,7 @@ def should_use_every_document_once_the_domain_is_cleared(mock_tool_context, valu
     assert session_domain(mock_tool_context) is None
 
 
-@pytest.mark.parametrize("value", ["python ia", "python_ia", "OOD", ["gr20"], 20])
+@pytest.mark.parametrize("value", ["python ia", "python_ia", ["gr20"], 20])
 async def should_refuse_a_wrong_domain_rather_than_search_everything(
     uow, mock_tool_context, value
 ):

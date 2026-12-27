@@ -12,7 +12,6 @@ from app.components.classifiers.domain_classifier import DomainClassifier
 from app.components.tools.custom._session import DOMAIN_KEY, ROUTED_DOMAIN_KEY
 from app.config.settings import settings
 from app.dependencies import open_rag_repository
-from app.services.rag.models import OUT_OF_DOMAIN
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +25,8 @@ TIMEOUT_SECONDS = 5.0
 class DomainRouterPlugin(BasePlugin):
     """Writes the domain of the question in the state, where the search reads it.
 
-    A domain set by hand always wins. When the model is not sure enough of a domain, the
-    question is out of domain (``OUT_OF_DOMAIN``); when the model fails, nothing is
-    written. The search covers every document in both cases.
+    A domain set by hand always wins. When the model hesitates or fails, no domain is
+    written and the search covers every document.
     """
 
     def __init__(
@@ -50,13 +48,12 @@ class DomainRouterPlugin(BasePlugin):
             decision = await self._decide(question)
         if decision or state.get(DECISION_KEY):
             state[DECISION_KEY] = decision
-        if decision and decision["domain"]:
-            state[ROUTED_DOMAIN_KEY] = decision["domain"]
+        if decision and decision["searched"]:
+            state[ROUTED_DOMAIN_KEY] = decision["searched"]
 
     async def _decide(self, question: str) -> dict[str, Any] | None:
-        """The domain of the question, and what the model answered.
+        """The domain to search, or None for all of them, and what the model answered.
 
-        The domain is None after a failure, which says nothing about the question.
         Without two domains to choose from, there is no decision and no model is called.
         """
         try:
@@ -69,20 +66,19 @@ class DomainRouterPlugin(BasePlugin):
             # The message of the error could quote the question or the key.
             reason = type(error).__name__
             logger.warning("No domain chosen, every document is searched: %s", reason)
-            return {"domain": None, "error": reason}
+            return {"searched": None, "error": reason}
         if choice is None:
-            logger.info("Domain of the question: %s, no answer", OUT_OF_DOMAIN)
-            return {"domain": OUT_OF_DOMAIN}
+            logger.info("The model declined to choose, every document is searched")
+            return {"searched": None}
         sure = choice.probability >= settings.DOMAIN_ROUTER_THRESHOLD
-        domain = choice.domain if sure else OUT_OF_DOMAIN
         logger.info(
-            "Domain of the question: %s, the model answered %s (%.2f)",
-            domain,
+            "Domain of the question: %s (%.2f), %s",
             choice.domain,
             choice.probability,
+            "searched alone" if sure else "too unsure: every document is searched",
         )
         return {
-            "domain": domain,
+            "searched": choice.domain if sure else None,
             "choice": choice.domain,
             "probability": round(choice.probability, 3),
         }

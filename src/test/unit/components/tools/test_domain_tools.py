@@ -77,13 +77,11 @@ async def should_create_a_domain_and_say_where_the_documents_go(
     uow.commit.assert_awaited_once()
 
 
-@pytest.mark.parametrize("name", ["python ia", "OOD"])
-async def should_say_how_to_write_the_name_of_a_domain(uow, mock_tool_context, name):
-    result = await create_domain(name, mock_tool_context)
+async def should_say_how_to_write_the_name_of_a_domain(uow, mock_tool_context):
+    result = await create_domain("python ia", mock_tool_context)
 
     assert (result["status"], result["error_code"]) == ("error", "INVALID_INPUT")
     assert "letters, digits and hyphens" in result["error"]
-    assert "ood is reserved" in result["error"]
     uow.rag.create_domain.assert_not_awaited()
 
 

@@ -220,8 +220,7 @@ class Settings(BaseSettings):
         default=0.8,
         ge=0.0,
         le=1.0,
-        description="Probability below which a question is out of domain (OOD): the "
-        "search then covers every document",
+        description="Probability below which every document is searched",
     )
 
     # Access to the admin routes

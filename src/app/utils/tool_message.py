@@ -27,11 +27,11 @@ class ToolMessage(StrEnum):
     FAILED_UNEXPECTEDLY = "{action} failed: an unexpected error occurred"
     INVALID_DOMAIN = (
         "The domain must be a short name made of letters, digits and hyphens, such as "
-        "python-ia; ood is reserved"
+        "python-ia"
     )
     INVALID_SESSION_DOMAIN = (
         "The domain in the session's state must be a short name made of letters, "
-        "digits and hyphens, such as python-ia; ood is reserved"
+        "digits and hyphens, such as python-ia"
     )
 
     # index_document
