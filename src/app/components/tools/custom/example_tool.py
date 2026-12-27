@@ -1,6 +1,8 @@
 """ADK tools for arithmetic and the current time."""
 
 import logging
+import sys
+from contextlib import suppress
 from typing import Optional
 
 from google.adk.tools import ToolContext
@@ -38,11 +40,24 @@ def calculate(
     logger.info(f"Calculate tool called: {name}({a}, {b})")
 
     try:
-        return calculator_client.calculate(Operation(operation), a, b)
+        return calculator_client.calculate(
+            Operation(operation), _number("a", a), _number("b", b)
+        )
     except ValueError as e:
         # Returned, not raised: the agent can correct its call or explain the error.
         error = InvalidInputError(str(e), details={"operation": name, "a": a, "b": b})
         return tool_error_result(error, ToolAction.CALCULATE, logger)
+
+
+def _number(name: str, value: object) -> float:
+    """Read "10" as 10: ADK passes what the model sent without checking its type."""
+    if isinstance(value, str):
+        with suppress(ValueError):
+            value = float(value)
+    # A NaN fails this comparison too.
+    if isinstance(value, int | float) and abs(value) <= sys.float_info.max:
+        return value
+    raise ValueError(f"{name} is not a finite number: {value!r}")
 
 
 def get_current_time(

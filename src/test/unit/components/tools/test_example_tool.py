@@ -112,6 +112,36 @@ class TestCalculateTool:
             and record.levelno == logging.INFO
         ] == ["Calculate tool called: add(1, 2)", "Calculate tool called: divide(1, 0)"]
 
+    async def should_read_the_numbers_that_the_model_sends_as_strings(
+        self, mock_tool_context
+    ):
+        from app.components.tools.custom.example_tool import calculate_tool
+
+        result = await calculate_tool.run_async(
+            args={"operation": "multiply", "a": "10", "b": " 2.5 "},
+            tool_context=mock_tool_context,
+        )
+
+        assert (result["a"], result["b"], result["result"]) == (10, 2.5, 25)
+
+    @pytest.mark.parametrize(
+        "value", ["ten", "", None, [1], "nan", float("inf"), 10**400]
+    )
+    async def should_return_an_error_the_agent_can_read_on_a_value_that_is_no_number(
+        self, mock_tool_context, value
+    ):
+        from app.components.tools.custom.example_tool import calculate_tool
+
+        # An exception here would stop the whole answer of the agent.
+        result = await calculate_tool.run_async(
+            args={"operation": "divide", "a": 1, "b": value},
+            tool_context=mock_tool_context,
+        )
+
+        assert result["error_code"] == "INVALID_INPUT"
+        assert result["error"].startswith("b is not a finite number: ")
+        assert result["details"]["b"] is value
+
     async def should_reject_an_operation_that_does_not_exist(self, mock_tool_context):
         from app.components.tools.custom.example_tool import calculate_tool
 
