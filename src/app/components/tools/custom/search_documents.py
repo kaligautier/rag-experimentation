@@ -6,7 +6,7 @@ from google.adk.tools import ToolContext
 from pydantic import ValidationError
 
 from app.components.tools.custom._errors import tool_error_result
-from app.components.tools.custom._session import session_domain
+from app.components.tools.custom._session import session_domain, take_routed_domain
 from app.dependencies import open_interrogation_service
 from app.models.rag import AgentSearchResponse
 from app.services.rag.models import MediaType, SearchParameters
@@ -32,14 +32,19 @@ async def search_documents(
         The passages found, each with its document title, section and content
     """
     try:
-        logger.info("Searching documents with a query of %d characters", len(query))
+        domain = session_domain(tool_context) or take_routed_domain(tool_context)
+        logger.info(
+            "Searching %s with a query of %d characters",
+            f"the domain {domain}" if domain else "every document",
+            len(query),
+        )
         parameters = _search_parameters(
             query=query,
             top_k=top_k,
             # The agent answers from passages: it cannot see an image or hear a voice
             # note, of which a result only holds the title.
             media_type=MediaType.TEXT,
-            domain=session_domain(tool_context),
+            domain=domain,
         )
         async with open_interrogation_service() as service:
             hits = await service.search(parameters)

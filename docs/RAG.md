@@ -107,7 +107,7 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 - A domain is a name of up to 50 letters, digits and hyphens, such as `python-ia`, stored
   in lowercase. `GET /rag/domains` lists them, with their numbers of documents and chunks.
 - Its `keywords` are optional and hold up to 100 characters. They only serve the model that
-  chooses the domain of a question. `PATCH /rag/admin/domains/{name}` changes them, and
+  [chooses the domain](#let-a-model-choose-the-domain) of a question. `PATCH /rag/admin/domains/{name}` changes them, and
   `null` removes them.
 - An upload, a search or a list that names an unknown domain is refused with
   `DOMAIN_NOT_FOUND`: a misspelling never passes for an empty domain.
@@ -142,6 +142,48 @@ Ask the agent which domains exist, or to create one: it calls `list_domains` or
 add an empty domain. Deleting one stays on the admin route. A new domain changes nothing
 for the conversation: set it in the state before you ask the agent to index a document into
 it. The agent says in which domain a document went.
+
+### Let a model choose the domain
+
+When a conversation has no domain, a model reads each question before the agent and
+chooses the one to search. `DOMAIN_ROUTER_MODEL` names this model; restart the API after a
+change:
+
+| `DOMAIN_ROUTER_MODEL` | What answers |
+| --- | --- |
+| `julia-1` (default) | A decision model, by its name on the proxy (route `/v1/systemone`) |
+| `openai/gemma-4-12b` | A chat model, which is asked for a probability per domain |
+| Empty | No model: a conversation without a domain searches every document |
+
+Give each domain one to three keywords in the language of the questions. Julia-1 chooses
+worse from a sentence, and only has the name of a domain without keywords:
+
+```bash
+curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application/json' \
+  "$API/rag/admin/domains/python-ia" \
+  -d '{"keywords":"programmation, Python, intelligence artificielle"}'
+```
+
+- The model chooses among the domains that hold documents. With fewer than two, it is not
+  asked.
+- The search covers every document when the probability is below `DOMAIN_ROUTER_THRESHOLD`
+  (`0.9`), or when the model fails or takes more than 5 seconds.
+- A domain set in the session's state always wins, and the model is not asked.
+- The choice limits the first search of the question. The agent searches again when the
+  passages do not hold the answer, and that search covers every document: it can still find
+  what a wrong choice hid, or a document that names no domain.
+- The choice never decides where a document is stored, nor which ones are listed.
+- To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain
+  searched, the model's answer and its probability. The logs have them too, never the
+  question.
+- The evaluation suites run the agent without this choice.
+
+**Known limits.** On 48 short questions in French about hiking or Python, with keywords,
+Julia-1 found the domain of 41. At 0.9 or more, it was right 34 times out of 37: the other
+questions search every document, but a wrong and sure choice hides the right passages from
+the first search. It does not recognise a question about neither subject. Measure again after adding a domain.
+In an earlier test of 16 questions, 3 of them about neither, Gemma 4 made no mistake, in
+about 1.1 seconds instead of 0.03.
 
 ## Embeddings
 

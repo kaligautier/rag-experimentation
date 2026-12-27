@@ -1,7 +1,4 @@
-"""The domain that the application chose for a conversation, and domain names.
-
-The model cannot change the first one.
-"""
+"""The domain that the tools use, which the agent's model cannot change."""
 
 from google.adk.tools import ToolContext
 from pydantic import TypeAdapter, ValidationError
@@ -9,6 +6,12 @@ from pydantic import TypeAdapter, ValidationError
 from app.services.rag.models import Domain
 from app.utils.error import InvalidInputError
 from app.utils.tool_message import ToolMessage
+
+# Set by hand, for the whole conversation.
+DOMAIN_KEY = "domain"
+# Written by DomainRouterPlugin, for one question: ADK forgets a "temp:" key at the end
+# of the run, so that a guess never becomes the domain of the conversation.
+ROUTED_DOMAIN_KEY = "temp:domain"
 
 _DOMAIN = TypeAdapter(Domain)
 
@@ -19,10 +22,23 @@ def session_domain(tool_context: ToolContext | None) -> str | None:
     It is the ``domain`` of the ADK session's state. The model neither chooses it nor
     sees it: a wrong choice would hide the answer without any error.
     """
-    value = tool_context.state.get("domain") if tool_context else None
+    value = tool_context.state.get(DOMAIN_KEY) if tool_context else None
     if not value:
         return None
     return domain_name(value, ToolMessage.INVALID_SESSION_DOMAIN)
+
+
+def take_routed_domain(tool_context: ToolContext | None) -> str | None:
+    """The domain that a model chose for this question, given to one search only.
+
+    The agent searches again when the passages do not hold the answer. The choice may
+    then be wrong, so that search covers every document. The other tools never use the
+    choice: a wrong one must not decide where a document is stored.
+    """
+    domain = tool_context.state.get(ROUTED_DOMAIN_KEY) if tool_context else None
+    if tool_context and domain:
+        tool_context.state[ROUTED_DOMAIN_KEY] = None
+    return domain
 
 
 def domain_name(value: object, message: str = ToolMessage.INVALID_DOMAIN) -> str:

@@ -196,7 +196,7 @@ class Settings(BaseSettings):
     )
     LITELLM_API_BASE: str = Field(
         default="http://127.0.0.1:4000/v1",
-        description="Base URL of the LiteLLM proxy that serves both models",
+        description="Base URL of the LiteLLM proxy that serves the models",
     )
     LITELLM_API_KEY: SecretStr | None = Field(
         default=None,
@@ -207,6 +207,20 @@ class Settings(BaseSettings):
         default="openai/gemma-4-12b",
         pattern=r"^openai/.+",
         description="Agent model: openai/ followed by its name on the proxy",
+    )
+
+    # Choice of the domain of a question
+    DOMAIN_ROUTER_MODEL: str = Field(
+        default="julia-1",
+        description="Model that chooses the domain of each question: the name of a "
+        "decision model on the proxy, or openai/ followed by the name of a chat model; "
+        "empty, no model chooses",
+    )
+    DOMAIN_ROUTER_THRESHOLD: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Probability below which every document is searched",
     )
 
     # Access to the admin routes

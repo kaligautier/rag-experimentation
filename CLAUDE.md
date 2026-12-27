@@ -5,9 +5,9 @@ Guidance for Claude Code in this repository. Keep it short: it is read at every 
 ## Project
 
 A RAG experiment. FastAPI serves it over HTTP, a Google ADK agent answers from the
-indexed documents, PostgreSQL with pgvector stores the vectors. Both models, Gemma 4
-(agent) and EmbeddingGemma 2 (vectors), are behind one LiteLLM proxy; this repository
-starts no model. Gemini is only the judge of the evaluations.
+indexed documents, PostgreSQL with pgvector stores the vectors. Gemma 4 (agent),
+EmbeddingGemma 2 (vectors) and Julia-1 (domain of a question) are behind one LiteLLM proxy;
+this repository starts no model. Gemini is only the judge of the evaluations.
 
 | Read | For |
 | --- | --- |
@@ -50,7 +50,7 @@ other recipes, `just eval-index` drops and recreates the `rag_eval` database, an
 src/app/
 ├── main.py, application.py   # FastAPI app: ADK routes, RAG routes, error handlers
 ├── routes/                   # HTTP
-├── components/               # ADK: agents/, tools/custom/, callbacks/
+├── components/               # ADK: agents/, tools/custom/, callbacks/, classifiers/, plugins/
 ├── services/                 # Business logic; services/rag/ is indexing and search
 ├── ports/rag/                # What the RAG services need from outside
 ├── adapters/                 # What provides it: SQLAlchemy, LiteLLM, parsing, files
@@ -87,6 +87,10 @@ src/test/{unit,integration}/
   one is a `DomainNotFoundError`, never an empty result. The agent's tools read the one to
   use from the session's state (`session_domain`); it is not an argument the model can
   choose. The agent lists and creates domains, but only an admin route deletes one.
+- **Choice of the domain:** `DomainRouterPlugin` asks `DOMAIN_ROUTER_MODEL` for the domain of
+  one question and writes it in `temp:domain`, never in `domain`: only the first
+  `search_documents` of the question reads it (`take_routed_domain`). Without a sure answer,
+  the search covers every document.
 - **Transaction:** one `RagUnitOfWork` per request or tool call. Only a service commits:
   `IndexationService`, inside `changing_source`, which restores the source file when the
   commit fails, and `DomainService`.

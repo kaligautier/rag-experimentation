@@ -4,14 +4,15 @@ From nothing to a first answer, with Gemma 4 and EmbeddingGemma 2 on your machin
 
 ## 1. Serve the models
 
-This repository starts no model. It calls one LiteLLM proxy that serves both:
+This repository starts no model. It calls one LiteLLM proxy that serves them:
 
 | Role | Name on the proxy | Setting |
 | --- | --- | --- |
 | Agent | `gemma-4-12b` | `LITELLM_MODEL=openai/gemma-4-12b` |
 | Embeddings | `embeddinggemma-2` | `RAG_EMBEDDING_MODEL=embeddinggemma-2` |
+| [Domain of a question](RAG.md#let-a-model-choose-the-domain), optional | `julia-1` | `DOMAIN_ROUTER_MODEL=julia-1` |
 
-Check both before going further. The second command must print `768`:
+Check the first two before going further. The second command must print `768`:
 
 ```bash
 export LITELLM_API_BASE=http://127.0.0.1:4000/v1
@@ -44,6 +45,8 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first, then [reindex](RAG.md#changing-the-settings) |
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
+| `DOMAIN_ROUTER_MODEL` | `julia-1` | Another model must [choose the domain](RAG.md#let-a-model-choose-the-domain) of each question; leave it empty for none |
+| `DOMAIN_ROUTER_THRESHOLD` | `0.9` | You have measured another probability from which this choice can be trusted |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
 Export `LITELLM_API_KEY`, `ADMIN_API_TOKEN` and real database passwords in the shell that starts the
@@ -133,7 +136,7 @@ curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
 ## Docker and access to the API
 
 `just build` builds the image, and `just run` starts it on `127.0.0.1:8000` with the
-`LITELLM_` and `RAG_` settings of your shell.
+`LITELLM_`, `RAG_` and `DOMAIN_ROUTER_` settings of your shell.
 
 The API has no user accounts. Whoever reaches it can read the conversations, search and
 delete the documents, and use your proxy key through the agent. Before you open it to a
@@ -202,4 +205,6 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
 | 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |
 | 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |
+| The logs say `No domain chosen` after each question | The model of `DOMAIN_ROUTER_MODEL` does not answer: start it, or leave the setting empty. Until then, the agent searches every document |
+| The agent searches the wrong domain | Look at `domain_router` in the State tab of `/dev-ui`, then [change the keywords](RAG.md#let-a-model-choose-the-domain) of the domains or the model |
 | The agent answers without searching | Look for `search_documents` in the events of `/run`. Small models skip tools more often: serve a larger one |
