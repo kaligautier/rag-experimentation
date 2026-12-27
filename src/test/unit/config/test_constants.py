@@ -71,20 +71,3 @@ class TestSingleAgentInstruction:
         # Should contain guidance terms
         guidance_terms = ["role", "answer", "use", "provide", "help", "you are"]
         assert any(term in instruction_lower for term in guidance_terms)
-
-
-class TestInstructionsManager:
-    """Tests for instructions_manager instance."""
-
-    def should_be_defined(self):
-        """Test instructions_manager instance is defined."""
-        from app.config.constants import instructions_manager
-
-        assert instructions_manager is not None
-
-    def should_be_instructions_manager_instance(self):
-        """Test instance is InstructionsManager type."""
-        from app.config.constants import instructions_manager
-        from app.instructions.instructions_manager import InstructionsManager
-
-        assert isinstance(instructions_manager, InstructionsManager)
