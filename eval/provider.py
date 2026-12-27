@@ -3,9 +3,10 @@
 import asyncio
 import json
 import logging
+from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import Any, Iterator
+from dataclasses import dataclass, field
+from typing import Any
 
 from google.adk.agents.run_config import RunConfig
 from google.adk.apps import App
@@ -46,7 +47,7 @@ _logger = logging.getLogger(__name__)
 class _TracerProviderState:
     provider: TracerProvider | None = None
     otlp_endpoint: str | None = None
-    spans: InMemorySpanExporter | None = None
+    spans: InMemorySpanExporter = field(default_factory=InMemorySpanExporter)
 
 
 _tracer_provider_state = _TracerProviderState()
@@ -88,18 +89,16 @@ def _ensure_tracer_provider(otlp_endpoint: str) -> TracerProvider:
         resource=Resource.create({"service.name": "promptfoo-google-adk-example"})
     )
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    spans = InMemorySpanExporter()
-    provider.add_span_processor(SimpleSpanProcessor(spans))
+    provider.add_span_processor(SimpleSpanProcessor(_tracer_provider_state.spans))
     trace.set_tracer_provider(provider)
 
-    _tracer_provider_state.spans = spans
     _tracer_provider_state.provider = provider
     _tracer_provider_state.otlp_endpoint = otlp_endpoint
     return provider
 
 
 @contextmanager
-def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Iterator[None]:
+def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Generator[None]:
     provider = _ensure_tracer_provider(otlp_endpoint)
     # Suites run sequentially; retain spans only for the current invocation.
     _tracer_provider_state.spans.clear()

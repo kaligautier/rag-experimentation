@@ -19,7 +19,7 @@ cp .env.example .env   # docs/SETUP.md says when to change its values
 just api          # Run the API with reload
 just format       # Format with ruff
 just lint         # Lint with ruff, including the import rules of the architecture
-just typecheck    # Type-check src/app with ty
+just typecheck    # Type-check src/app and eval with ty
 just test         # Tests with a coverage report
 just pre-commit   # format, lint, typecheck, test: run it before each commit
 ```

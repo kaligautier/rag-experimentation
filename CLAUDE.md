@@ -28,7 +28,7 @@ just install      # Install dependencies
 just api          # Run the API with reload, on 127.0.0.1:8000
 just format       # Format with ruff
 just lint         # Lint with ruff
-just typecheck    # Type-check src/app with ty
+just typecheck    # Type-check src/app and eval with ty
 just test         # Tests with coverage; paths are relative to src/: just test test/unit -q
 just pre-commit   # format, lint, typecheck, test
 just build        # Build the Docker image

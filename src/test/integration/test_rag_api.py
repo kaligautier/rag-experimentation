@@ -274,7 +274,7 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
             stored.mime_type == {"image": "image/png", "audio": "audio/wav"}[media_type]
         )
     every = await rag_client.post("/rag/search", json={"query": "water"})
-    assert [hit["media_type"] for hit in every.json()["results"]][0] == "text"
+    assert every.json()["results"][0]["media_type"] == "text"
     assert every.json()["result_count"] == 3
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")

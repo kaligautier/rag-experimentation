@@ -1,7 +1,6 @@
 """Unit tests for time service."""
 
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -48,9 +47,9 @@ class TestTimeClientGetCurrentTimeInfo:
 
     def should_return_the_time_of_the_requested_timezone(self):
         """The label, the offset and the displayed time all agree."""
-        before = datetime.now(dt_timezone.utc)
+        before = datetime.now(UTC)
         result = TimeClient().get_current_time_info("Asia/Tokyo")
-        after = datetime.now(dt_timezone.utc)
+        after = datetime.now(UTC)
 
         tokyo = datetime.fromisoformat(result["timestamp"])
         assert result["timezone"] == "Asia/Tokyo"
@@ -68,9 +67,9 @@ class TestTimeClientGetCurrentTimeInfo:
     def should_return_current_time_close_to_now(self):
         """Test returned time is close to actual current time."""
         client = TimeClient()
-        before = datetime.now(dt_timezone.utc)
+        before = datetime.now(UTC)
         result = client.get_current_time_info()
-        after = datetime.now(dt_timezone.utc)
+        after = datetime.now(UTC)
 
         result_time = datetime.fromisoformat(result["timestamp"].replace("Z", "+00:00"))
 

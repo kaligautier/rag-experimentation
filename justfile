@@ -57,7 +57,7 @@ sort-imports: _check-uv
 lint: _check-uv
     cd {{ source_directory() }} && uv run ruff check src/ eval/
 
-# Type-check the application with ty
+# Type-check the application and the evaluation with ty
 [group('quality')]
 typecheck: _check-uv
     cd {{ source_directory() }} && uv run ty check

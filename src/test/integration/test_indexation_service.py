@@ -179,7 +179,7 @@ async def should_remove_new_source_when_index_commit_fails_or_is_cancelled(
 async def should_preserve_source_and_chunks_when_forced_index_commit_fails(
     repository, source_service, monkeypatch, tmp_path
 ):
-    service, storage, _ = source_service
+    service, _, _ = source_service
     original = await upload(service)
     before = await stored_document(repository, original.document.id)
     files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}

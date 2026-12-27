@@ -15,9 +15,11 @@ async def repository():
     if not database_url:
         pytest.skip("Set RAG_TEST_DB_URL to run PostgreSQL/pgvector integration tests")
 
-    async with orm_schema(database_url) as engine:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-            yield RagRepository(session)
+    async with (
+        orm_schema(database_url) as engine,
+        async_sessionmaker(engine, expire_on_commit=False)() as session,
+    ):
+        yield RagRepository(session)
 
 
 @pytest.fixture

@@ -3,7 +3,6 @@
 import logging
 import sys
 from contextlib import suppress
-from typing import Optional
 
 from google.adk.tools import ToolContext
 from google.adk.tools.function_tool import FunctionTool
@@ -61,7 +60,7 @@ def _number(name: str, value: object) -> float:
 
 
 def get_current_time(
-    timezone: Optional[str] = None,
+    timezone: str | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
     """

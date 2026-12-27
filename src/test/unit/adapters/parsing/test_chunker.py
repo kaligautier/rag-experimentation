@@ -239,7 +239,7 @@ async def should_not_take_a_line_of_hashes_for_a_heading():
     ],
 )
 async def should_split_comma_separated_values_within_the_token_limit(body):
-    root, *leaves = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(
+    _, *leaves = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(
         f"# Data\n\n{body}"
     )
 

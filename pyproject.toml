@@ -46,8 +46,8 @@ constraint-dependencies = [
 ]
 
 [tool.ty.src]
-# The application only: the tests are not type-checked yet.
-include = ["src/app"]
+# The tests are not type-checked yet.
+include = ["src/app", "eval"]
 
 [tool.ty.terminal]
 # A warning fails the check, as an error does.
@@ -74,9 +74,15 @@ select = [
     "B",  # flake8-bugbear
     "C4", # flake8-comprehensions
     "N",  # pep8-naming
+    "UP", # pyupgrade
+    "SIM", # flake8-simplify
+    "ASYNC", # blocking calls in async code
+    "RUF", # rules of ruff itself
     "TID251", # banned imports: the boundaries of the architecture, below
 ]
-ignore = []
+ignore = [
+    "SIM905", # a long list of words reads better in one string
+]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "app.adapters".msg = "Depend on a port of app.ports: app.dependencies injects its adapter."
