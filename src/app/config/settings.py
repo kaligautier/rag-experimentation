@@ -80,7 +80,7 @@ class RagSettings(BaseSettings):
     )
     # Recorded with each document: increase it when HierarchicalChunker cuts the same
     # text differently, so that the existing documents are seen as stale.
-    CHUNKER_VERSION: ClassVar[int] = 1
+    CHUNKER_VERSION: ClassVar[int] = 2
     MAX_CHUNKS_PER_DOC: int = Field(
         default=2000,
         ge=1,
