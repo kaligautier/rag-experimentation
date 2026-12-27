@@ -100,6 +100,14 @@ class RagRepositoryPort(ABC):
         """Create an empty domain; returns False when it exists already."""
 
     @abstractmethod
+    async def describe_domain(self, name: str, keywords: str | None) -> DomainRecord:
+        """Replace the keywords of a domain, and return it with what it holds.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
+
+    @abstractmethod
     async def list_domains(self) -> list[DomainRecord]:
         """List every domain by name, with what it holds."""
 

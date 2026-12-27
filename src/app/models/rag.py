@@ -11,6 +11,7 @@ from app.services.rag.models import (
     ChunkMetadata,
     Document,
     Domain,
+    DomainKeywords,
     IndexationResult,
     MediaType,
     ReindexOutcome,
@@ -185,12 +186,27 @@ class DocumentResponse(_Success):
     document: DocumentDetail
 
 
+_KEYWORDS = (
+    "One to three keywords about the domain, such as: randonnée, montagne, Corse. "
+    "The model that chooses the domain of a question reads them"
+)
+
+
 class DomainRequest(BaseModel):
     name: Domain = Field(description="Letters, digits and hyphens, such as python-ia")
+    keywords: DomainKeywords | None = Field(default=None, description=_KEYWORDS)
+
+
+class DomainDescription(BaseModel):
+    # Required: a request that misspells the field must not erase the keywords.
+    keywords: DomainKeywords | None = Field(
+        description=f"{_KEYWORDS}. Send null to remove them"
+    )
 
 
 class DomainSummary(_View):
     name: str
+    keywords: str | None
     document_count: int
     chunk_count: int
     created_at: Annotated[datetime, AfterValidator(_as_utc)]

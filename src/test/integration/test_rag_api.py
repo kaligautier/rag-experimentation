@@ -357,6 +357,13 @@ async def should_manage_the_domains_over_http(rag_client, as_admin):
     assert (again.status_code, again.json()["error_code"]) == (409, "DUPLICATE_DOMAIN")
     assert await domains() == [("gr20", 1, 1)]
 
+    described = await rag_client.patch(
+        "/rag/admin/domains/GR20", json={"keywords": "randonnée, Corse"}, **as_admin
+    )
+    [listed] = (await rag_client.get("/rag/domains")).json()["domains"]
+    assert described.json()["domain"] == listed
+    assert (listed["keywords"], listed["document_count"]) == ("randonnée, Corse", 1)
+
     refused = await rag_client.delete("/rag/admin/domains/gr20", **as_admin)
     assert refused.status_code == 409
     assert refused.json() == {

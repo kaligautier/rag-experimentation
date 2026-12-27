@@ -97,7 +97,7 @@ document, then search one domain at a time:
 ```bash
 API=http://127.0.0.1:8000
 curl -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application/json' \
-  "$API/rag/admin/domains" -d '{"name":"gr20"}'
+  "$API/rag/admin/domains" -d '{"name":"gr20","keywords":"randonnée, montagne, Corse"}'
 curl -F 'file=@docs/fixtures/gr20.md;type=text/markdown' -F 'title=GR20 Randonnée' \
   -F 'domain=gr20' "$API/rag/index"
 curl -H 'Content-Type: application/json' "$API/rag/search" \
@@ -106,6 +106,9 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 
 - A domain is a name of up to 50 letters, digits and hyphens, such as `python-ia`, stored
   in lowercase. `GET /rag/domains` lists them, with their numbers of documents and chunks.
+- Its `keywords` are optional and hold up to 100 characters. They only serve the model that
+  chooses the domain of a question. `PATCH /rag/admin/domains/{name}` changes them, and
+  `null` removes them.
 - An upload, a search or a list that names an unknown domain is refused with
   `DOMAIN_NOT_FOUND`: a misspelling never passes for an empty domain.
 - `DELETE /rag/admin/domains/{name}` deletes a domain once it holds no document. Before

@@ -14,6 +14,7 @@ from app.config.settings import settings
 from app.dependencies import get_domain_service
 from app.models.rag import (
     DeletionResponse,
+    DomainDescription,
     DomainRequest,
     DomainResponse,
     DomainSummary,
@@ -56,7 +57,16 @@ Domains = Annotated[DomainService, Depends(get_domain_service)]
 @router.post("/domains", status_code=status.HTTP_201_CREATED)
 async def create_domain(request: DomainRequest, service: Domains) -> DomainResponse:
     """Create a domain that documents can then belong to."""
-    domain = await service.create_domain(request.name)
+    domain = await service.create_domain(request.name, request.keywords)
+    return DomainResponse(domain=DomainSummary.model_validate(domain))
+
+
+@router.patch("/domains/{name}")
+async def describe_domain(
+    name: Domain, request: DomainDescription, service: Domains
+) -> DomainResponse:
+    """Change the keywords of a domain; its documents stay as they are."""
+    domain = await service.describe_domain(name, request.keywords)
     return DomainResponse(domain=DomainSummary.model_validate(domain))
 
 

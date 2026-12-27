@@ -277,7 +277,9 @@ async def should_move_a_document_to_another_domain_and_change_nothing_else(
 
 async def should_create_a_domain_once_and_count_what_each_one_holds(repository):
     await store_in_domains(repository, None, "python-ia", "python-ia")
-    created = DomainRecord(name="gr20", created_at=datetime(2026, 1, 1))
+    created = DomainRecord(
+        name="gr20", keywords="randonnée, Corse", created_at=datetime(2026, 1, 1)
+    )
 
     assert await repository.create_domain(created) is True
     assert await repository.create_domain(DomainRecord(name="gr20")) is False
@@ -289,6 +291,19 @@ async def should_create_a_domain_once_and_count_what_each_one_holds(repository):
         2,
         2,
     )
+
+
+async def should_change_the_keywords_of_one_domain_only(repository):
+    await store_in_domains(repository, "gr20", "python-ia")
+    before, other = await repository.list_domains()
+
+    described = await repository.describe_domain("gr20", "randonnée")
+
+    assert described == before.model_copy(update={"keywords": "randonnée"})
+    assert await repository.list_domains() == [described, other]
+    assert (await repository.describe_domain("gr20", None)).keywords is None
+    with pytest.raises(DomainNotFoundError):
+        await repository.describe_domain("unknown", "randonnée")
 
 
 async def should_delete_a_domain_only_once_it_is_empty(repository):

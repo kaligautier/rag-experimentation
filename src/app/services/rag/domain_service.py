@@ -6,20 +6,32 @@ from app.utils.error import DuplicateDomainError
 
 
 class DomainService:
-    """Create and delete domains, one transaction per call."""
+    """Create, describe and delete domains, one transaction per call."""
 
     def __init__(self, uow: RagUnitOfWork):
         self._uow = uow
 
-    async def create_domain(self, name: str) -> DomainRecord:
+    async def create_domain(
+        self, name: str, keywords: str | None = None
+    ) -> DomainRecord:
         """Create an empty domain.
 
         Raises:
             DuplicateDomainError: The domain exists already.
         """
-        domain = DomainRecord(name=name)
+        domain = DomainRecord(name=name, keywords=keywords)
         if not await self._uow.rag.create_domain(domain):
             raise DuplicateDomainError(details={"domain": domain.name})
+        await self._uow.commit()
+        return domain
+
+    async def describe_domain(self, name: str, keywords: str | None) -> DomainRecord:
+        """Replace the keywords of a domain, or remove them with None.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
+        domain = await self._uow.rag.describe_domain(name, keywords)
         await self._uow.commit()
         return domain
 

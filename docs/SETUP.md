@@ -150,9 +150,9 @@ chat cannot send the token.
 
 ### The admin token
 
-The routes under `/rag/admin`, which create and delete the domains, need a token of their
-own. The agent can also create a domain, without this token, but never delete one. The
-routes stay closed until you export a token and restart the API:
+The routes under `/rag/admin`, which create, describe and delete the domains, need a token
+of their own. The agent can also create a domain, without this token, but never delete one.
+The routes stay closed until you export a token and restart the API:
 
 ```bash
 export ADMIN_API_TOKEN="$(<command that prints the token from your secret store>)"
