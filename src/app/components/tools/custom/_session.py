@@ -8,6 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.services.rag.models import Domain
 from app.utils.error import InvalidInputError
+from app.utils.tool_message import ToolMessage
 
 _DOMAIN = TypeAdapter(Domain)
 
@@ -21,16 +22,12 @@ def session_domain(tool_context: ToolContext | None) -> str | None:
     value = tool_context.state.get("domain") if tool_context else None
     if not value:
         return None
-    return domain_name(value, "The domain in the session's state")
+    return domain_name(value, ToolMessage.INVALID_SESSION_DOMAIN)
 
 
-def domain_name(value: object, subject: str = "The domain") -> str:
+def domain_name(value: object, message: str = ToolMessage.INVALID_DOMAIN) -> str:
     """The name as it is stored, or an error that says how to write one."""
     try:
         return _DOMAIN.validate_python(value)
     except ValidationError as error:
-        raise InvalidInputError(
-            f"{subject} must be a short name made of letters, digits and hyphens, such "
-            "as python-ia",
-            details={"field": "domain"},
-        ) from error
+        raise InvalidInputError(message, details={"field": "domain"}) from error

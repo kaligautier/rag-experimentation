@@ -11,6 +11,7 @@ from app.dependencies import open_interrogation_service
 from app.models.rag import AgentSearchResponse
 from app.services.rag.models import MediaType, SearchParameters
 from app.utils.error import InvalidInputError
+from app.utils.tool_message import ToolAction
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ async def search_documents(
             hits = await service.search(parameters)
         return AgentSearchResponse.of(hits).model_dump(mode="json", exclude_none=True)
     except Exception as e:
-        return tool_error_result(e, "Document search", logger)
+        return tool_error_result(e, ToolAction.SEARCH_DOCUMENTS, logger)
 
 
 def _search_parameters(**arguments: object) -> SearchParameters:

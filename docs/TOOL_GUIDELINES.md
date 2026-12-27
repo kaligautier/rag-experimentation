@@ -50,6 +50,7 @@ from google.adk.tools import ToolContext
 
 from app.components.tools.custom._errors import tool_error_result
 from app.services.my_service import process_data
+from app.utils.tool_message import ToolAction
 
 logger = logging.getLogger(__name__)
 
@@ -63,13 +64,16 @@ def my_tool(data: str, tool_context: ToolContext | None = None) -> dict:
     try:
         return process_data(data)
     except Exception as error:
-        return tool_error_result(error, "My tool", logger)
+        return tool_error_result(error, ToolAction.MY_TOOL, logger)
 ```
 
 - The model reads the signature and the docstring: write them for it.
 - ADK gives `tool_context` itself and does not show it to the model.
 - Return errors, do not raise them. `tool_error_result` shows the message of an `AppError`
   only; any other exception becomes a generic message.
+- Write every text that the model reads from a tool in `utils/tool_message.py`, as
+  `utils/error.py` does for the errors: `ToolAction` names the tool in a failure,
+  `ToolMessage` holds the templates, filled with `.format(...)`.
 - A tool is `async def` when it awaits something. `FunctionTool` is optional: ADK wraps a
   plain function.
 

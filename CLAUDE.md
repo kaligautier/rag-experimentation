@@ -111,7 +111,8 @@ src/test/{unit,integration}/
 - Routes have no `try/except`: the handlers of `application.py` render
   `{error_code, message, details}`, and a generic 500 for anything unexpected.
 - Tools return `tool_error_result(...)` (`components/tools/custom/_errors.py`) instead of
-  raising, so that the agent can read the error.
+  raising, so that the agent can read the error. The texts that tools return are all in
+  `utils/tool_message.py`.
 
 ## ADK conventions
 

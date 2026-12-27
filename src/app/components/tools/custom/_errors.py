@@ -8,9 +8,12 @@ with their traceback and reported generically, never as ``str(exception)``.
 import logging
 
 from app.utils.error import AppError, ErrorCode
+from app.utils.tool_message import ToolAction, ToolMessage
 
 
-def tool_error_result(error: Exception, action: str, logger: logging.Logger) -> dict:
+def tool_error_result(
+    error: Exception, action: ToolAction, logger: logging.Logger
+) -> dict:
     """Build the ``status: error`` payload for a failed tool call."""
     if isinstance(error, AppError):
         log = logger.warning if error.status_code < 500 else logger.error
@@ -20,7 +23,7 @@ def tool_error_result(error: Exception, action: str, logger: logging.Logger) -> 
             "error_code": error.error_code.name,
             "error": error.message,
             "details": error.details,
-            "message": f"{action} failed: {error.message}",
+            "message": ToolMessage.FAILED.format(action=action, reason=error.message),
         }
     logger.error("%s failed unexpectedly", action, exc_info=error)
     return {
@@ -28,5 +31,5 @@ def tool_error_result(error: Exception, action: str, logger: logging.Logger) -> 
         "error_code": ErrorCode.GENERIC_ERROR.name,
         "error": "An unexpected error occurred",
         "details": {},
-        "message": f"{action} failed: an unexpected error occurred",
+        "message": ToolMessage.FAILED_UNEXPECTEDLY.format(action=action),
     }
