@@ -23,15 +23,26 @@ def uow(monkeypatch):
     return uow
 
 
-def document(title):
+def document(title, domain=None):
     return Document(
-        title=title, uri=title, mime_type="text/markdown", content_hash=title
+        title=title,
+        uri=title,
+        mime_type="text/markdown",
+        content_hash=title,
+        domain=domain,
     )
 
 
-async def should_return_the_titles_and_the_number_of_documents(uow, mock_tool_context):
+async def should_return_the_titles_by_domain_and_the_number_of_documents(
+    uow, mock_tool_context
+):
     uow.rag.list_documents.return_value = (
-        [document("Prompting avancé"), document("GR20 Randonnée")],
+        [
+            document("Prompting avancé", "python-ia"),
+            document("GR20 Randonnée", "gr20"),
+            document("LiteLLM", "python-ia"),
+            document("Notes"),
+        ],
         340,
     )
 
@@ -41,25 +52,67 @@ async def should_return_the_titles_and_the_number_of_documents(uow, mock_tool_co
     assert result == {
         "status": "success",
         "total": 340,
-        "documents": ["Prompting avancé", "GR20 Randonnée"],
+        "limited_to": None,
+        "domains": [
+            {"domain": "python-ia", "documents": ["Prompting avancé", "LiteLLM"]},
+            {"domain": "gr20", "documents": ["GR20 Randonnée"]},
+            {"domain": None, "documents": ["Notes"]},
+        ],
     }
     uow.rag.list_documents.assert_awaited_once_with(100, domain=None)
 
 
-async def should_list_the_domain_of_the_session_only(uow, mock_tool_context):
+@pytest.mark.parametrize(
+    ("current", "asked", "listed"),
+    [
+        (None, None, None),
+        (None, "", None),
+        (None, "Python-IA", "python-ia"),
+        ("gr20", None, "gr20"),
+        ("gr20", "GR20", "gr20"),
+    ],
+)
+async def should_list_the_domain_asked_for_or_the_one_of_the_session(
+    uow, mock_tool_context, current, asked, listed
+):
+    mock_tool_context.state["domain"] = current
+    # What the router chose is a guess for the search: it must not hide documents here.
+    mock_tool_context.state["temp:domain"] = "eval"
+    uow.rag.list_documents.return_value = ([], 0)
+
+    result = await list_documents(asked, mock_tool_context)
+
+    uow.rag.list_documents.assert_awaited_once_with(100, domain=listed)
+    assert result["limited_to"] == listed
+    assert mock_tool_context.state["temp:domain"] == "eval"
+
+
+async def should_refuse_to_leave_the_domain_of_the_session(uow, mock_tool_context):
     mock_tool_context.state["domain"] = "gr20"
-    uow.rag.list_documents.return_value = ([document("GR20 Randonnée")], 1)
 
-    tool = FunctionTool(list_documents)
-    await tool.run_async(args={}, tool_context=mock_tool_context)
+    result = await list_documents("python-ia", mock_tool_context)
 
-    uow.rag.list_documents.assert_awaited_once_with(100, domain="gr20")
+    assert (result["status"], result["error_code"]) == ("error", "INVALID_INPUT")
+    assert "limited to the domain 'gr20'" in result["error"]
+    uow.rag.list_documents.assert_not_awaited()
+
+
+async def should_say_how_to_write_the_domain(uow, mock_tool_context):
+    result = await list_documents("python ia", mock_tool_context)
+
+    assert "letters, digits and hyphens" in result["error"]
+    uow.rag.list_documents.assert_not_awaited()
 
 
 async def should_say_that_nothing_is_indexed(uow):
     uow.rag.list_documents.return_value = ([], 0)
 
-    assert await list_documents() == {"status": "success", "total": 0, "documents": []}
+    assert await list_documents() == {
+        "status": "success",
+        "total": 0,
+        "limited_to": None,
+        "domains": [],
+    }
 
 
 async def should_return_a_failure_the_agent_can_read(uow):
@@ -71,8 +124,9 @@ async def should_return_a_failure_the_agent_can_read(uow):
     assert "secret" not in str(result)
 
 
-def should_ask_the_model_for_no_argument():
+def should_offer_the_model_an_optional_domain_only():
     declaration = FunctionTool(list_documents)._get_declaration()
 
-    schema = declaration.parameters_json_schema or {}
-    assert not schema.get("properties")
+    schema = declaration.parameters_json_schema
+    assert list(schema["properties"]) == ["domain"]
+    assert not schema.get("required")

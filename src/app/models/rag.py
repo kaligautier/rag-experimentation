@@ -106,18 +106,35 @@ class AgentSearchResponse(_Success):
         )
 
 
-class AgentDocumentList(_Success):
-    """Titles alone, to spare a small model's context.
+class AgentDomainTitles(BaseModel):
+    domain: str | None
+    documents: list[str]
 
-    ``total`` counts every document, even when only some are listed.
+
+class AgentDocumentList(_Success):
+    """Titles alone, to spare a small model's context, and each domain named once.
+
+    ``total`` counts every document, even when only some are listed. ``limited_to`` is
+    the only domain listed, or None for all of them.
     """
 
     total: int
-    documents: list[str]
+    limited_to: str | None
+    domains: list[AgentDomainTitles]
 
     @classmethod
-    def of(cls, documents: list[Document], total: int) -> Self:
-        return cls(total=total, documents=[document.title for document in documents])
+    def of(cls, documents: list[Document], total: int, domain: str | None) -> Self:
+        titles: dict[str | None, list[str]] = {}
+        for document in documents:
+            titles.setdefault(document.domain, []).append(document.title)
+        return cls(
+            total=total,
+            limited_to=domain,
+            domains=[
+                AgentDomainTitles(domain=name, documents=listed)
+                for name, listed in titles.items()
+            ],
+        )
 
 
 class AgentDomain(_View):

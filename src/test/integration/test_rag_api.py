@@ -332,7 +332,12 @@ async def should_keep_two_domains_apart_over_http_and_in_the_agent(
     session = mock_session(domain="gr20")
     found = await search_tool("text", tool_context=session)
     assert [hit["document"] for hit in found["results"]] == ["trail"]
-    assert (await list_tool(session))["documents"] == ["trail"]
+    of_trails = [{"domain": "gr20", "documents": ["trail"]}]
+    of_python = [{"domain": "python-ia", "documents": ["prompting"]}]
+    assert (await list_tool(tool_context=session))["domains"] == of_trails
+    assert (await list_tool("python-ia"))["domains"] == of_python
+    assert (await list_tool())["domains"] == of_python + of_trails
+    assert (await list_tool("gr2o"))["error_code"] == "DOMAIN_NOT_FOUND"
 
 
 async def should_manage_the_domains_over_http(rag_client, as_admin):
@@ -414,7 +419,7 @@ async def should_refuse_an_unknown_domain_everywhere(
     answers = [
         await index_tool("trail.md", "# Trail\nText.", tool_context=session),
         await search_tool("text", tool_context=session),
-        await list_tool(session),
+        await list_tool(tool_context=session),
     ]
 
     assert [response.status_code for response in responses] == [404] * 3
@@ -444,8 +449,9 @@ async def should_list_the_newest_titles_with_the_tool_and_release_its_session(
 
     listing = await list_tool()
 
-    assert (listing["total"], len(listing["documents"])) == (124, 100)
-    assert listing["documents"][:5] == ["31/3", "31/2", "31/1", "31/0", "30/3"]
+    [titles] = [group["documents"] for group in listing["domains"]]
+    assert (listing["total"], len(titles)) == (124, 100)
+    assert titles[:5] == ["31/3", "31/2", "31/1", "31/0", "30/3"]
     assert stats["active"] == 0
 
 

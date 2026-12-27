@@ -1,4 +1,4 @@
-"""The domain that the tools use, which the agent's model cannot change."""
+"""The domain that the tools use; the agent's model can only narrow a list to one."""
 
 from google.adk.tools import ToolContext
 from pydantic import TypeAdapter, ValidationError
@@ -27,6 +27,26 @@ def session_domain(tool_context: ToolContext | None) -> str | None:
     if not value:
         return None
     return domain_name(value, ToolMessage.INVALID_SESSION_DOMAIN)
+
+
+def listed_domain(asked: str | None, tool_context: ToolContext | None) -> str | None:
+    """The domain to list: the one the user asked for, else the conversation's.
+
+    A conversation limited to a domain cannot list another one: it is refused, because
+    the documents of the wrong domain would pass for the answer.
+    """
+    current = session_domain(tool_context)
+    if not asked:
+        return current
+    domain = domain_name(asked)
+    if current and domain != current:
+        raise InvalidInputError(
+            ToolMessage.LIMITED_TO_ANOTHER_DOMAIN.format(
+                domain=domain, current=current
+            ),
+            details={"field": "domain"},
+        )
+    return domain
 
 
 def take_routed_domain(tool_context: ToolContext | None) -> str | None:
