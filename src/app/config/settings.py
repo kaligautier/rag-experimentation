@@ -217,7 +217,7 @@ class Settings(BaseSettings):
         "empty, no model chooses",
     )
     DOMAIN_ROUTER_THRESHOLD: float = Field(
-        default=0.8,
+        default=0.95,
         ge=0.0,
         le=1.0,
         description="Probability below which a question is out of domain (OOD): the "
