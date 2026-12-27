@@ -106,7 +106,7 @@ async def should_search_the_domain_of_the_question(uow, ask, classifier):
     )
     # The session keeps the decision to show it, never the domain itself.
     assert state == {
-        DECISION_KEY: {"searched": "gr20", "choice": "gr20", "probability": 0.95}
+        DECISION_KEY: {"domain": "gr20", "choice": "gr20", "probability": 0.95}
     }
 
 
@@ -121,7 +121,7 @@ async def should_choose_again_for_the_next_question(uow, ask, classifier):
 
     assert searched(uow) is None
     assert state[DECISION_KEY] == {
-        "searched": None,
+        "domain": "OOD",
         "choice": "gr20",
         "probability": 0.6,
     }
@@ -139,7 +139,7 @@ async def should_keep_a_domain_set_by_hand_for_every_search(uow, ask):
     assert every_search(uow) == ["python-ia", "python-ia"]
 
 
-@pytest.mark.parametrize(("probability", "domain"), [(0.9, "gr20"), (0.899, None)])
+@pytest.mark.parametrize(("probability", "domain"), [(0.8, "gr20"), (0.799, None)])
 async def should_only_trust_a_sure_choice(uow, ask, classifier, probability, domain):
     classifier.classify.return_value = DomainChoice("gr20", probability)
 
@@ -153,7 +153,7 @@ async def should_search_everything_when_the_model_declines(uow, ask, classifier)
 
     state = await ask()
 
-    assert (searched(uow), state) == (None, {DECISION_KEY: {"searched": None}})
+    assert (searched(uow), state) == (None, {DECISION_KEY: {"domain": "OOD"}})
 
 
 async def should_search_everything_when_the_model_fails(uow, ask, classifier, caplog):
@@ -162,7 +162,7 @@ async def should_search_everything_when_the_model_fails(uow, ask, classifier, ca
     state = await ask()
 
     assert searched(uow) is None
-    assert state == {DECISION_KEY: {"searched": None, "error": "ValueError"}}
+    assert state == {DECISION_KEY: {"domain": None, "error": "ValueError"}}
     assert "ValueError" in caplog.text
     assert QUESTION not in caplog.text
 
@@ -177,7 +177,7 @@ async def should_not_wait_for_a_slow_model(uow, ask, classifier, monkeypatch):
     state = await ask()
 
     assert searched(uow) is None
-    assert state == {DECISION_KEY: {"searched": None, "error": "TimeoutError"}}
+    assert state == {DECISION_KEY: {"domain": None, "error": "TimeoutError"}}
 
 
 async def should_leave_a_domain_set_by_hand(uow, ask, classifier):
