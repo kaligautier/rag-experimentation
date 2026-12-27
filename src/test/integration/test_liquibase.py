@@ -48,6 +48,9 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/008-add-document-domain.yaml": (
         "773d9275b3a91e7b656406070bc2b3176c9e700e6c4adf495f3f2e35310cc574"
     ),
+    "changelog/009-add-domain-keywords.yaml": (
+        "5114a46254ed0bb05c5ffe709d81028acdd62dee635bcc10740e1bda50933e84"
+    ),
 }
 
 
