@@ -18,6 +18,8 @@ from app.utils.error import AppError, ErrorCode
 
 logger = logging.getLogger(__name__)
 
+DOMAIN_ROUTER = "app.components.plugins.domain_router.DomainRouterPlugin"
+
 
 @asynccontextmanager
 async def rag_lifespan(app: FastAPI):
@@ -127,6 +129,7 @@ def create_app() -> FastAPI:
         agents_dir=settings.AGENT_DIR,
         web=settings.DEV_UI,
         lifespan=rag_lifespan,
+        extra_plugins=[DOMAIN_ROUTER] if settings.DOMAIN_ROUTER_MODEL else [],
     )
 
     # Set application metadata

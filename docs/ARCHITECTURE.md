@@ -28,7 +28,8 @@ config/, utils/                  settings, errors, logging: used by every layer
 components/
 ├── agents/      # ADK auto-detects subfolders
 ├── tools/       # Python tools of the agent
-└── callbacks/   # Lifecycle hooks
+├── callbacks/   # Lifecycle hooks
+└── plugins/     # Hooks of every run: the choice of the domain
 ```
 
 **Why:** Clear separation, ADK conventions, scalability.

@@ -44,6 +44,7 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first, then [reindex](RAG.md#changing-the-settings) |
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
+| `DOMAIN_ROUTER_MODEL` | `julia-1` | Another model must [choose the domain](RAG.md#let-a-model-choose-the-domain) of each question, or none: leave it empty |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
 Export `LITELLM_API_KEY`, `ADMIN_API_TOKEN` and real database passwords in the shell that starts the

@@ -50,7 +50,7 @@ other recipes, `just eval-index` drops and recreates the `rag_eval` database, an
 src/app/
 ├── main.py, application.py   # FastAPI app: ADK routes, RAG routes, error handlers
 ├── routes/                   # HTTP
-├── components/               # ADK: agents/, tools/custom/, callbacks/
+├── components/               # ADK: agents/, tools/custom/, callbacks/, plugins/
 ├── services/                 # Business logic; services/rag/ is indexing and search
 ├── ports/rag/                # What the RAG services need from outside
 ├── adapters/                 # What provides it: SQLAlchemy, LiteLLM, parsing, files
@@ -86,6 +86,8 @@ src/test/{unit,integration}/
   one is a `DomainNotFoundError`, never an empty result. The agent's tools read the one to
   use from the session's state (`session_domain`); it is not an argument the model can
   choose. The agent lists and creates domains, but only an admin route deletes one.
+  `DomainRouterPlugin` (off when `DOMAIN_ROUTER_MODEL` is empty) writes the domain of one question
+  in `temp:domain`, never in `domain`: only `search_documents` reads it (`searched_domain`).
 - **Transaction:** one `RagUnitOfWork` per request or tool call. Only a service commits:
   `IndexationService`, inside `changing_source`, which restores the source file when the
   commit fails, and `DomainService`.

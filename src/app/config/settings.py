@@ -209,6 +209,20 @@ class Settings(BaseSettings):
         description="Agent model: openai/ followed by its name on the proxy",
     )
 
+    # Choice of the domain of a question
+    DOMAIN_ROUTER_MODEL: str = Field(
+        default="julia-1",
+        description="Model that chooses the domain of each question: the name of a "
+        "decision model on the proxy, or openai/ followed by the name of a chat model; "
+        "empty, no model chooses",
+    )
+    DOMAIN_ROUTER_THRESHOLD: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        description="Probability below which every document is searched",
+    )
+
     # Access to the admin routes
     ADMIN_API_TOKEN: SecretStr | None = Field(
         default=None,

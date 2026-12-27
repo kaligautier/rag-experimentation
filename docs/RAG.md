@@ -140,6 +140,34 @@ add an empty domain. Deleting one stays on the admin route. A new domain changes
 for the conversation: set it in the state before you ask the agent to index a document into
 it. The agent says in which domain a document went.
 
+### Let a model choose the domain
+
+A model reads each question before the agent, and chooses the domain to search.
+`DOMAIN_ROUTER_MODEL` names it; restart the API after a change:
+
+| `DOMAIN_ROUTER_MODEL` | What answers |
+| --- | --- |
+| `julia-1` (default) | A decision model, by its name on the proxy (route `/v1/systemone`) |
+| `openai/gemma-4-12b` | A chat model, which is asked for a probability per domain |
+| Empty | No model: only the session's state chooses |
+
+- The model knows a domain by its name and by the titles of its 10 newest documents: clear
+  titles help it. Empty domains are left out.
+- The search covers every document when the model chooses none of the domains, gives a
+  probability below `DOMAIN_ROUTER_THRESHOLD` (0.7), fails, or takes more than 10 seconds.
+- A domain set in the session's state always wins, and the model is not asked.
+- The choice is for one question and for the search only. It is in `temp:domain`, which ADK
+  does not keep, so it never decides where a document is stored nor which ones are listed.
+- To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain
+  searched, the model's answer and its probability. The log has them too, never the
+  question.
+
+**Known limit:** a wrong but confident choice hides the right passages. On 13 first
+questions about hiking or Python, Julia-1 found the domain of 5 to 9, depending on the
+descriptions, and was often sure of a wrong one, so the threshold does not help. Gemma 4
+found it for all of them, in about 1.1 seconds. These tests used written descriptions, not
+titles.
+
 ## Embeddings
 
 EmbeddingGemma expects a prefix before each text, which the application adds:
