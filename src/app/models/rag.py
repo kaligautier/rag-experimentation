@@ -119,6 +119,15 @@ class AgentDocumentList(_Success):
         return cls(total=total, documents=[document.title for document in documents])
 
 
+class AgentDomain(_View):
+    name: str
+    document_count: int
+
+
+class AgentDomainList(_Success):
+    domains: list[AgentDomain]
+
+
 class IndexResponse(_Success):
     created: bool
     document_id: UUID

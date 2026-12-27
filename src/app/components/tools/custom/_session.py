@@ -1,4 +1,7 @@
-"""What the application chose for a conversation, and the model cannot change."""
+"""The domain that the application chose for a conversation, and domain names.
+
+The model cannot change the first one.
+"""
 
 from google.adk.tools import ToolContext
 from pydantic import TypeAdapter, ValidationError
@@ -18,11 +21,16 @@ def session_domain(tool_context: ToolContext | None) -> str | None:
     value = tool_context.state.get("domain") if tool_context else None
     if not value:
         return None
+    return domain_name(value, "The domain in the session's state")
+
+
+def domain_name(value: object, subject: str = "The domain") -> str:
+    """The name as it is stored, or an error that says how to write one."""
     try:
         return _DOMAIN.validate_python(value)
     except ValidationError as error:
         raise InvalidInputError(
-            "The domain in the session's state must be a short name made of letters, "
-            "digits and hyphens, such as python-ia",
+            f"{subject} must be a short name made of letters, digits and hyphens, such "
+            "as python-ia",
             details={"field": "domain"},
         ) from error

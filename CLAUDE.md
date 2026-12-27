@@ -83,8 +83,9 @@ src/test/{unit,integration}/
 - **No JSON columns:** a new piece of metadata is a typed column. `parent_id` links a chunk
   to its section; `hierarchy.child_ids` is read from it and never stored.
 - **Domain:** a row of `rag_domains`, named by the document, never by its chunks. An unknown
-  one is a `DomainNotFoundError`, never an empty result. The agent's tools read it from the
-  session's state (`session_domain`); it is not an argument the model can choose.
+  one is a `DomainNotFoundError`, never an empty result. The agent's tools read the one to
+  use from the session's state (`session_domain`); it is not an argument the model can
+  choose. The agent lists and creates domains, but only an admin route deletes one.
 - **Transaction:** one `RagUnitOfWork` per request or tool call. Only a service commits:
   `IndexationService`, inside `changing_source`, which restores the source file when the
   commit fails, and `DomainService`.
