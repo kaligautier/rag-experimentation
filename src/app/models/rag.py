@@ -209,7 +209,13 @@ _KEYWORDS = (
 )
 
 
-class DomainRequest(BaseModel):
+class _Request(BaseModel):
+    """Refuses a misspelt field, which would be ignored without a word."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DomainRequest(_Request):
     name: Domain = Field(
         description="Letters, digits and hyphens, such as python-ia; ood and "
         "hors-sujet are reserved"
@@ -217,7 +223,7 @@ class DomainRequest(BaseModel):
     keywords: DomainKeywords | None = Field(default=None, description=_KEYWORDS)
 
 
-class DomainDescription(BaseModel):
+class DomainDescription(_Request):
     # Required: a request that misspells the field must not erase the keywords.
     keywords: DomainKeywords | None = Field(
         description=f"{_KEYWORDS}. Send null to remove them"

@@ -205,6 +205,9 @@ class SearchHit(BaseModel):
 class SearchParameters(BaseModel):
     """Parameters for a RAG search query."""
 
+    # A misspelt option must not be ignored: the search would answer without it.
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(min_length=1, description="Search query text")
     top_k: int = Field(
         default_factory=lambda: settings.rag.TOP_K,

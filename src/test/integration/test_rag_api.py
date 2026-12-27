@@ -602,6 +602,7 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
         ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
         ("POST", "/rag/search", {"query": "returns", "domain": "python ia"}),
+        ("POST", "/rag/search", {"query": "returns", "topk": 3}),
         ("GET", "/rag/documents?domain=python_ia", None),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),

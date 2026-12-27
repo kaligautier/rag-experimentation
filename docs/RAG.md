@@ -277,7 +277,7 @@ answer comes before all this: without the right `ADK_API_TOKEN`, ADK sends a 401
 | 409 | `DOMAIN_NOT_EMPTY` | The domain to delete still has documents, counted in `details` |
 | 409 | `SOURCE_MISSING`, `SOURCE_ALTERED` | The stored original is absent, or is not the file that was indexed: upload the right file again with `force=true` |
 | 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000). If the message names the stored original, raise the limit again, or move an altered file out of the storage before the upload with `force=true` |
-| 422 | `INVALID_INPUT` | A field is missing or wrong, such as a `domain` with a space: see `details.errors` |
+| 422 | `INVALID_INPUT` | A field is missing, wrong, such as a `domain` with a space, or, in a JSON body, unknown, such as `topk`: see `details.errors` |
 | 500 | `SOURCE_UNREADABLE` | The stored original exists but cannot be read: check its permissions |
 | 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
 | 502 | `EMBEDDING_ERROR` | The proxy failed, or its answer is not one valid vector per text |

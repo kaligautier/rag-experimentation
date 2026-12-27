@@ -59,6 +59,8 @@ HALF_EMOJI = b'{"query": "confidential ' + bytes([92]) + b'ud83d"}'
     ("body", "field"),
     [
         (b'{"query": "confidential", "top_k": 0}', "top_k"),
+        # A misspelt option is refused, not ignored.
+        (b'{"query": "confidential", "topk": 3}', "topk"),
         # Neither value can be written back in a JSON answer.
         (b'{"query": "confidential", "similarity_threshold": 1e999}', None),
         (HALF_EMOJI, "query"),
