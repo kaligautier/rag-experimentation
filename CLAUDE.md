@@ -86,7 +86,8 @@ src/test/{unit,integration}/
 - **Domain:** a row of `rag_domains`, named by the document, never by its chunks. An unknown
   one is a `DomainNotFoundError`, never an empty result. The agent's tools read the one to
   use from the session's state (`session_domain`); it is not an argument the model can
-  choose. The agent lists and creates domains, but only an admin route deletes one.
+  choose, except to narrow `list_documents` (`listed_domain`), never against the session's
+  one. The agent lists and creates domains, but only an admin route deletes one.
 - **Choice of the domain:** `DomainRouterPlugin` asks `DOMAIN_ROUTER_MODEL` for the domain of
   one question and writes it in `temp:domain`, never in `domain`: only the first
   `search_documents` of the question reads it (`take_routed_domain`). Below

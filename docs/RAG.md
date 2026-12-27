@@ -85,8 +85,9 @@ Its instruction is
 [`agent_instruction.j2`](../src/app/instructions/templates/agent_instruction.j2).
 
 When you ask it which documents are indexed, the agent calls `list_documents` instead. It
-gets the number of documents and the titles of the 100 newest, images and voice notes
-included. `GET /rag/documents` gives their other details, and the older ones.
+gets the number of documents and the titles of the 100 newest, grouped by
+[domain](#domains), images and voice notes included. Name a domain in your question to list
+its documents only. `GET /rag/documents` gives their other details, and the older ones.
 
 ## Domains
 
@@ -134,8 +135,21 @@ In `/dev-ui`, press `+` beside the message, choose "Update state", type
 
 The agent then searches this domain only, lists its documents only, and adds documents to
 it. Without a domain, it uses all of them; with an unknown one, its tools return
-`DOMAIN_NOT_FOUND`. The model is not told and cannot choose: a small one could pick the
-wrong domain, and then say that the documents do not hold the answer.
+`DOMAIN_NOT_FOUND`. For a search or an upload, the model is not told and cannot choose: a
+small one could pick the wrong domain, and then say that the documents do not hold the
+answer.
+
+It can only choose what `list_documents` lists:
+
+| Domain of the conversation | Domain in the question | Documents listed |
+| --- | --- | --- |
+| None | None | All of them |
+| None | `python-ia` | Those of `python-ia` |
+| `gr20` | None, or `gr20` | Those of `gr20` |
+| `gr20` | `python-ia` | None: the tool answers that the conversation is limited to `gr20` |
+
+The domain that a model [chose for the question](#let-a-model-choose-the-domain) never
+limits this list.
 
 Ask the agent which domains exist, or to create one: it calls `list_domains` or
 `create_domain`. This creation needs no admin token, so whoever can talk to the agent can

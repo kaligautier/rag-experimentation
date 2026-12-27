@@ -34,6 +34,13 @@ class ToolMessage(StrEnum):
         "digits and hyphens, such as python-ia; ood is reserved"
     )
 
+    # list_documents
+    LIMITED_TO_ANOTHER_DOMAIN = (
+        "This conversation is limited to the domain '{current}': the documents of "
+        "'{domain}' cannot be listed until the user changes the domain in the "
+        "session's state"
+    )
+
     # index_document
     INDEXED = "Indexed {chunk_count} chunks from '{title}', in no domain"
     INDEXED_IN_DOMAIN = (
