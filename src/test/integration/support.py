@@ -60,7 +60,7 @@ async def orm_schema(database_url: str) -> AsyncIterator[AsyncEngine]:
                 text("SELECT tablename FROM pg_tables WHERE schemaname = :schema"),
                 {"schema": schema},
             )
-            assert set(tables) == {"rag_documents", "rag_chunks"}
+            assert set(tables) == {"rag_domains", "rag_documents", "rag_chunks"}
         schema_created = True
         yield engine
     finally:

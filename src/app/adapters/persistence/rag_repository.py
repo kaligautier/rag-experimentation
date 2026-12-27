@@ -6,13 +6,17 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import cast, delete, desc, func, select
+from sqlalchemy import ColumnElement, cast, delete, desc, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
+from app.adapters.persistence.entities import (
+    RagChunkEntity,
+    RagDocumentEntity,
+    RagDomainEntity,
+)
 from app.config.settings import settings
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
@@ -21,16 +25,24 @@ from app.services.rag.models import (
     ChunkMetadata,
     Document,
     DocumentStatus,
+    DomainRecord,
     SearchHit,
     SearchParameters,
 )
 from app.utils.error import (
     ConfigurationError,
     DocumentNotFoundError,
+    DomainNotEmptyError,
+    DomainNotFoundError,
     DuplicateDocumentError,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _total_chunks() -> ColumnElement[int]:
+    """The chunks of the selected documents, 0 without any document."""
+    return func.coalesce(func.sum(RagDocumentEntity.chunk_count), 0)
 
 
 class RagRepository(RagRepositoryPort):
@@ -110,7 +122,10 @@ class RagRepository(RagRepositoryPort):
         self, limit: int = 100, offset: int = 0, domain: str | None = None
     ) -> tuple[list[Document], int]:
         """List documents with pagination, without their chunks."""
-        selected = [] if domain is None else [RagDocumentEntity.domain == domain]
+        selected = []
+        if domain is not None:
+            await self.require_domain(domain)
+            selected.append(RagDocumentEntity.domain == domain)
 
         # Count total
         count_stmt = select(func.count(RagDocumentEntity.id)).where(*selected)
@@ -238,6 +253,76 @@ class RagRepository(RagRepositoryPort):
             .limit(limit)
         )
         return [self._entity_to_model(entity) for entity in entities]
+
+    async def create_domain(self, domain: DomainRecord) -> bool:
+        """Create an empty domain; two simultaneous requests create one."""
+        created = await self.session.scalar(
+            insert(RagDomainEntity)
+            .values(name=domain.name, created_at=domain.created_at)
+            .on_conflict_do_nothing(index_elements=[RagDomainEntity.name])
+            .returning(RagDomainEntity.name)
+        )
+        if created is None:
+            return False
+        logger.info("Created domain: %s", domain.name)
+        return True
+
+    async def list_domains(self) -> list[DomainRecord]:
+        """List every domain by name; an empty one counts zero documents."""
+        rows = await self.session.execute(
+            select(
+                RagDomainEntity.name,
+                RagDomainEntity.created_at,
+                func.count(RagDocumentEntity.id).label("document_count"),
+                _total_chunks().label("chunk_count"),
+            )
+            .outerjoin(
+                RagDocumentEntity, RagDocumentEntity.domain == RagDomainEntity.name
+            )
+            .group_by(RagDomainEntity.name)
+            .order_by(RagDomainEntity.name)
+        )
+        return [DomainRecord(**row) for row in rows.mappings()]
+
+    async def require_domain(self, name: str, *, lock: bool = False) -> None:
+        """Refuse to go on without this domain."""
+        statement = select(RagDomainEntity.name).where(RagDomainEntity.name == name)
+        if lock:
+            # The lock that PostgreSQL itself takes to check the foreign key: uploads
+            # share it, and only a deletion waits.
+            statement = statement.with_for_update(read=True, key_share=True)
+        if await self.session.scalar(statement) is None:
+            raise DomainNotFoundError(details={"domain": name})
+
+    async def delete_domain(self, name: str) -> None:
+        """Delete a domain that no document names.
+
+        The lock waits for the uploads that hold the domain, so that the count sees
+        their documents, and makes the next ones wait for the end of this deletion.
+        """
+        domain = await self.session.get(
+            RagDomainEntity, name, with_for_update=True, populate_existing=True
+        )
+        if domain is None:
+            raise DomainNotFoundError(details={"domain": name})
+        documents, chunks = (
+            await self.session.execute(
+                select(func.count(RagDocumentEntity.id), _total_chunks()).where(
+                    RagDocumentEntity.domain == name
+                )
+            )
+        ).one()
+        if documents:
+            raise DomainNotEmptyError(
+                details={
+                    "domain": name,
+                    "document_count": documents,
+                    "chunk_count": chunks,
+                }
+            )
+        await self.session.delete(domain)
+        await self.session.flush()
+        logger.info("Deleted domain: %s", name)
 
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]

@@ -20,7 +20,7 @@ from sqlalchemy.engine import make_url
 from test.integration.support import orm_schema
 
 CHANGELOG_DIR = Path(__file__).resolve().parents[2] / "liquibase"
-RAG_TABLES = ["rag_documents", "rag_chunks"]
+RAG_TABLES = ["rag_domains", "rag_documents", "rag_chunks"]
 # Applied on a shared database, where Liquibase rejects edited changesets.
 # Add each changelog file here once it has been deployed.
 APPLIED_CHANGELOG_SHA256 = {

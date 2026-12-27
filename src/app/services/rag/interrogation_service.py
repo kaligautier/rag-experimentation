@@ -29,8 +29,13 @@ class InterrogationService:
 
         The unit of work must have no pending changes: its read-only transaction ends
         before the embedding call, so that it does not hold a pooled connection.
+
+        Raises:
+            DomainNotFoundError: The domain to search does not exist.
         """
         await self._uow.require_embedding_schema()
+        if parameters.domain is not None:
+            await self._uow.rag.require_domain(parameters.domain)
         await self._require_one_embedding_model()
         await self._uow.rollback()
         query_embedding = await self._embeddings.embed_query(

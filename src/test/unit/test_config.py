@@ -135,6 +135,13 @@ def should_refuse_a_litellm_key_that_no_header_can_hold(key):
     assert key not in str(error.value)
 
 
+@pytest.mark.parametrize("blank", ["", " \n"])
+def should_take_a_blank_admin_token_for_none(blank):
+    assert Settings(ADMIN_API_TOKEN=blank).ADMIN_API_TOKEN is None
+    configured = Settings(ADMIN_API_TOKEN="admin-token\n")
+    assert configured.ADMIN_API_TOKEN.get_secret_value() == "admin-token"
+
+
 def should_report_invalid_settings_without_echoing_their_values(monkeypatch):
     monkeypatch.setenv("LITELLM_API_BASE", "address-that-must-not-leak")
     monkeypatch.setenv("LITELLM_API_KEY", "key-that-must-not-leak")

@@ -110,8 +110,13 @@ class IndexationService:
 
         Returns:
             IndexationResult with created flag and chunk count
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
         """
         content_hash = await self._check_upload(content, title, uri, filename)
+        if domain is not None:
+            await self._uow.rag.require_domain(domain)
         logger.info("Indexing document: %s (hash: %s)", title, content_hash)
         existing = await self._uow.rag.get_document_by_hash(content_hash)
         if existing is None:
@@ -240,6 +245,7 @@ class IndexationService:
     async def _reuse(self, document: Document, domain: str | None) -> IndexationResult:
         """Keep the index of a known content; only its domain can change."""
         if domain is not None and domain != document.domain:
+            await self._hold_domain(domain)
             document = await self._uow.rag.move_document(document.id, domain)
             await self._uow.commit()
         return _reused(document)
@@ -377,6 +383,7 @@ class IndexationService:
         chunks = _build_chunks(document, sections, vectors)
 
         if previous is None:
+            await self._hold_domain(document.domain)
             if not await self._uow.rag.create_document(document):
                 return await self._reuse_concurrent_upload(
                     document.content_hash, document.domain
@@ -390,6 +397,7 @@ class IndexationService:
             if document.domain == previous.domain:
                 # Nor the domain: a move made during the embedding stays.
                 document.domain = locked.domain
+            await self._hold_domain(document.domain)
             document = await self._uow.rag.update_document(document)
             await self._uow.rag.replace_chunks(document.id, chunks)
         async with self._changing_source(stored_source_key(document), content):
@@ -404,6 +412,11 @@ class IndexationService:
             chunk_count=len(chunks),
             embedding_time_ms=embedding_time_ms,
         )
+
+    async def _hold_domain(self, domain: str | None) -> None:
+        """Keep the domain until the commit, unless it was deleted meanwhile."""
+        if domain is not None:
+            await self._uow.rag.require_domain(domain, lock=True)
 
     async def _lock_unchanged(self, read: Document) -> Document:
         """Lock a document for writing, unless its content changed since it was read.

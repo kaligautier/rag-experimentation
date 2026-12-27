@@ -14,6 +14,7 @@ from app.adapters.persistence.unit_of_work import open_unit_of_work
 from app.adapters.storage.object_storage import get_storage
 from app.config.settings import settings
 from app.ports.rag import RagRepositoryPort
+from app.services.rag.domain_service import DomainService
 from app.services.rag.indexation_service import IndexationService
 from app.services.rag.interrogation_service import InterrogationService
 
@@ -35,6 +36,12 @@ async def get_indexation_service() -> AsyncGenerator[IndexationService]:
             chunker=get_chunker(),
             config=settings.rag,
         )
+
+
+async def get_domain_service() -> AsyncGenerator[DomainService]:
+    """Create and delete domains, one transaction per call."""
+    async with open_unit_of_work() as uow:
+        yield DomainService(uow)
 
 
 async def get_interrogation_service() -> AsyncGenerator[InterrogationService]:

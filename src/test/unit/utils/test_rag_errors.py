@@ -1,11 +1,15 @@
 import pytest
 
 from app.utils.error import (
+    AdminRequiredError,
     AppError,
     DocumentChangedError,
     DocumentLimitError,
     DocumentNotFoundError,
+    DomainNotEmptyError,
+    DomainNotFoundError,
     DuplicateDocumentError,
+    DuplicateDomainError,
     EmbeddingError,
     EmbeddingSchemaMismatchError,
     EmbeddingTimeoutError,
@@ -33,6 +37,10 @@ from app.utils.error import (
         (SourceMissingError(), ErrorCode.SOURCE_MISSING, 409),
         (SourceAlteredError(), ErrorCode.SOURCE_ALTERED, 409),
         (SourceUnreadableError(), ErrorCode.SOURCE_UNREADABLE, 500),
+        (DomainNotFoundError(), ErrorCode.DOMAIN_NOT_FOUND, 404),
+        (DuplicateDomainError(), ErrorCode.DUPLICATE_DOMAIN, 409),
+        (DomainNotEmptyError(), ErrorCode.DOMAIN_NOT_EMPTY, 409),
+        (AdminRequiredError(), ErrorCode.ADMIN_REQUIRED, 403),
         (EmbeddingError(), ErrorCode.EMBEDDING_ERROR, 502),
         (EmbeddingUnavailableError(), ErrorCode.EMBEDDING_UNAVAILABLE, 503),
         (EmbeddingTimeoutError(), ErrorCode.EMBEDDING_TIMEOUT, 504),

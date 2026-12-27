@@ -10,6 +10,7 @@ from app.services.rag.models import (
     ChunkHierarchy,
     ChunkMetadata,
     Document,
+    Domain,
     IndexationResult,
     MediaType,
     ReindexOutcome,
@@ -173,6 +174,25 @@ class DocumentDetail(DocumentSummary):
 
 class DocumentResponse(_Success):
     document: DocumentDetail
+
+
+class DomainRequest(BaseModel):
+    name: Domain = Field(description="Letters, digits and hyphens, such as python-ia")
+
+
+class DomainSummary(_View):
+    name: str
+    document_count: int
+    chunk_count: int
+    created_at: Annotated[datetime, AfterValidator(_as_utc)]
+
+
+class DomainResponse(_Success):
+    domain: DomainSummary
+
+
+class DomainListResponse(_Success):
+    domains: list[DomainSummary]
 
 
 class DeletionResponse(_Success):

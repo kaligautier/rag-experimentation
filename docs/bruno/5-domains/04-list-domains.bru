@@ -1,0 +1,22 @@
+meta {
+  name: 04 List the domains
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/rag/domains
+  body: none
+  auth: none
+}
+
+tests {
+  test("responds 200 without the admin token", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the domain counts its documents", function () {
+    const domain = res.getBody().domains.find((d) => d.name === "gr20");
+    expect(domain.document_count).to.be.above(0);
+    expect(domain.chunk_count).to.be.above(0);
+  });
+}

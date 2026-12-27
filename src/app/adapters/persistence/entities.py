@@ -18,6 +18,17 @@ from app.services.rag.models import MediaType, naive_utcnow
 Base = declarative_base()
 
 
+class RagDomainEntity(Base):
+    """ORM entity for DomainRecord."""
+
+    __tablename__ = "rag_domains"
+
+    name: Mapped[str] = mapped_column(String(50), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=naive_utcnow
+    )
+
+
 class RagDocumentEntity(Base):
     """ORM entity for Document."""
 
@@ -32,7 +43,10 @@ class RagDocumentEntity(Base):
     content_hash: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, index=True
     )
-    domain: Mapped[str | None] = mapped_column(String(50))
+    # No cascade: the database refuses to delete a domain that still has documents.
+    domain: Mapped[str | None] = mapped_column(
+        String(50), ForeignKey("rag_domains.name", name="fk_rag_documents_domain")
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     leaf_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

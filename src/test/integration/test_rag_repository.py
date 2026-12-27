@@ -12,10 +12,15 @@ from app.services.rag.models import (
     ChunkMetadata,
     Document,
     DocumentStatus,
+    DomainRecord,
     MediaType,
     SearchParameters,
 )
-from app.utils.error import DocumentNotFoundError
+from app.utils.error import (
+    DocumentNotFoundError,
+    DomainNotEmptyError,
+    DomainNotFoundError,
+)
 from test.integration.support import vector
 
 # What a document records about its own index.
@@ -206,6 +211,8 @@ async def should_search_every_media_type_or_only_the_requested_one(
 
 async def store_in_domains(repository, *domains):
     """One document per domain, the first ones closer to vector(2.0, 0.0)."""
+    for domain in {*domains} - {None}:
+        await repository.create_domain(DomainRecord(name=domain))
     for rank, domain in enumerate(domains):
         document = policy_document(
             status=DocumentStatus.INDEXED, domain=domain, leaf_count=1, chunk_count=1
@@ -245,7 +252,8 @@ async def should_list_and_count_the_documents_of_one_domain(repository):
 
     assert ([document.domain for document in listed], total) == (["python-ia"], 2)
     assert (await repository.list_documents())[1] == 4
-    assert await repository.list_documents(domain="unknown") == ([], 0)
+    with pytest.raises(DomainNotFoundError):
+        await repository.list_documents(domain="unknown")
 
 
 async def should_move_a_document_to_another_domain_and_change_nothing_else(
@@ -254,6 +262,7 @@ async def should_move_a_document_to_another_domain_and_change_nothing_else(
     document, _, _ = hierarchical_document
     before = await repository.get_document(document.id)
     repository.session.expunge_all()
+    await repository.create_domain(DomainRecord(name="policies"))
 
     moved = await repository.move_document(document.id, "policies")
     await repository.session.commit()
@@ -264,6 +273,41 @@ async def should_move_a_document_to_another_domain_and_change_nothing_else(
     changed = {"domain", "updated_at"}
     assert after.domain == "policies"
     assert after.model_dump(exclude=changed) == before.model_dump(exclude=changed)
+
+
+async def should_create_a_domain_once_and_count_what_each_one_holds(repository):
+    await store_in_domains(repository, None, "python-ia", "python-ia")
+    created = DomainRecord(name="gr20", created_at=datetime(2026, 1, 1))
+
+    assert await repository.create_domain(created) is True
+    assert await repository.create_domain(DomainRecord(name="gr20")) is False
+
+    empty, python = await repository.list_domains()
+    assert empty == created
+    assert (python.name, python.document_count, python.chunk_count) == (
+        "python-ia",
+        2,
+        2,
+    )
+
+
+async def should_delete_a_domain_only_once_it_is_empty(repository):
+    await store_in_domains(repository, "gr20", "python-ia")
+    [document], _ = await repository.list_documents(domain="gr20")
+
+    with pytest.raises(DomainNotEmptyError) as error:
+        await repository.delete_domain("gr20")
+    await repository.delete_document(document.id)
+    await repository.delete_domain("gr20")
+
+    assert error.value.details == {
+        "domain": "gr20",
+        "document_count": 1,
+        "chunk_count": 1,
+    }
+    assert [domain.name for domain in await repository.list_domains()] == ["python-ia"]
+    with pytest.raises(DomainNotFoundError):
+        await repository.delete_domain("gr20")
 
 
 async def should_return_no_hits_when_no_documents_are_indexed(repository):
@@ -352,6 +396,7 @@ async def should_persist_a_document_with_its_chunks_in_index_order(repository):
             metadata=ChunkMetadata(section_title="Delay", header_level=2),
         ),
     ]
+    await repository.create_domain(DomainRecord(name=INDEXING["domain"]))
     await repository.create_document(document)
     await repository.add_chunks(document.id, chunks)
     await repository.session.commit()
@@ -369,6 +414,7 @@ async def should_update_what_indexing_changes_and_return_the_stored_timestamp(
     repository,
 ):
     document = policy_document()
+    await repository.create_domain(DomainRecord(name=INDEXING["domain"]))
     await repository.create_document(document)
     await repository.session.commit()
     changed = document.model_copy(

@@ -9,7 +9,7 @@ from app.config.settings import settings
 from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.interrogation_service import InterrogationService
 from app.services.rag.models import Document, MediaType, SearchHit, SearchParameters
-from app.utils.error import EmbeddingSchemaMismatchError
+from app.utils.error import DomainNotFoundError, EmbeddingSchemaMismatchError
 from test.unit.fakes import fake_unit_of_work
 
 
@@ -91,6 +91,18 @@ async def should_refuse_to_search_the_vectors_of_another_model():
         "expected": settings.rag.EMBEDDING_MODEL,
         "document_ids": [str(blocking.id)],
     }
+    embeddings.embed_query.assert_not_awaited()
+
+
+async def should_refuse_an_unknown_domain_before_embedding_the_question():
+    embeddings, uow = AsyncMock(spec=EmbeddingsServicePort), fake_unit_of_work()
+    uow.rag.require_domain.side_effect = DomainNotFoundError()
+    service = InterrogationService(uow, embeddings, settings.rag)
+
+    with pytest.raises(DomainNotFoundError):
+        await service.search(SearchParameters(query="Where is it?", domain="gr2o"))
+
+    uow.rag.require_domain.assert_awaited_once_with("gr2o")
     embeddings.embed_query.assert_not_awaited()
 
 
