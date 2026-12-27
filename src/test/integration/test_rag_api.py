@@ -19,8 +19,10 @@ from app.adapters.persistence import database
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.application import register_error_handlers
+from app.components.tools.custom.create_domain import create_domain as create_tool
 from app.components.tools.custom.index_document import index_document as index_tool
 from app.components.tools.custom.list_documents import list_documents as list_tool
+from app.components.tools.custom.list_domains import list_domains as domains_tool
 from app.components.tools.custom.search_documents import search_documents as search_tool
 from app.config.settings import settings
 from app.routes import admin, rag
@@ -372,6 +374,20 @@ async def should_manage_the_domains_over_http(rag_client, as_admin):
         404,
         "DOMAIN_NOT_FOUND",
     )
+
+
+async def should_index_in_a_domain_that_the_agent_created(rag_client, mock_session):
+    session = mock_session(domain="eval")
+    unknown = await index_tool("adr.md", "# ADR\nText.", tool_context=session)
+
+    created = await create_tool("eval", session)
+    indexed = await index_tool("adr.md", "# ADR\nText.", tool_context=session)
+
+    assert unknown["error_code"] == "DOMAIN_NOT_FOUND"
+    assert (created["status"], indexed["status"]) == ("success", "success")
+    assert (await domains_tool())["domains"] == [{"name": "eval", "document_count": 1}]
+    [domain] = (await rag_client.get("/rag/domains")).json()["domains"]
+    assert (domain["name"], domain["document_count"]) == ("eval", 1)
 
 
 async def should_refuse_an_unknown_domain_everywhere(

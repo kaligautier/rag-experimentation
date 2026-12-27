@@ -43,10 +43,12 @@ async def index_document(
             )
     except Exception as e:
         return tool_error_result(e, "Document indexation", logger)
+    stored = result.document.domain
+    place = f"in the domain '{stored}'" if stored else "in no domain"
     if result.created:
-        message = f"Indexed {result.chunk_count} chunks from '{title}'"
+        message = f"Indexed {result.chunk_count} chunks from '{title}', {place}"
     elif result.embedding_time_ms:
-        message = f"Indexed '{title}' again: {result.chunk_count} chunks"
+        message = f"Indexed '{title}' again: {result.chunk_count} chunks, {place}"
     elif domain:
         message = f"The content of '{title}' was already indexed; it is in '{domain}'"
     else:

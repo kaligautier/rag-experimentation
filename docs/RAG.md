@@ -129,10 +129,16 @@ curl -H 'Content-Type: application/json' "$API/apps/root/users/me/sessions" \
 In `/dev-ui`, press `+` beside the message, choose "Update state", type
 `{"domain":"gr20"}` and save. An empty domain, `""`, removes the limit.
 
-The agent then searches and lists this domain only, and adds documents to it. Without a
-domain, it uses all of them; with an unknown one, its tools return `DOMAIN_NOT_FOUND`. The
-model is not told and cannot choose: a small one could pick the wrong domain, and then say
-that the documents do not hold the answer.
+The agent then searches this domain only, lists its documents only, and adds documents to
+it. Without a domain, it uses all of them; with an unknown one, its tools return
+`DOMAIN_NOT_FOUND`. The model is not told and cannot choose: a small one could pick the
+wrong domain, and then say that the documents do not hold the answer.
+
+Ask the agent which domains exist, or to create one: it calls `list_domains` or
+`create_domain`. This creation needs no admin token, so whoever can talk to the agent can
+add an empty domain. Deleting one stays on the admin route. A new domain changes nothing
+for the conversation: set it in the state before you ask the agent to index a document into
+it. The agent says in which domain a document went.
 
 ## Embeddings
 

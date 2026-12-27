@@ -54,4 +54,5 @@ async def get_interrogation_service() -> AsyncGenerator[InterrogationService]:
 
 open_rag_repository = asynccontextmanager(get_rag_repository)
 open_indexation_service = asynccontextmanager(get_indexation_service)
+open_domain_service = asynccontextmanager(get_domain_service)
 open_interrogation_service = asynccontextmanager(get_interrogation_service)
