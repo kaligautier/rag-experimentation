@@ -86,8 +86,10 @@ src/test/{unit,integration}/
   transaction (`rollback`) first, so the unit of work must have no pending changes.
 - **Model constants:** the vector width (768) and the two EmbeddingGemma prefixes are
   `ClassVar`s of `RagSettings`, not settings. The width is also written in changeset 004.
-- **One embedding model:** each document records its model and prefix. Uploading it again
-  after a change embeds it again; a search is refused while a document records another model.
+- **Index settings:** each document records its embedding model and prefix, its chunk size
+  and overlap, and `CHUNKER_VERSION`. `POST /rag/reindex` rebuilds the documents that record
+  other values: increase this version when `HierarchicalChunker` cuts the same text
+  differently. A search is refused while a document records another embedding model.
 - **Chunks:** the vector covers the titles above a section and its text; the stored content
   is the text alone. Only leaves have a vector.
 - **Images and voice notes** are one chunk whose vector comes from the file and whose
