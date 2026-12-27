@@ -8,7 +8,6 @@ from app.utils.error import (
     ErrorCode,
     InstructionError,
     InvalidInputError,
-    ToolExecutionError,
 )
 
 
@@ -31,10 +30,6 @@ class TestErrorCode:
         """Test INSTRUCTION_ERROR code exists."""
         assert ErrorCode.INSTRUCTION_ERROR.value == 1003
 
-    def should_have_tool_execution_error_code(self):
-        """Test TOOL_EXECUTION_ERROR code exists."""
-        assert ErrorCode.TOOL_EXECUTION_ERROR.value == 3001
-
 
 class TestHttpStatusCodes:
     """Tests for HTTP status code mapping."""
@@ -50,10 +45,6 @@ class TestHttpStatusCodes:
     def should_map_configuration_error_to_500(self):
         """Test configuration error maps to 500."""
         assert HTTP_STATUS_CODES[ErrorCode.CONFIGURATION_ERROR] == 500
-
-    def should_map_tool_execution_error_to_502(self):
-        """Test tool execution error maps to 502."""
-        assert HTTP_STATUS_CODES[ErrorCode.TOOL_EXECUTION_ERROR] == 502
 
 
 class TestErrorMessages:
@@ -190,28 +181,3 @@ class TestInstructionError:
         error = InstructionError("Template not found")
 
         assert error.status_code == 500
-
-
-class TestToolExecutionError:
-    """Tests for ToolExecutionError exception."""
-
-    def should_set_correct_error_code(self):
-        """Test ToolExecutionError uses TOOL_EXECUTION_ERROR code."""
-        error = ToolExecutionError("Tool failed")
-
-        assert error.error_code == ErrorCode.TOOL_EXECUTION_ERROR
-
-    def should_map_to_502_status_code(self):
-        """Test ToolExecutionError maps to 502."""
-        error = ToolExecutionError("Tool failed")
-
-        assert error.status_code == 502
-
-    def should_accept_tool_details(self):
-        """Test tool execution details."""
-        error = ToolExecutionError(
-            "Division by zero", {"tool": "calculate", "operation": "divide"}
-        )
-
-        assert error.details["tool"] == "calculate"
-        assert error.details["operation"] == "divide"

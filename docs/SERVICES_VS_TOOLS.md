@@ -55,7 +55,7 @@ def get_current_time(
         return time_client.get_current_time_info(timezone)
     except InvalidInputError as error:
         # Returned, not raised: the agent can correct the name or explain the error.
-        return tool_error_result(error, "Current time", logger)
+        return tool_error_result(error, ToolAction.GET_CURRENT_TIME, logger)
 
 get_current_time_tool = FunctionTool(func=get_current_time)
 ```

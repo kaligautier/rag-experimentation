@@ -79,7 +79,7 @@ pre-commit: format lint typecheck test
 # Build Docker image
 [group('docker')]
 build:
-    cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
+    cd {{ source_directory() }} && docker build --no-cache -t rag-experimentation:latest .
 
 # Run the Docker container, for this machine only, with ADK_API_TOKEN, ADMIN_API_TOKEN, DEV_UI and every LITELLM_, RAG_ and DOMAIN_ROUTER_ setting, except the storage folder: the original files go to the rag_storage volume. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
@@ -87,7 +87,7 @@ run:
     docker run -p 127.0.0.1:8000:8000 \
         $(env | sed -nE '/^RAG_STORAGE_PATH=/d; s/^((LITELLM|RAG|DOMAIN_ROUTER)_[A-Z_]+|ADK_API_TOKEN|ADMIN_API_TOKEN|DEV_UI)=.*/-e \1/p') \
         -v rag_storage:/app/storage -e RAG_STORAGE_PATH=/app/storage \
-        adk-agent-template:latest local
+        rag-experimentation:latest local
 
 # Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.
 # Run `just eval-index` first. Every suite calls the RAG models and the judge behind LiteLLM.

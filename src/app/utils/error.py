@@ -31,7 +31,6 @@ class ErrorCode(Enum):
     ADMIN_REQUIRED = 2001
 
     # External dependency errors (3xxx)
-    TOOL_EXECUTION_ERROR = 3001
     EMBEDDING_ERROR = 3002
     EMBEDDING_UNAVAILABLE = 3003
     EMBEDDING_TIMEOUT = 3004
@@ -60,7 +59,6 @@ HTTP_STATUS_CODES = {
     ErrorCode.DUPLICATE_DOMAIN: 409,
     ErrorCode.DOMAIN_NOT_EMPTY: 409,
     ErrorCode.ADMIN_REQUIRED: 403,
-    ErrorCode.TOOL_EXECUTION_ERROR: 502,
     ErrorCode.EMBEDDING_ERROR: 502,
     ErrorCode.EMBEDDING_UNAVAILABLE: 503,
     ErrorCode.EMBEDDING_TIMEOUT: 504,
@@ -106,7 +104,6 @@ ERROR_MESSAGES = {
     ErrorCode.ADMIN_REQUIRED: (
         "This route needs the admin token in the X-Admin-Token header"
     ),
-    ErrorCode.TOOL_EXECUTION_ERROR: "Tool execution failed",
     ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
     ErrorCode.EMBEDDING_UNAVAILABLE: "Embedding provider is unavailable; retry later",
     ErrorCode.EMBEDDING_TIMEOUT: "Embedding provider did not answer in time",
@@ -180,12 +177,6 @@ class InstructionError(_CodedError):
     """Raised when instruction loading or rendering fails."""
 
     code = ErrorCode.INSTRUCTION_ERROR
-
-
-class ToolExecutionError(_CodedError):
-    """Raised when tool execution fails."""
-
-    code = ErrorCode.TOOL_EXECUTION_ERROR
 
 
 # --- RAG errors ---
