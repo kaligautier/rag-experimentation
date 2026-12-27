@@ -36,6 +36,7 @@ from app.services.rag.models import (
     Chunk,
     Document,
     DocumentStatus,
+    IndexationOutcome,
     IndexationResult,
     ParsedChunk,
     ReindexOutcome,
@@ -109,7 +110,7 @@ class IndexationService:
             domain: Subject of the document; an existing one keeps its own without it
 
         Returns:
-            IndexationResult with created flag and chunk count
+            IndexationResult with its outcome and chunk count
 
         Raises:
             DomainNotFoundError: The domain does not exist.
@@ -408,7 +409,11 @@ class IndexationService:
         )
         return IndexationResult(
             document=document,
-            created=previous is None,
+            outcome=(
+                IndexationOutcome.CREATED
+                if previous is None
+                else IndexationOutcome.REBUILT
+            ),
             chunk_count=len(chunks),
             embedding_time_ms=embedding_time_ms,
         )
@@ -519,7 +524,9 @@ class IndexationService:
 def _reused(document: Document) -> IndexationResult:
     """The result of an upload that kept the chunks."""
     return IndexationResult(
-        document=document, created=False, chunk_count=document.chunk_count
+        document=document,
+        outcome=IndexationOutcome.REUSED,
+        chunk_count=document.chunk_count,
     )
 
 

@@ -261,11 +261,21 @@ class SearchParameters(BaseModel):
         return query
 
 
+class IndexationOutcome(str, Enum):
+    """What indexing a content did to the documents."""
+
+    CREATED = "created"
+    # The chunks and vectors of a known document were made again.
+    REBUILT = "rebuilt"
+    # They were kept; only its title or its domain can have changed.
+    REUSED = "reused"
+
+
 class IndexationResult(BaseModel):
     """Result of document indexation operation."""
 
     document: Document = Field(description="Indexed document")
-    created: bool = Field(description="True if newly created, False if updated")
+    outcome: IndexationOutcome
     chunk_count: int = Field(description="Number of chunks created")
     embedding_time_ms: float = Field(
         default=0.0, description="Time spent on embeddings"

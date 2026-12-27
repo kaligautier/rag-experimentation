@@ -19,6 +19,7 @@ from app.services.rag.indexation_service import IndexationService
 from app.services.rag.models import (
     Document,
     DocumentStatus,
+    IndexationOutcome,
     MediaType,
     ParsedChunk,
     ReindexStatus,
@@ -110,7 +111,7 @@ async def should_commit_a_new_document_with_its_source():
 
     document = result.document
     key = f"{document.id}/{document.content_hash}/gr20.md"
-    assert result.created is True
+    assert result.outcome is IndexationOutcome.CREATED
     assert (document.status, document.uri) == (DocumentStatus.INDEXED, "file://gr20.md")
     assert not is_stale(indexing.config, document)
     assert (document.leaf_count, document.storage_key) == (1, key)
@@ -177,7 +178,7 @@ async def should_reuse_an_indexed_document_without_reembedding():
     )
 
     assert result.document.id == document.id
-    assert result.created is False
+    assert result.outcome is IndexationOutcome.REUSED
     assert result.chunk_count == 26
     assert result.embedding_time_ms == 0
     indexing.embeddings.embed_documents.assert_not_awaited()
@@ -212,7 +213,8 @@ async def should_move_a_known_document_without_embedding_it_again():
 
     result = await indexing.service.index_document(CONTENT, **UPLOAD, domain="gr20")
 
-    assert (result.document, result.created, result.chunk_count) == (moved, False, 26)
+    assert (result.document, result.chunk_count) == (moved, 26)
+    assert result.outcome is IndexationOutcome.REUSED
     indexing.uow.rag.move_document.assert_awaited_once_with(document.id, "gr20")
     indexing.uow.commit.assert_awaited_once()
     indexing.embeddings.embed_documents.assert_not_awaited()
@@ -287,7 +289,7 @@ async def should_index_again_when_the_settings_changed(previous):
     result = await indexing.service.index_document(CONTENT, **UPLOAD)
 
     assert result.document.id == document.id
-    assert result.created is False
+    assert result.outcome is IndexationOutcome.REBUILT
     assert not is_stale(indexing.config, result.document)
     indexing.uow.rag.replace_chunks.assert_awaited_once()
     indexing.storage.put.assert_not_awaited()
@@ -361,7 +363,8 @@ async def should_reuse_the_document_that_another_upload_stored_meanwhile():
 
     result = await indexing.service.index_document(CONTENT, **UPLOAD)
 
-    assert (result.document, result.created, result.chunk_count) == (stored, False, 26)
+    assert (result.document, result.chunk_count) == (stored, 26)
+    assert result.outcome is IndexationOutcome.REUSED
     indexing.uow.rag.add_chunks.assert_not_awaited()
     indexing.uow.commit.assert_not_awaited()
     indexing.storage.put.assert_not_awaited()
@@ -451,7 +454,8 @@ async def should_replace_by_the_same_content_without_embedding():
         title="Renamed",
     )
 
-    assert (result.created, result.document.title) == (False, "Renamed")
+    assert result.document.title == "Renamed"
+    assert result.outcome is IndexationOutcome.REUSED
     indexing.embeddings.embed_documents.assert_not_awaited()
     indexing.uow.rag.replace_chunks.assert_not_awaited()
     indexing.uow.commit.assert_awaited_once()
@@ -474,7 +478,8 @@ async def should_put_the_original_back_when_the_same_content_is_sent(stored, tit
         document.id, CONTENT, filename="gr20.md", title=title
     )
 
-    assert (result.created, result.document.title) == (False, title or "GR20")
+    assert result.document.title == (title or "GR20")
+    assert result.outcome is IndexationOutcome.REUSED
     indexing.uow.rag.get_document_header.assert_awaited_with(document.id, lock=True)
     indexing.uow.commit.assert_awaited_once()
     indexing.embeddings.embed_documents.assert_not_awaited()

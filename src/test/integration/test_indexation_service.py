@@ -19,6 +19,7 @@ from app.services.rag.models import (
     Document,
     DocumentStatus,
     DomainRecord,
+    IndexationOutcome,
     ReindexStatus,
 )
 from app.utils.error import (
@@ -85,7 +86,7 @@ async def should_reindex_in_place_and_preserve_source_identity(
     )
     persisted = await stored_document(repository, original.document.id)
 
-    assert updated.created is False
+    assert updated.outcome is IndexationOutcome.REBUILT
     assert persisted.uri == before.uri
     assert persisted.mime_type == before.mime_type
     assert updated.document.uri == before.uri
@@ -114,7 +115,7 @@ async def should_reuse_duplicate_upload_without_new_source_or_embeddings(
     )
 
     assert duplicate.document.id == original.document.id
-    assert duplicate.created is False
+    assert duplicate.outcome is IndexationOutcome.REUSED
     embeddings.embed_documents.assert_not_awaited()
     assert {
         path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
@@ -406,7 +407,10 @@ async def should_store_one_document_for_two_simultaneous_first_uploads(
 
     results = await upload_twice_at_once(repository, storage, force=False)
 
-    assert sorted(result.created for result in results) == [False, True]
+    assert {result.outcome for result in results} == {
+        IndexationOutcome.CREATED,
+        IndexationOutcome.REUSED,
+    }
     [document_id] = {result.document.id for result in results}
     document = await stored_document(repository, document_id)
     assert len(document.chunks) == document.chunk_count
@@ -511,7 +515,10 @@ async def should_replace_the_content_and_the_source_under_the_same_id(
     result = await replace(service, before.id)
 
     persisted = await stored_document(repository, before.id)
-    assert (result.created, result.document.id) == (False, before.id)
+    assert (result.outcome, result.document.id) == (
+        IndexationOutcome.REBUILT,
+        before.id,
+    )
     assert (persisted.title, persisted.uri) == ("Original", "corrected.md")
     assert persisted.content_hash != before.content_hash
     assert [chunk.content for chunk in persisted.chunks] == [CORRECTED.decode()]
@@ -672,7 +679,7 @@ async def should_put_the_original_back_when_replaced_by_the_same_content(
 
     result = await replace(service, original.id, CONTENT, title="Renamed")
 
-    assert result.created is False
+    assert result.outcome is IndexationOutcome.REUSED
     assert await storage.get(original.storage_key) == CONTENT
     assert (await stored_document(repository, original.id)).title == "Renamed"
 

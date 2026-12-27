@@ -12,6 +12,7 @@ from app.services.rag.models import (
     Document,
     Domain,
     DomainKeywords,
+    IndexationOutcome,
     IndexationResult,
     MediaType,
     ReindexOutcome,
@@ -158,7 +159,7 @@ class IndexResponse(_Success):
     @classmethod
     def of(cls, result: IndexationResult) -> Self:
         return cls(
-            created=result.created,
+            created=result.outcome is IndexationOutcome.CREATED,
             document_id=result.document.id,
             title=result.document.title,
             domain=result.document.domain,
