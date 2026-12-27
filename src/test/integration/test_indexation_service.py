@@ -11,6 +11,7 @@ from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.persistence.unit_of_work import SqlAlchemyRagUnitOfWork
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
+from app.config.settings import settings
 from app.services.rag.document_source import source_key
 from app.services.rag.domain_service import DomainService
 from app.services.rag.models import (
@@ -265,7 +266,7 @@ async def should_refuse_delete_when_source_backup_exceeds_the_limit(
     service, storage, embeddings = source_service
     original = await upload(service)
     key = original.document.storage_key
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "4")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 4)
     uow = SqlAlchemyRagUnitOfWork(repository.session)
     service = indexation_service(uow, embeddings, storage)
 
@@ -617,7 +618,7 @@ async def should_rebuild_from_the_original_after_a_change_of_chunk_size(
     service, storage, embeddings = source_service
     before = (await upload(service)).document
     files = source_files(tmp_path)
-    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+    monkeypatch.setattr(settings.rag, "CHUNK_SIZE", 200)
     service = indexation_service(service._uow, embeddings, storage)
 
     first = await service.reindex_stale_documents()

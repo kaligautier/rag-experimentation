@@ -14,7 +14,7 @@ from pydantic import (
     field_validator,
 )
 
-from app.config.settings import RagSettings, settings
+from app.config.settings import RagSettings
 
 
 def naive_utcnow() -> datetime:
@@ -209,14 +209,14 @@ class SearchParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=1, description="Search query text")
-    top_k: int = Field(
-        default_factory=lambda: settings.rag.TOP_K,
+    top_k: int | None = Field(
+        default=None,
         ge=1,
         le=100,
         description="Number of results to return; RAG_TOP_K by default",
     )
-    similarity_threshold: float = Field(
-        default_factory=lambda: settings.rag.SIMILARITY_THRESHOLD,
+    similarity_threshold: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Minimum cosine similarity (0.0 = no filter); "

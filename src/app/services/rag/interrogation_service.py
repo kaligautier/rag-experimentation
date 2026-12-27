@@ -1,12 +1,13 @@
 """Document search/interrogation service for RAG."""
 
 import logging
+from collections.abc import Sequence
 
 from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort, RagUnitOfWork
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
 from app.services.rag.models import SearchHit, SearchParameters
-from app.utils.error import EmbeddingSchemaMismatchError
+from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +42,26 @@ class InterrogationService:
         query_embedding = await self._embeddings.embed_query(
             parameters.query, dimensions=parameters.compared_dimensions
         )
+        _require_dimensions(query_embedding, parameters.compared_dimensions)
 
+        top_k, threshold = parameters.top_k, parameters.similarity_threshold
+        if top_k is None:
+            top_k = self._config.TOP_K
+        if threshold is None:
+            threshold = self._config.SIMILARITY_THRESHOLD
         logger.info(
             "Searching with top_k=%s, threshold=%s, embedding_dimensions=%s",
-            parameters.top_k,
-            parameters.similarity_threshold,
+            top_k,
+            threshold,
             parameters.compared_dimensions,
         )
-        hits = await self._uow.rag.search(parameters, query_embedding)
+        hits = await self._uow.rag.search(
+            query_embedding,
+            top_k=top_k,
+            similarity_threshold=threshold,
+            media_type=parameters.media_type,
+            domain=parameters.domain,
+        )
         if parameters.hierarchical:
             hits = await merge_parent_contexts(
                 hits, self._uow.rag, self._config.MAX_PARENT_TOKENS
@@ -72,3 +85,12 @@ class InterrogationService:
                     "document_ids": [str(document.id) for document in others],
                 },
             )
+
+
+def _require_dimensions(query_embedding: Sequence[float], expected: int) -> None:
+    """Refuse a shorter vector than asked, which would be compared without an error."""
+    if len(query_embedding) != expected:
+        raise ConfigurationError(
+            "Query embedding dimension does not match requested search dimension",
+            details={"embedding": len(query_embedding), "requested": expected},
+        )

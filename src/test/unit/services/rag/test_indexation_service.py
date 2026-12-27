@@ -690,11 +690,10 @@ async def should_wait_for_an_overloaded_proxy_before_giving_up_on_reindexing(
     monkeypatch.setattr(
         litellm_embeddings_service, "asyncio", SimpleNamespace(sleep=sleep)
     )
-    monkeypatch.setattr(
-        litellm_embeddings_service.settings.rag, "EMBEDDING_BATCH_SIZE", 5
-    )
     indexing = Indexing()
-    embeddings = LiteLLMEmbeddingsClient()
+    embeddings = LiteLLMEmbeddingsClient(
+        "http://proxy.test", None, RagSettings(EMBEDDING_BATCH_SIZE=5)
+    )
     indexing.embeddings.embed_documents.side_effect = embeddings.embed_documents
     document = with_source(stored_document())
     indexing.store(document)

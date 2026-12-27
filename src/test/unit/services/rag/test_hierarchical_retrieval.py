@@ -5,13 +5,13 @@ from uuid import uuid4
 
 import pytest
 
-from app.adapters.parsing.chunker import HierarchicalChunker
+from app.adapters.parsing.chunker import get_chunker
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
 from app.services.rag.models import Chunk, SearchHit
 
 
 async def tree_and_hits(indices=(2, 3)):
-    parsed = await HierarchicalChunker().split(
+    parsed = await get_chunker().split(
         "# GR20\n\n## Conseils\n\n### Période\nÉté.\n\n"
         "### Équipement\nChaussures.\n\n### Eau\nFiltration.\n\n"
         "## Autre\nUn autre sujet."
@@ -98,7 +98,7 @@ async def should_keep_leaves_when_parent_is_missing():
 
 
 async def branching_tree_and_hits():
-    parsed = await HierarchicalChunker().split(
+    parsed = await get_chunker().split(
         "# Root\n\n"
         + "\n\n".join(
             f"## {branch}\n\n"

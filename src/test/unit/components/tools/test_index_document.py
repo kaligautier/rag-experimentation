@@ -85,7 +85,7 @@ async def should_index_json_markdown_and_enforce_utf8_byte_limit(
     assert next(tmp_path.rglob("été.md")).read_bytes() == raw
     uow.commit.assert_awaited_once()
 
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", str(len(content)))
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", len(content))
     uow.commit.reset_mock()
     result = await tool.run_async(args=args, tool_context=mock_tool_context)
 

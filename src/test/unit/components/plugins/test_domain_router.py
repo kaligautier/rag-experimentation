@@ -18,7 +18,7 @@ from app.components.plugins import domain_router
 from app.components.plugins.domain_router import DECISION_KEY, DomainRouterPlugin
 from app.config.settings import settings
 from app.services.rag.models import DomainRecord
-from test.unit.fakes import fake_unit_of_work
+from test.unit.fakes import fake_embeddings, fake_unit_of_work
 
 QUESTION = "How many stages?"
 GR20 = DomainRecord(name="gr20", keywords="randonnée, Corse", document_count=1)
@@ -41,7 +41,7 @@ def uow(monkeypatch):
         uow.is_open = False
 
     monkeypatch.setattr(dependencies, "open_unit_of_work", open_unit_of_work)
-    monkeypatch.setattr(dependencies, "get_embeddings_client", AsyncMock)
+    monkeypatch.setattr(dependencies, "get_embeddings_client", fake_embeddings)
     return uow
 
 
@@ -89,7 +89,7 @@ def ask(monkeypatch, uow, classifier):
 
 
 def every_search(uow):
-    return [call.args[0].domain for call in uow.rag.search.await_args_list]
+    return [call.kwargs["domain"] for call in uow.rag.search.await_args_list]
 
 
 def searched(uow):

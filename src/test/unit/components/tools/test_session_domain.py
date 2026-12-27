@@ -1,7 +1,6 @@
 """The domain of an ADK session limits the agent's tools, without the model."""
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
 
 import pytest
 from google.adk.models import LlmResponse
@@ -14,7 +13,7 @@ from app.components.agents.root.agent import root_agent
 from app.components.tools.custom._session import session_domain
 from app.components.tools.custom.search_documents import search_documents
 from app.utils.error import InvalidInputError
-from test.unit.fakes import fake_unit_of_work
+from test.unit.fakes import fake_embeddings, fake_unit_of_work
 
 
 @pytest.fixture
@@ -27,7 +26,7 @@ def uow(monkeypatch):
         yield uow
 
     monkeypatch.setattr(dependencies, "open_unit_of_work", open_unit_of_work)
-    monkeypatch.setattr(dependencies, "get_embeddings_client", AsyncMock)
+    monkeypatch.setattr(dependencies, "get_embeddings_client", fake_embeddings)
     return uow
 
 
@@ -63,8 +62,7 @@ async def should_search_the_domain_of_the_session_only(
     ):
         pass
 
-    parameters, _ = uow.rag.search.await_args.args
-    assert parameters.domain == searched
+    assert uow.rag.search.await_args.kwargs["domain"] == searched
     # The model is not told: it can neither forget the domain nor pick another.
     assert "gr20" not in "".join(requests).lower()
 

@@ -17,7 +17,7 @@ from app.adapters.persistence.entities import (
     RagDocumentEntity,
     RagDomainEntity,
 )
-from app.config.settings import settings
+from app.config.settings import RagSettings
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
     Chunk,
@@ -26,11 +26,10 @@ from app.services.rag.models import (
     Document,
     DocumentStatus,
     DomainRecord,
+    MediaType,
     SearchHit,
-    SearchParameters,
 )
 from app.utils.error import (
-    ConfigurationError,
     DocumentNotFoundError,
     DomainNotEmptyError,
     DomainNotFoundError,
@@ -350,17 +349,18 @@ class RagRepository(RagRepositoryPort):
         logger.info("Deleted domain: %s", name)
 
     async def search(
-        self, parameters: SearchParameters, query_embedding: Sequence[float]
+        self,
+        query_embedding: Sequence[float],
+        *,
+        top_k: int,
+        similarity_threshold: float,
+        media_type: MediaType | None = None,
+        domain: str | None = None,
     ) -> list[SearchHit]:
         """Rank indexed chunks by cosine similarity using pgvector's <=> operator."""
-        dimensions = parameters.embedding_dimensions or len(query_embedding)
-        if len(query_embedding) != dimensions:
-            raise ConfigurationError(
-                "Query embedding dimension does not match requested search dimension",
-                details={"embedding": len(query_embedding), "requested": dimensions},
-            )
+        dimensions = len(query_embedding)
         stored = RagChunkEntity.embedding
-        if dimensions != settings.rag.EMBEDDING_DIMENSIONS:
+        if dimensions != RagSettings.EMBEDDING_DIMENSIONS:
             # subvector() needs pgvector 0.7: call it only for a shorter comparison.
             stored = cast(func.subvector(stored, 1, dimensions), Vector(dimensions))
         distance = stored.cosine_distance(query_embedding)
@@ -373,17 +373,15 @@ class RagRepository(RagRepositoryPort):
                 RagChunkEntity.embedding.is_not(None),
             )
         )
-        if parameters.similarity_threshold > 0:
-            statement = statement.where(similarity >= parameters.similarity_threshold)
-        if parameters.media_type is not None:
-            statement = statement.where(
-                RagChunkEntity.media_type == parameters.media_type.value
-            )
-        if parameters.domain is not None:
-            statement = statement.where(RagDocumentEntity.domain == parameters.domain)
+        if similarity_threshold > 0:
+            statement = statement.where(similarity >= similarity_threshold)
+        if media_type is not None:
+            statement = statement.where(RagChunkEntity.media_type == media_type.value)
+        if domain is not None:
+            statement = statement.where(RagDocumentEntity.domain == domain)
         statement = statement.order_by(
             distance, RagChunkEntity.document_id, RagChunkEntity.chunk_index
-        ).limit(parameters.top_k)
+        ).limit(top_k)
         result = await self.session.execute(statement)
         return [
             SearchHit(

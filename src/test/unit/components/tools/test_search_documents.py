@@ -1,18 +1,18 @@
 """The search tool answers in few tokens and tells the model what it got wrong."""
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 from google.adk.tools import FunctionTool
 
 from app import dependencies
-from app.adapters.parsing.chunker import HierarchicalChunker
+from app.adapters.parsing.chunker import get_chunker
 from app.components.tools.custom.search_documents import search_documents
+from app.config.settings import settings
 from app.models.rag import AgentPassage
 from app.services.rag.models import ChunkMetadata, MediaType, SearchHit
-from test.unit.fakes import fake_unit_of_work
+from test.unit.fakes import fake_embeddings, fake_unit_of_work
 
 DOCUMENT_ID = UUID(int=1)
 CHUNK_ID = UUID(int=2)
@@ -27,7 +27,7 @@ def uow(monkeypatch):
         yield uow
 
     monkeypatch.setattr(dependencies, "open_unit_of_work", open_unit_of_work)
-    monkeypatch.setattr(dependencies, "get_embeddings_client", AsyncMock)
+    monkeypatch.setattr(dependencies, "get_embeddings_client", fake_embeddings)
     return uow
 
 
@@ -58,8 +58,7 @@ async def should_return_only_what_the_agent_needs(uow):
 
     result = await search_documents("How many stages?")
 
-    parameters, _ = uow.rag.search.await_args.args
-    assert parameters.media_type == MediaType.TEXT
+    assert uow.rag.search.await_args.kwargs["media_type"] == MediaType.TEXT
     assert result == {
         "status": "success",
         "result_count": 2,
@@ -88,7 +87,7 @@ async def should_return_only_what_the_agent_needs(uow):
     ],
 )
 async def should_keep_the_titles_that_hold_a_slash_whole(uow, markdown, section):
-    leaf = (await HierarchicalChunker().split(markdown))[-1]
+    leaf = (await get_chunker().split(markdown))[-1]
     uow.rag.search.return_value = [hit(metadata=leaf.metadata)]
 
     result = await search_documents("Question")
@@ -120,16 +119,14 @@ def should_offer_the_model_only_the_query_and_the_number_of_results():
 
 
 async def should_take_the_settings_for_what_the_model_leaves_out(uow, monkeypatch):
-    monkeypatch.setenv("RAG_TOP_K", "2")
-    monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "0.9")
+    monkeypatch.setattr(settings.rag, "TOP_K", 2)
+    monkeypatch.setattr(settings.rag, "SIMILARITY_THRESHOLD", 0.9)
     uow.rag.search.return_value = []
 
     await search_documents("Question")
 
-    parameters, _ = uow.rag.search.await_args.args
-    assert (parameters.top_k, parameters.similarity_threshold) == (2, 0.9)
-    assert parameters.compared_dimensions == 768
-    assert parameters.hierarchical is True
+    searched = uow.rag.search.await_args.kwargs
+    assert (searched["top_k"], searched["similarity_threshold"]) == (2, 0.9)
 
 
 @pytest.mark.parametrize(

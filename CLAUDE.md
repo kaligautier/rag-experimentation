@@ -73,6 +73,8 @@ src/test/{unit,integration}/
   `ADMIN_API_TOKEN` in the `X-Admin-Token` header.
 - Settings are in `config/settings.py`. Environment variables win over `.env`, which wins
   over the defaults. RAG settings have the `RAG_` prefix and are read from `settings.rag`.
+  They are read once, at start-up. A service or an adapter takes what it needs in its
+  constructor: the function that builds it (`get_*`) reads `settings`.
 - Imports are absolute: `from app...`.
 
 ## RAG invariants
@@ -140,6 +142,8 @@ src/test/{unit,integration}/
 - Async tests need no marker. No test calls a model.
 - RAG services are tested with doubles given to their constructor (`test/unit/fakes.py`),
   not by patching modules.
+- To change a setting, use `monkeypatch.setattr(settings.rag, "TOP_K", 2)`: an environment
+  variable set by a test comes too late.
 - Integration tests need PostgreSQL and work in schemas of their own. `just test` skips them
   without `RAG_TEST_DB_URL`; `just test-integration` then falls back to `RAG_DB_URL`, so check
   where it points. The README gives the full command.

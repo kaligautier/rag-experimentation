@@ -159,7 +159,7 @@ async def should_repair_by_upload_a_search_blocked_by_a_model_change(
     rag_client, monkeypatch
 ):
     await upload_and_search(rag_client)
-    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "next-model")
+    monkeypatch.setattr(settings.rag, "EMBEDDING_MODEL", "next-model")
 
     blocked = await rag_client.post("/rag/search", json={"query": "Body"})
     upload, search = await upload_and_search(rag_client)
@@ -221,7 +221,7 @@ async def should_search_stale_chunks_and_reindex_them_over_http(
     _, _, storage = rag_runtime
     [upload, _] = await upload_and_search(rag_client)
     document_id = upload.json()["document_id"]
-    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+    monkeypatch.setattr(settings.rag, "CHUNK_SIZE", 200)
 
     search = await rag_client.post("/rag/search", json={"query": "Body"})
     reindexed = await rag_client.post("/rag/reindex")
@@ -648,7 +648,7 @@ async def should_reject_unsafe_rest_and_adk_filenames_before_writes(
 async def should_reject_oversized_rest_and_adk_uploads_before_writes(
     repository, rag_runtime, rag_client, monkeypatch
 ):
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 16)
     _, _, storage = rag_runtime
     content = b"# Oversized\n\n" + b"x" * 32
 
@@ -673,7 +673,7 @@ async def should_reject_oversized_rest_and_adk_uploads_before_writes(
 async def should_apply_the_configured_top_k_to_the_api_and_the_tool(
     searchable_chunks, rag_client, monkeypatch
 ):
-    monkeypatch.setenv("RAG_TOP_K", "2")
+    monkeypatch.setattr(settings.rag, "TOP_K", 2)
 
     response = await rag_client.post("/rag/search", json={"query": "return policy"})
     result = await search_tool("return policy")

@@ -20,9 +20,9 @@ from http import HTTPStatus
 from urllib.request import proxy_bypass
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
-from app.config.settings import settings
+from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort
 from app.utils.error import (
     AppError,
@@ -199,18 +199,22 @@ def _elapsed_ms(started: float) -> float:
 class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
     """HTTP client for the proxy's embeddings endpoint, opened by the first request."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, api_base: str, api_key: SecretStr | None, config: RagSettings
+    ) -> None:
+        self._api_base = api_base
+        self._api_key = api_key
+        self._config = config
         self._client: httpx.AsyncClient | None = None
         self._truncation_checked = False
 
     def _get_client(self) -> httpx.AsyncClient:
-        """Use the proxy address and key configured for the agent's model."""
         if self._client is None:
-            key = settings.LITELLM_API_KEY
+            key = self._api_key
             self._client = httpx.AsyncClient(
-                base_url=settings.LITELLM_API_BASE,
+                base_url=self._api_base,
                 timeout=REQUEST_TIMEOUT_SECONDS,
-                mounts=_direct_mounts(settings.LITELLM_API_BASE),
+                mounts=_direct_mounts(self._api_base),
                 headers=(
                     {"Authorization": f"Bearer {key.get_secret_value()}"} if key else {}
                 ),
@@ -246,7 +250,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
                 details={"requested": len(inputs), "returned": len(embeddings)},
             )
         # Only a search may use the start of a vector: a stored one is never cut.
-        expected = settings.rag.EMBEDDING_DIMENSIONS
+        expected = self._config.EMBEDDING_DIMENSIONS
         for embedding in embeddings:
             if len(embedding.embedding) != expected:
                 raise ConfigurationError(
@@ -264,7 +268,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         self, inputs: Sequence[EmbeddingInput], dimensions: int
     ) -> list[list[float]]:
         """Embed the inputs in one request and log its outcome and duration."""
-        model = settings.rag.EMBEDDING_MODEL
+        model = self._config.EMBEDDING_MODEL
         started = time.perf_counter()
         try:
             vectors = await self._request(model, list(inputs), dimensions)
@@ -297,7 +301,7 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         while True:
             attempt += 1
             try:
-                return await self._embed(batch, settings.rag.EMBEDDING_DIMENSIONS)
+                return await self._embed(batch, self._config.EMBEDDING_DIMENSIONS)
             except EmbeddingUnavailableError as error:
                 delay = _retry_delay(error, attempt)
                 if delay is None:
@@ -317,12 +321,12 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         """
         if self._truncation_checked:
             return
-        size = settings.rag.CHUNK_SIZE
-        prefix = settings.rag.EMBEDDING_DOCUMENT_PREFIX
+        size = self._config.CHUNK_SIZE
+        prefix = self._config.EMBEDDING_DOCUMENT_PREFIX
         probe = [prefix + text for text in _truncation_probe(size)]
         vectors: list[list[float]] = []
         try:
-            for batch in itertools.batched(probe, settings.rag.EMBEDDING_BATCH_SIZE):
+            for batch in itertools.batched(probe, self._config.EMBEDDING_BATCH_SIZE):
                 vectors += await self._embed_batch(batch)
         except (EmbeddingError, ConfigurationError) as error:
             logger.warning(
@@ -358,9 +362,9 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
         embeddings: list[list[float]] = []
         if texts:
             await self._require_whole_texts()
-        prefix = settings.rag.EMBEDDING_DOCUMENT_PREFIX
+        prefix = self._config.EMBEDDING_DOCUMENT_PREFIX
         inputs = [prefix + text for text in texts]
-        for batch in itertools.batched(inputs, settings.rag.EMBEDDING_BATCH_SIZE):
+        for batch in itertools.batched(inputs, self._config.EMBEDDING_BATCH_SIZE):
             embeddings += await self._embed_batch(batch)
         return embeddings
 
@@ -407,8 +411,8 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
             AppError: The same errors as embed_documents.
         """
         [embedding] = await self._embed(
-            [settings.rag.EMBEDDING_QUERY_PREFIX + text],
-            settings.rag.EMBEDDING_DIMENSIONS if dimensions is None else dimensions,
+            [self._config.EMBEDDING_QUERY_PREFIX + text],
+            self._config.EMBEDDING_DIMENSIONS if dimensions is None else dimensions,
         )
         return embedding
 

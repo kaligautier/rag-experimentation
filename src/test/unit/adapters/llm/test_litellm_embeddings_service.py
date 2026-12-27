@@ -30,19 +30,16 @@ def axis(position: int, length: float = 1.0) -> list[float]:
     return [length if index == position else 0.0 for index in range(MODEL_DIMENSIONS)]
 
 
-def fake_settings(**overrides) -> SimpleNamespace:
-    values = {"LITELLM_API_BASE": "http://proxy.test/v1", "LITELLM_API_KEY": None}
-    return SimpleNamespace(
-        **(values | overrides),
-        rag=SimpleNamespace(
-            EMBEDDING_MODEL="embeddinggemma-2",
-            EMBEDDING_DIMENSIONS=MODEL_DIMENSIONS,
-            EMBEDDING_BATCH_SIZE=2,
-            CHUNK_SIZE=40,
-            EMBEDDING_QUERY_PREFIX="query: ",
-            EMBEDDING_DOCUMENT_PREFIX="document: ",
-        ),
+def connect_client(api_key: SecretStr | None = None) -> LiteLLMEmbeddingsClient:
+    config = SimpleNamespace(
+        EMBEDDING_MODEL="embeddinggemma-2",
+        EMBEDDING_DIMENSIONS=MODEL_DIMENSIONS,
+        EMBEDDING_BATCH_SIZE=2,
+        CHUNK_SIZE=40,
+        EMBEDDING_QUERY_PREFIX="query: ",
+        EMBEDDING_DOCUMENT_PREFIX="document: ",
     )
+    return LiteLLMEmbeddingsClient("http://proxy.test/v1", api_key, config)
 
 
 class FakeProxy:
@@ -97,7 +94,7 @@ class FakeProxy:
 
 @pytest.fixture
 def proxy(monkeypatch):
-    """A fake proxy and the settings pointing to it."""
+    """A fake proxy, which every client of the test connects to."""
     proxy = FakeProxy()
     real_client = httpx.AsyncClient
 
@@ -114,17 +111,12 @@ def proxy(monkeypatch):
         litellm_embeddings_service, "asyncio", SimpleNamespace(sleep=sleep)
     )
     monkeypatch.setattr(litellm_embeddings_service, "proxy_bypass", lambda host: False)
-    monkeypatch.setattr(
-        litellm_embeddings_service,
-        "settings",
-        fake_settings(LITELLM_API_KEY=SecretStr("proxy-key")),
-    )
     return proxy
 
 
 @pytest.fixture
 def client(proxy):
-    client = LiteLLMEmbeddingsClient()
+    client = connect_client(SecretStr("proxy-key"))
     # Its own tests turn this check back on.
     client._truncation_checked = True
     return client
@@ -148,12 +140,8 @@ async def should_authenticate_with_the_proxy_key(proxy, client):
     assert proxy.requests[0].headers["authorization"] == "Bearer proxy-key"
 
 
-async def should_send_no_credentials_to_a_proxy_without_a_key(
-    proxy, client, monkeypatch
-):
-    monkeypatch.setattr(litellm_embeddings_service, "settings", fake_settings())
-
-    await client.embed_query("Question")
+async def should_send_no_credentials_to_a_proxy_without_a_key(proxy):
+    await connect_client().embed_query("Question")
 
     assert "authorization" not in proxy.requests[0].headers
 

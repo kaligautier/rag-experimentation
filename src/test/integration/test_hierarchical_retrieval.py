@@ -9,7 +9,6 @@ from app.services.rag.models import (
     ChunkMetadata,
     Document,
     DocumentStatus,
-    SearchParameters,
 )
 from test.integration.support import vector
 
@@ -51,7 +50,7 @@ async def should_answer_with_the_metadata_of_the_promoted_parent(repository):
     await repository.session.commit()
     repository.session.expunge_all()
 
-    hits = await repository.search(SearchParameters(query="policy"), vector(1.0, 0.0))
+    hits = await repository.search(vector(1.0, 0.0), top_k=5, similarity_threshold=0.0)
     results = await merge_parent_contexts(hits, repository, 4096)
 
     assert len(results) == 1
@@ -64,7 +63,7 @@ async def should_answer_with_the_metadata_of_the_promoted_parent(repository):
 async def should_merge_persisted_ancestor_and_partial_branch_without_duplicate_context(
     repository,
 ):
-    from app.adapters.parsing.chunker import HierarchicalChunker
+    from app.adapters.parsing.chunker import get_chunker
 
     document = Document(
         title="Policy",
@@ -73,7 +72,7 @@ async def should_merge_persisted_ancestor_and_partial_branch_without_duplicate_c
         content_hash=uuid4().hex,
         status=DocumentStatus.INDEXED,
     )
-    parsed = await HierarchicalChunker().split(
+    parsed = await get_chunker().split(
         "# Root\n\n"
         + "\n\n".join(
             f"## {branch}\n\n"
@@ -106,9 +105,7 @@ async def should_merge_persisted_ancestor_and_partial_branch_without_duplicate_c
     await repository.session.commit()
     repository.session.expunge_all()
 
-    hits = await repository.search(
-        SearchParameters(query="policy", similarity_threshold=0.5), vector(1.0, 0.0)
-    )
+    hits = await repository.search(vector(1.0, 0.0), top_k=5, similarity_threshold=0.5)
     results = await merge_parent_contexts(hits, repository, 4096)
 
     assert len(hits) == 5

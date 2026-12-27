@@ -1,6 +1,6 @@
 """Parent contexts must remain linked to complete, searchable leaf sections."""
 
-from app.adapters.parsing.chunker import HierarchicalChunker
+from app.adapters.parsing.chunker import HierarchicalChunker, get_chunker
 
 
 async def should_build_parent_contexts_with_bidirectional_links():
@@ -8,7 +8,7 @@ async def should_build_parent_contexts_with_bidirectional_links():
     equipment = "### Équipement\n- Chaussures\n- Sac à dos"
     source = f"# GR20\n\n## Conseils\n\n{period}\n\n{equipment}"
 
-    nodes = await HierarchicalChunker().split(source)
+    nodes = await get_chunker().split(source)
 
     assert len(nodes) == 4
     root, advice, when, gear = nodes
@@ -27,7 +27,7 @@ async def should_keep_parent_introduction_searchable_as_a_leaf():
     introduction = "# GR20\n\nPréparation indispensable."
     section = "## Équipement\n\nPrendre des chaussures."
 
-    nodes = await HierarchicalChunker().split(f"{introduction}\n\n{section}")
+    nodes = await get_chunker().split(f"{introduction}\n\n{section}")
 
     assert [node.content for node in nodes if node.is_leaf] == [introduction, section]
     assert len(nodes[0].hierarchy.child_ids) == 2

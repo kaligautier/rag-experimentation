@@ -11,9 +11,9 @@ from app.services.rag.models import (
     Chunk,
     Document,
     DomainRecord,
+    MediaType,
     ParsedChunk,
     SearchHit,
-    SearchParameters,
 )
 
 
@@ -132,9 +132,18 @@ class RagRepositoryPort(ABC):
 
     @abstractmethod
     async def search(
-        self, parameters: SearchParameters, query_embedding: Sequence[float]
+        self,
+        query_embedding: Sequence[float],
+        *,
+        top_k: int,
+        similarity_threshold: float,
+        media_type: MediaType | None = None,
+        domain: str | None = None,
     ) -> list[SearchHit]:
-        """Vector similarity search."""
+        """Rank the indexed chunks by their similarity to a vector.
+
+        A vector shorter than the stored ones is compared to their first dimensions.
+        """
 
 
 class RagUnitOfWork(ABC):
