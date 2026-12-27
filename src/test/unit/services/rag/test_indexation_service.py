@@ -29,6 +29,7 @@ from app.utils.error import (
     DocumentLimitError,
     DocumentNotFoundError,
     DocumentNotIndexedError,
+    DomainNotFoundError,
     EmbeddingError,
     EmbeddingTimeoutError,
     EmbeddingUnavailableError,
@@ -190,6 +191,16 @@ async def should_record_the_domain_of_a_new_document():
     assert result.document.domain == "gr20"
     [document] = indexing.uow.rag.create_document.await_args.args
     assert document.domain == "gr20"
+
+
+async def should_refuse_an_unknown_domain_before_any_work():
+    indexing = Indexing()
+    indexing.uow.rag.require_domain.side_effect = DomainNotFoundError()
+
+    with pytest.raises(DomainNotFoundError):
+        await indexing.service.index_document(CONTENT, **UPLOAD, domain="gr2o")
+
+    indexing.embeddings.embed_documents.assert_not_awaited()
 
 
 async def should_move_a_known_document_without_embedding_it_again():

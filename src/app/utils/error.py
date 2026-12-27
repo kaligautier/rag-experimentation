@@ -23,6 +23,12 @@ class ErrorCode(Enum):
     SOURCE_MISSING = 1012
     SOURCE_ALTERED = 1013
     SOURCE_UNREADABLE = 1014
+    DOMAIN_NOT_FOUND = 1015
+    DUPLICATE_DOMAIN = 1016
+    DOMAIN_NOT_EMPTY = 1017
+
+    # Access errors (2xxx)
+    ADMIN_REQUIRED = 2001
 
     # External dependency errors (3xxx)
     TOOL_EXECUTION_ERROR = 3001
@@ -50,6 +56,10 @@ HTTP_STATUS_CODES = {
     ErrorCode.SOURCE_MISSING: 409,
     ErrorCode.SOURCE_ALTERED: 409,
     ErrorCode.SOURCE_UNREADABLE: 500,
+    ErrorCode.DOMAIN_NOT_FOUND: 404,
+    ErrorCode.DUPLICATE_DOMAIN: 409,
+    ErrorCode.DOMAIN_NOT_EMPTY: 409,
+    ErrorCode.ADMIN_REQUIRED: 403,
     ErrorCode.TOOL_EXECUTION_ERROR: 502,
     ErrorCode.EMBEDDING_ERROR: 502,
     ErrorCode.EMBEDDING_UNAVAILABLE: 503,
@@ -87,6 +97,14 @@ ERROR_MESSAGES = {
     ),
     ErrorCode.SOURCE_UNREADABLE: (
         "The original file cannot be read; check its permissions in RAG_STORAGE_PATH"
+    ),
+    ErrorCode.DOMAIN_NOT_FOUND: "This domain does not exist",
+    ErrorCode.DUPLICATE_DOMAIN: "This domain already exists",
+    ErrorCode.DOMAIN_NOT_EMPTY: (
+        "This domain still has documents; delete them or move them first"
+    ),
+    ErrorCode.ADMIN_REQUIRED: (
+        "This route needs the admin token in the X-Admin-Token header"
     ),
     ErrorCode.TOOL_EXECUTION_ERROR: "Tool execution failed",
     ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
@@ -264,3 +282,30 @@ class SourceUnreadableError(_CodedError):
     """The original of a document is stored, but reading it fails."""
 
     code = ErrorCode.SOURCE_UNREADABLE
+
+
+class DomainNotFoundError(_CodedError):
+    """A request names a domain that nobody created."""
+
+    code = ErrorCode.DOMAIN_NOT_FOUND
+
+
+class DuplicateDomainError(_CodedError):
+    """The domain to create exists already."""
+
+    code = ErrorCode.DUPLICATE_DOMAIN
+
+
+class DomainNotEmptyError(_CodedError):
+    """The domain to delete still has documents."""
+
+    code = ErrorCode.DOMAIN_NOT_EMPTY
+
+
+# --- Access errors ---
+
+
+class AdminRequiredError(_CodedError):
+    """The request does not carry the admin token, or none is configured."""
+
+    code = ErrorCode.ADMIN_REQUIRED

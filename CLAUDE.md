@@ -69,6 +69,8 @@ src/test/{unit,integration}/
   with `Depends(get_indexation_service)`; tools and scripts open the same one with
   `async with open_indexation_service()`.
 - Routes and tools stay thin and never commit.
+- A route for the admin only goes in `routes/admin.py`: its router asks for
+  `ADMIN_API_TOKEN` in the `X-Admin-Token` header.
 - Settings are in `config/settings.py`. Environment variables win over `.env`, which wins
   over the defaults. RAG settings have the `RAG_` prefix and are read from `settings.rag`.
 - Imports are absolute: `from app...`.
@@ -80,10 +82,12 @@ src/test/{unit,integration}/
   one, together with `adapters/persistence/entities.py` and `services/rag/models.py`.
 - **No JSON columns:** a new piece of metadata is a typed column. `parent_id` links a chunk
   to its section; `hierarchy.child_ids` is read from it and never stored.
-- **Domain:** a column of the document, never of its chunks. The agent's tools read it from
-  the session's state (`session_domain`); it is not an argument the model can choose.
-- **Transaction:** one `RagUnitOfWork` per request or tool call. `IndexationService` alone
-  commits, inside `changing_source`, which restores the source file when the commit fails.
+- **Domain:** a row of `rag_domains`, named by the document, never by its chunks. An unknown
+  one is a `DomainNotFoundError`, never an empty result. The agent's tools read it from the
+  session's state (`session_domain`); it is not an argument the model can choose.
+- **Transaction:** one `RagUnitOfWork` per request or tool call. Only a service commits:
+  `IndexationService`, inside `changing_source`, which restores the source file when the
+  commit fails, and `DomainService`.
 - **No database connection during an embedding call:** the services end their read-only
   transaction (`rollback`) first, so the unit of work must have no pending changes.
 - **Model constants:** the vector width (768) and the two EmbeddingGemma prefixes are

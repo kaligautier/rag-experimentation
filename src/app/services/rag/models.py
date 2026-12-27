@@ -53,6 +53,15 @@ Domain = Annotated[
 ]
 
 
+class DomainRecord(BaseModel):
+    """A domain that documents can belong to, and what it holds."""
+
+    name: Domain
+    document_count: int = 0
+    chunk_count: int = 0
+    created_at: datetime = Field(default_factory=naive_utcnow)
+
+
 class ChunkHierarchy(BaseModel):
     """Links between a context node and its direct children."""
 

@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import close_db, init_db
 from app.config.settings import settings
-from app.routes import rag
+from app.routes import admin, rag
 from app.utils.error import AppError, ErrorCode
 
 logger = logging.getLogger(__name__)
@@ -136,6 +136,7 @@ def create_app() -> FastAPI:
 
     # Include RAG routes and the shared error handlers
     app.include_router(rag.router)
+    app.include_router(admin.router)
     register_error_handlers(app)
 
     logger.info(

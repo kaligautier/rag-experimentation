@@ -72,7 +72,7 @@ The RAG services are written against `ports/rag`. Only `dependencies.py` gives t
 adapter that stands behind each port.
 
 ```
-routes/rag.py ──┐                       ┌── services/rag ──> ports/rag
+routes/ ────────┐                       ┌── services/rag ──> ports/rag
                 ├──> dependencies.py ───┤                        ▲
 tools/custom ───┘                       └── adapters ────────────┘
 ```
@@ -81,6 +81,8 @@ tools/custom ───┘                       └── adapters ────�
   storage, the chunker, the settings. A test passes doubles, without patching a module.
 - **The service owns the transaction.** `RagUnitOfWork` holds the repository and the
   commit; routes and tools call one method and never commit.
+- **Admin routes share one router.** `routes/admin.py` asks for the admin token once, on
+  the router: a route added there is protected without a line of its own.
 - **Another storage or embedding model** is a new adapter, returned by the factory that
   `dependencies.py` calls: `get_storage()` or `get_embeddings_client()`.
 - **Two other files import adapters**: `application.py` checks the schema at start-up and

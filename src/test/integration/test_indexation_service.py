@@ -12,12 +12,21 @@ from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.persistence.unit_of_work import SqlAlchemyRagUnitOfWork
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.services.rag.document_source import source_key
-from app.services.rag.models import Chunk, Document, DocumentStatus, ReindexStatus
+from app.services.rag.domain_service import DomainService
+from app.services.rag.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    DomainRecord,
+    ReindexStatus,
+)
 from app.utils.error import (
     ConfigurationError,
     DocumentChangedError,
     DocumentLimitError,
     DocumentNotFoundError,
+    DomainNotEmptyError,
+    DomainNotFoundError,
     DuplicateDocumentError,
     SourceAlteredError,
     SourceMissingError,
@@ -45,13 +54,14 @@ async def stored_document(repository, document_id):
         return await RagRepository(session).get_document(document_id)
 
 
-async def upload(service):
+async def upload(service, **options):
     return await service.index_document(
         CONTENT,
         title="Original",
         uri="https://example.test/original",
         mime_type="text/markdown",
         filename="original.md",
+        **options,
     )
 
 
@@ -796,3 +806,60 @@ async def should_not_bring_back_a_document_deleted_during_its_rebuild(
         await service.reindex_document(original.id)
 
     assert source_files(tmp_path) == {}
+
+
+@pytest.fixture
+async def other_request(repository):
+    """An empty domain, and the service of another request that can delete it."""
+    await repository.create_domain(DomainRecord(name="gr20"))
+    await repository.session.commit()
+    sessions = async_sessionmaker(repository.session.bind, expire_on_commit=False)
+    async with sessions() as session:
+        yield DomainService(SqlAlchemyRagUnitOfWork(session))
+
+
+async def should_refuse_an_upload_whose_domain_is_deleted_while_embedding(
+    repository, source_service, other_request, tmp_path
+):
+    service, _, embeddings = source_service
+
+    async def embed_documents(texts):
+        await other_request.delete_domain("gr20")
+        return [vector(1, 0) for _ in texts]
+
+    embeddings.embed_documents.side_effect = embed_documents
+
+    async with asyncio.timeout(30):
+        with pytest.raises(DomainNotFoundError):
+            await upload(service, domain="gr20")
+
+    await repository.session.rollback()
+    assert await repository.list_documents() == ([], 0)
+    assert source_files(tmp_path) == {}
+
+
+async def should_not_delete_a_domain_that_an_upload_is_joining(
+    repository, source_service, other_request, monkeypatch
+):
+    service, _, _ = source_service
+    create_document = RagRepository.create_document
+    deletions = []
+
+    async def create_while_the_domain_is_deleted(self, document):
+        created = await create_document(self, document)
+        deletions.append(asyncio.create_task(other_request.delete_domain("gr20")))
+        finished, _ = await asyncio.wait(deletions, timeout=0.5)
+        assert not finished, "The deletion must wait for the upload"
+        return created
+
+    monkeypatch.setattr(
+        RagRepository, "create_document", create_while_the_domain_is_deleted
+    )
+
+    async with asyncio.timeout(30):
+        result = await upload(service, domain="gr20")
+        with pytest.raises(DomainNotEmptyError):
+            await deletions[0]
+
+    stored = await stored_document(repository, result.document.id)
+    assert stored.domain == "gr20"

@@ -23,6 +23,8 @@ from app.models.rag import (
     DocumentListResponse,
     DocumentResponse,
     DocumentSummary,
+    DomainListResponse,
+    DomainSummary,
     IndexResponse,
     ReindexResponse,
     SearchResponse,
@@ -138,6 +140,17 @@ async def list_documents(
         limit=limit,
         offset=offset,
         documents=[DocumentSummary.model_validate(document) for document in documents],
+    )
+
+
+@router.get("/domains")
+async def list_domains(repository: Repository) -> DomainListResponse:
+    """List the domains, and how many documents and chunks each one holds."""
+    return DomainListResponse(
+        domains=[
+            DomainSummary.model_validate(domain)
+            for domain in await repository.list_domains()
+        ]
     )
 
 

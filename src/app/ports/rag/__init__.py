@@ -10,6 +10,7 @@ from uuid import UUID
 from app.services.rag.models import (
     Chunk,
     Document,
+    DomainRecord,
     ParsedChunk,
     SearchHit,
     SearchParameters,
@@ -55,6 +56,9 @@ class RagRepositoryPort(ABC):
         """List documents with pagination, without their chunks.
 
         A domain keeps its own documents only, in the list and in the total.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
         """
 
     @abstractmethod
@@ -90,6 +94,33 @@ class RagRepositoryPort(ABC):
         self, model: str, limit: int = 10
     ) -> list[Document]:
         """Find indexed documents that were built with a model other than this one."""
+
+    @abstractmethod
+    async def create_domain(self, domain: DomainRecord) -> bool:
+        """Create an empty domain; returns False when it exists already."""
+
+    @abstractmethod
+    async def list_domains(self) -> list[DomainRecord]:
+        """List every domain by name, with what it holds."""
+
+    @abstractmethod
+    async def require_domain(self, name: str, *, lock: bool = False) -> None:
+        """Refuse to go on without this domain.
+
+        ``lock`` keeps it from being deleted until the end of the transaction.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
+
+    @abstractmethod
+    async def delete_domain(self, name: str) -> None:
+        """Delete a domain that no document names.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+            DomainNotEmptyError: Documents still name it.
+        """
 
     @abstractmethod
     async def search(

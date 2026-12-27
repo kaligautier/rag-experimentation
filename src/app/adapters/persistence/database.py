@@ -37,7 +37,7 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
         raise ConfigurationError(
             "RAG schema not found or out of date. Apply the Liquibase migrations "
             "with `just migrate`, or `just migrate-external` for another database.",
-            details={"tables": ["rag_documents", "rag_chunks"]},
+            details={"tables": ["rag_domains", "rag_documents", "rag_chunks"]},
         )
     expected_type = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
     if vector_type != expected_type:

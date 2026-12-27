@@ -46,7 +46,7 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
-Export `LITELLM_API_KEY` and real database passwords in the shell that starts the
+Export `LITELLM_API_KEY`, `ADMIN_API_TOKEN` and real database passwords in the shell that starts the
 API, never in `.env`. An exported variable wins over the file.
 
 **If you used `/tmp/rag_storage`**, the former default, stop the API and copy the
@@ -148,6 +148,20 @@ Every route then asks for the token, except `/health` and `/version`. Keep `DEV_
 there: it also serves debug routes that show the content of every conversation, and its
 chat cannot send the token.
 
+### The admin token
+
+The routes under `/rag/admin`, which create and delete the domains, need a token of their
+own. They stay closed until you export one and restart the API:
+
+```bash
+export ADMIN_API_TOKEN="$(<command that prints the token from your secret store>)"
+curl -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application/json' \
+  "$API/rag/admin/domains" -d '{"name":"gr20"}'
+```
+
+Choose another value than `ADK_API_TOKEN`. When both are set, send both headers. In
+`/docs`, the "Authorize" button sends the admin token.
+
 ## Images and voice notes
 
 EmbeddingGemma 2 also reads images and sounds, but its weights for them are a second
@@ -182,6 +196,7 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
 | 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another width: run the migration, then index the files again. If the message names another model, send `POST /rag/reindex` |
+| 403 `ADMIN_REQUIRED` | Export [`ADMIN_API_TOKEN`](#the-admin-token), restart the API, and send the token in `X-Admin-Token` |
 | 409 `SOURCE_MISSING` or `SOURCE_ALTERED` | Copy the originals to `RAG_STORAGE_PATH` (step 2), or upload the file again with `force=true` |
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
 | 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |

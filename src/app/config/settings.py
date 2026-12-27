@@ -209,6 +209,13 @@ class Settings(BaseSettings):
         description="Agent model: openai/ followed by its name on the proxy",
     )
 
+    # Access to the admin routes
+    ADMIN_API_TOKEN: SecretStr | None = Field(
+        default=None,
+        description="Token of the admin routes, which are closed without it; read it "
+        "from a secret store, never from a file",
+    )
+
     # Gemini judge of eval/rag/correctness; the application never calls it
     EVAL_MODEL: str = Field(
         default="gemini-3.1-pro-preview",
@@ -273,6 +280,13 @@ class Settings(BaseSettings):
         if not (key.isascii() and key.isprintable()):
             raise ValueError(LITELLM_API_KEY_MESSAGE)
         return SecretStr(key)
+
+    @field_validator("ADMIN_API_TOKEN")
+    @classmethod
+    def normalize_admin_api_token(cls, value: SecretStr | None) -> SecretStr | None:
+        """Take a blank token for none: it would open the admin routes to anyone."""
+        token = value.get_secret_value().strip() if value else ""
+        return SecretStr(token) if token else None
 
     @model_validator(mode="after")
     def validate_rag_settings(self) -> Self:

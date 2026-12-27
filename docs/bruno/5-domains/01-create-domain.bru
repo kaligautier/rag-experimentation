@@ -1,0 +1,27 @@
+meta {
+  name: 01 Create the domain
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/rag/admin/domains
+  body: json
+  auth: none
+}
+
+headers {
+  X-Admin-Token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "gr20"
+  }
+}
+
+tests {
+  test("the domain is created, or exists already", function () {
+    expect([201, 409]).to.include(res.getStatus());
+  });
+}
