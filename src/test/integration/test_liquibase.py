@@ -42,6 +42,9 @@ APPLIED_CHANGELOG_SHA256 = {
     "changelog/006-store-metadata-in-columns.yaml": (
         "c6e732ba56baa25bfd06bf250575239fad8e30cf657713af111b695e4ebce869"
     ),
+    "changelog/007-record-chunking-settings.yaml": (
+        "d9fd37e73580795431740407dc806b514ee2abdf71e227ffd7944ab48946148f"
+    ),
 }
 
 
