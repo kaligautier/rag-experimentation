@@ -139,7 +139,7 @@ async def should_keep_a_domain_set_by_hand_for_every_search(uow, ask):
     assert every_search(uow) == ["python-ia", "python-ia"]
 
 
-@pytest.mark.parametrize(("probability", "domain"), [(0.8, "gr20"), (0.799, None)])
+@pytest.mark.parametrize(("probability", "domain"), [(0.95, "gr20"), (0.949, None)])
 async def should_only_trust_a_sure_choice(uow, ask, classifier, probability, domain):
     classifier.classify.return_value = DomainChoice("gr20", probability)
 
