@@ -222,7 +222,9 @@ Strata (answerable): `simple` 10, `numeric_conditional` 9, `list` 8, `lexical_ga
 Gold labels are heading paths, `[Document title > Section > Subsection]`, because
 chunk UUIDs change at every reindex. They are bracketed so a title never matches as
 the prefix of a longer one, and contain no commas or double quotes, because
-Promptfoo renders a list var comma-joined and splits it back. The configs set
+Promptfoo renders a list var comma-joined and splits it back. A title with a slash gives
+one part per side, `[Guide > CI > CD]` for "CI/CD": the stored path uses the slash as its
+separator. The configs set
 `disableVarExpansion`, and the recipe exports `PROMPTFOO_DISABLE_VAR_EXPANSION`,
 so a list var never multiplies a case.
 
