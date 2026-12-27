@@ -211,7 +211,8 @@ _KEYWORDS = (
 
 class DomainRequest(BaseModel):
     name: Domain = Field(
-        description="Letters, digits and hyphens, such as python-ia; ood is reserved"
+        description="Letters, digits and hyphens, such as python-ia; ood and "
+        "hors-sujet are reserved"
     )
     keywords: DomainKeywords | None = Field(default=None, description=_KEYWORDS)
 

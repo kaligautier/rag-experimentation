@@ -91,8 +91,9 @@ src/test/{unit,integration}/
 - **Choice of the domain:** `DomainRouterPlugin` asks `DOMAIN_ROUTER_MODEL` for the domain of
   one question and writes it in `temp:domain`, never in `domain`: only the first
   `search_documents` of the question reads it (`take_routed_domain`). Below
-  `DOMAIN_ROUTER_THRESHOLD` it writes `OOD`, a name that `Domain` refuses, and the search
-  covers every document, as after a failure.
+  `DOMAIN_ROUTER_THRESHOLD` it writes `OOD`, and `hors-sujet` when the model answers that no
+  domain covers the subject: `Domain` refuses both names, and the search covers every
+  document, as after a failure.
 - **Transaction:** one `RagUnitOfWork` per request or tool call. Only a service commits:
   `IndexationService`, inside `changing_source`, which restores the source file when the
   commit fails, and `DomainService`.

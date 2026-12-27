@@ -12,7 +12,7 @@ from app.components.classifiers.domain_classifier import DomainClassifier
 from app.components.tools.custom._session import DOMAIN_KEY, ROUTED_DOMAIN_KEY
 from app.config.settings import settings
 from app.dependencies import open_rag_repository
-from app.services.rag.models import OUT_OF_DOMAIN
+from app.services.rag.models import NOT_COVERED, OUT_OF_DOMAIN
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +26,9 @@ TIMEOUT_SECONDS = 5.0
 class DomainRouterPlugin(BasePlugin):
     """Writes the domain of the question in the state, where the search reads it.
 
-    A domain set by hand always wins. When the model is not sure enough of a domain, the
-    question is out of domain (``OUT_OF_DOMAIN``); when the model fails, nothing is
-    written. The search covers every document in both cases.
+    A domain set by hand always wins. The search covers every document when the model
+    answers that no domain covers the subject (``NOT_COVERED``), when it is not sure
+    enough of its answer (``OUT_OF_DOMAIN``) and when it fails: nothing is then written.
     """
 
     def __init__(
@@ -64,6 +64,8 @@ class DomainRouterPlugin(BasePlugin):
                 domains = await _filled_domains()
                 if len(domains) < 2:
                     return None
+                if settings.DOMAIN_ROUTER_NOT_COVERED_KEYWORDS:
+                    domains[NOT_COVERED] = settings.DOMAIN_ROUTER_NOT_COVERED_KEYWORDS
                 choice = await self.classifier.classify(question, domains)
         except Exception as error:
             # The message of the error could quote the question or the key.

@@ -182,16 +182,20 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
   asked.
 - Below `DOMAIN_ROUTER_THRESHOLD` (`0.95`), the domain of the question is `OOD`, for "out of
   domain", and the search covers every document. No domain can be called `ood`.
+- The model can also answer that no domain covers the subject. The domain of the question is
+  then `hors-sujet`, a reserved name too, and the search still covers every document: the
+  agent says itself that they do not hold the answer. `DOMAIN_ROUTER_NOT_COVERED_KEYWORDS`
+  lists these subjects. Remove one from the list when a domain covers it.
 - When the model fails or takes more than 5 seconds, the search also covers every document,
-  and the state holds the error instead of `OOD`.
+  and the state holds the error instead.
 - A domain set in the session's state always wins, and the model is not asked.
 - The choice limits the first search of the question. The agent searches again when the
   passages do not hold the answer, and that search covers every document: it can still find
   what a wrong choice hid, or a document that names no domain.
 - The choice never decides where a document is stored, nor which ones are listed.
 - To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain of
-  the question or `OOD`, the model's answer and its probability. The logs have them too,
-  never the question.
+  the question, `OOD` or `hors-sujet`, the model's answer and its probability. The logs
+  have them too, never the question.
 - The evaluation suites run the agent without this choice.
 
 **Known limits.** On 48 short questions in French about hiking or Python, with keywords,
@@ -199,10 +203,20 @@ Julia-1 found the domain of 41. It can be sure and wrong, which hides the right 
 from the first search: at 0.8 or more, 3 choices out of 38 were wrong, and a later question
 got the wrong domain at 0.93. Hence the high threshold, which costs little: with both
 domains loaded, a search of every document put the right one first for 18 questions out of
-18. `OOD` means that the model hesitates, not that the question is off topic: 38 out of 44
-questions about neither subject still got a domain at 0.8. Measure again after adding a
-domain. In an earlier test of 16 questions, 3 of them about neither, Gemma 4 made no
-mistake, in about 1.1 seconds instead of 0.03.
+18. Measure again after adding a domain. In an earlier test of 16 questions, 3 of them
+about neither, Gemma 4 made no mistake, in about 1.1 seconds instead of 0.03.
+
+The answer `hors-sujet` makes Julia-1 more careful. At 0.95, without and with it:
+
+| Questions | Without | With |
+| --- | --- | --- |
+| The 48 above, in the right domain | 28 | 19 |
+| The 48 above, in the wrong one | 1 | 1 |
+| 9 harder ones about the GR20, in the wrong domain | 4 | 0 |
+| 44 about neither subject, `hors-sujet` | 0 | 17 |
+
+It also calls 3 real questions `hors-sujet`, such as "Quel budget prévoir ?". That is why
+this answer does not stop the search.
 
 ## Embeddings
 

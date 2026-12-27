@@ -46,6 +46,7 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
 | `DOMAIN_ROUTER_MODEL` | `julia-1` | Another model must [choose the domain](RAG.md#let-a-model-choose-the-domain) of each question; leave it empty for none |
+| `DOMAIN_ROUTER_NOT_COVERED_KEYWORDS` | `cuisine, sport, météo, histoire, santé, argent, jardinage, animaux` | A domain is about one of these subjects: remove it from the list; leave the setting empty to always choose a domain |
 | `DOMAIN_ROUTER_THRESHOLD` | `0.95` | You have measured another probability from which this choice can be trusted; below it, the question is `OOD` |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 

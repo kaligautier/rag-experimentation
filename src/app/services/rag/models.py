@@ -42,13 +42,16 @@ class MediaType(str, Enum):
     VIDEO = "video"
 
 
-# "Out of domain": a question that the model is not sure enough to place in a domain.
+# What a question can get instead of a domain; no domain can have these names.
+# "Out of domain": the model is not sure enough of its answer.
 OUT_OF_DOMAIN = "OOD"
+# The model is sure that no domain covers the subject.
+NOT_COVERED = "hors-sujet"
 
 
-def _refuse_out_of_domain(name: str) -> str:
-    if name == OUT_OF_DOMAIN.lower():
-        raise ValueError(f"{OUT_OF_DOMAIN} means out of domain: choose another name")
+def _refuse_reserved_name(name: str) -> str:
+    if name in (OUT_OF_DOMAIN.lower(), NOT_COVERED):
+        raise ValueError(f"{name} is reserved: choose another name")
     return name
 
 
@@ -61,7 +64,7 @@ Domain = Annotated[
         max_length=50,
         pattern=r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$",
     ),
-    AfterValidator(_refuse_out_of_domain),
+    AfterValidator(_refuse_reserved_name),
 ]
 
 
