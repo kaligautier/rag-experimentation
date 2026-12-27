@@ -2,11 +2,12 @@ import asyncio
 import json
 from datetime import datetime
 from hashlib import sha256
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
+from google.adk.tools import ToolContext
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -103,6 +104,12 @@ async def rag_client(rag_runtime):
         base_url="http://rag.test",
     ) as client:
         yield client
+
+
+@pytest.fixture
+def mock_session():
+    """What a tool sees of an ADK session opened with this state."""
+    return lambda **state: MagicMock(spec=ToolContext, state=state)
 
 
 async def upload_and_search(client):
@@ -261,6 +268,54 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")
     assert [hit["document"] for hit in agent["results"]] == ["My text"]
+
+
+async def should_keep_two_domains_apart_over_http_and_in_the_agent(
+    rag_client, mock_session
+):
+    async def upload(name, domain=None):
+        response = await rag_client.post(
+            "/rag/index",
+            data={"title": name} | ({"domain": domain} if domain is not None else {}),
+            files={"file": (f"{name}.md", f"# {name}\nText.", "text/markdown")},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def search(**filters):
+        response = await rag_client.post(
+            "/rag/search", json={"query": "text", **filters}
+        )
+        return sorted(hit["document_title"] for hit in response.json()["results"])
+
+    # A form that leaves the field empty names no domain.
+    unnamed = await upload("trail", "")
+    await upload("prompting", "Python-IA")
+
+    assert unnamed["domain"] is None
+    assert await search() == ["prompting", "trail"]
+    assert await search(domain="python-ia") == ["prompting"]
+    assert await search(domain="gr20") == []
+
+    moved = await upload("trail", "gr20")
+    kept = await upload("trail")
+
+    assert (moved["domain"], kept["domain"]) == ("gr20", "gr20")
+    assert (moved["created"], moved["embedding_time_ms"]) == (False, 0)
+    assert moved["document_id"] == unnamed["document_id"]
+    assert await search(domain="gr20") == ["trail"]
+    corrected = await rag_client.put(
+        f"/rag/documents/{unnamed['document_id']}",
+        files={"file": ("trail.md", b"# Trail\nCorrected text.", "text/markdown")},
+    )
+    assert corrected.json()["domain"] == "gr20"
+    listing = (await rag_client.get("/rag/documents?domain=GR20")).json()
+    assert (listing["total"], listing["documents"][0]["domain"]) == (1, "gr20")
+
+    session = mock_session(domain="gr20")
+    found = await search_tool("text", tool_context=session)
+    assert [hit["document"] for hit in found["results"]] == ["trail"]
+    assert (await list_tool(session))["documents"] == ["trail"]
 
 
 async def should_list_the_newest_titles_with_the_tool_and_release_its_session(
@@ -434,6 +489,8 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 127}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
         ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
+        ("POST", "/rag/search", {"query": "returns", "domain": "python ia"}),
+        ("GET", "/rag/documents?domain=python_ia", None),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
     ],

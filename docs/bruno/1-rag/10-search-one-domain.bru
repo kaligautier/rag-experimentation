@@ -1,0 +1,30 @@
+meta {
+  name: 10 Search one domain
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "What equipment should I bring?",
+    "top_k": 5,
+    "domain": "gr20"
+  }
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("every result belongs to the domain", function () {
+    const results = res.getBody().results;
+    expect(results.length).to.be.above(0);
+    expect(results.every((r) => r.domain === "gr20")).to.equal(true);
+  });
+}

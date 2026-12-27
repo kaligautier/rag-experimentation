@@ -50,9 +50,12 @@ class RagRepositoryPort(ABC):
 
     @abstractmethod
     async def list_documents(
-        self, limit: int = 100, offset: int = 0
+        self, limit: int = 100, offset: int = 0, domain: str | None = None
     ) -> tuple[list[Document], int]:
-        """List documents with pagination, without their chunks."""
+        """List documents with pagination, without their chunks.
+
+        A domain keeps its own documents only, in the list and in the total.
+        """
 
     @abstractmethod
     async def update_document(self, document: Document) -> Document:
@@ -61,6 +64,10 @@ class RagRepositoryPort(ABC):
         Raises:
             DuplicateDocumentError: Another document holds the new content.
         """
+
+    @abstractmethod
+    async def move_document(self, document_id: UUID, domain: str) -> Document:
+        """Change the domain of a document, and nothing else."""
 
     @abstractmethod
     async def delete_document(self, document_id: UUID) -> None:

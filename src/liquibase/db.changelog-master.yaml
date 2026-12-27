@@ -24,3 +24,6 @@ databaseChangeLog:
   - include:
       file: changelog/007-record-chunking-settings.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changelog/008-add-document-domain.yaml
+      relativeToChangelogFile: true

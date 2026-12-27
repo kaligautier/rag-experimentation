@@ -43,7 +43,17 @@ async def should_return_the_titles_and_the_number_of_documents(uow, mock_tool_co
         "total": 340,
         "documents": ["Prompting avancé", "GR20 Randonnée"],
     }
-    uow.rag.list_documents.assert_awaited_once_with(100)
+    uow.rag.list_documents.assert_awaited_once_with(100, domain=None)
+
+
+async def should_list_the_domain_of_the_session_only(uow, mock_tool_context):
+    mock_tool_context.state["domain"] = "gr20"
+    uow.rag.list_documents.return_value = ([document("GR20 Randonnée")], 1)
+
+    tool = FunctionTool(list_documents)
+    await tool.run_async(args={}, tool_context=mock_tool_context)
+
+    uow.rag.list_documents.assert_awaited_once_with(100, domain="gr20")
 
 
 async def should_say_that_nothing_is_indexed(uow):

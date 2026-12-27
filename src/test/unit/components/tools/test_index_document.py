@@ -51,6 +51,22 @@ async def should_say_that_a_known_content_changed_nothing(uow, mock_tool_context
     assert result["message"].endswith("already indexed; nothing changed")
 
 
+async def should_index_in_the_domain_of_the_session(uow, mock_tool_context):
+    mock_tool_context.state["domain"] = "gr20"
+    args = {"title": "guide.md", "content": "# Guide\nText."}
+    tool = FunctionTool(index_document)
+
+    await tool.run_async(args=args, tool_context=mock_tool_context)
+
+    document = uow.rag.create_document.call_args.args[0]
+    assert document.domain == "gr20"
+
+    uow.rag.get_document_by_hash.return_value = document
+    result = await tool.run_async(args=args, tool_context=mock_tool_context)
+
+    assert result["message"].endswith("already indexed; it is in 'gr20'")
+
+
 async def should_index_json_markdown_and_enforce_utf8_byte_limit(
     uow, monkeypatch, tmp_path, mock_tool_context
 ):

@@ -32,6 +32,7 @@ class RagDocumentEntity(Base):
     content_hash: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, index=True
     )
+    domain: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     leaf_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -5,6 +5,7 @@ import logging
 from google.adk.tools import ToolContext
 
 from app.components.tools.custom._errors import tool_error_result
+from app.components.tools.custom._session import session_domain
 from app.dependencies import open_indexation_service
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ async def index_document(
         Result with document ID, chunk count, and status
     """
     try:
+        domain = session_domain(tool_context)
         async with open_indexation_service() as service:
             result = await service.index_document(
                 content=content.encode("utf-8"),
@@ -37,6 +39,7 @@ async def index_document(
                 uri=uri,
                 mime_type=mime_type,
                 filename=title,
+                domain=domain,
             )
     except Exception as e:
         return tool_error_result(e, "Document indexation", logger)
@@ -44,6 +47,8 @@ async def index_document(
         message = f"Indexed {result.chunk_count} chunks from '{title}'"
     elif result.embedding_time_ms:
         message = f"Indexed '{title}' again: {result.chunk_count} chunks"
+    elif domain:
+        message = f"The content of '{title}' was already indexed; it is in '{domain}'"
     else:
         message = f"The content of '{title}' was already indexed; nothing changed"
     return {

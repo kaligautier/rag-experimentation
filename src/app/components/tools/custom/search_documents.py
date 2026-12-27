@@ -6,6 +6,7 @@ from google.adk.tools import ToolContext
 from pydantic import ValidationError
 
 from app.components.tools.custom._errors import tool_error_result
+from app.components.tools.custom._session import session_domain
 from app.dependencies import open_interrogation_service
 from app.models.rag import AgentSearchResponse
 from app.services.rag.models import MediaType, SearchParameters
@@ -37,6 +38,7 @@ async def search_documents(
             # The agent answers from passages: it cannot see an image or hear a voice
             # note, of which a result only holds the title.
             media_type=MediaType.TEXT,
+            domain=session_domain(tool_context),
         )
         async with open_interrogation_service() as service:
             hits = await service.search(parameters)

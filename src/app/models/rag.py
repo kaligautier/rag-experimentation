@@ -36,6 +36,7 @@ class _Success(BaseModel):
 class SearchResult(_View):
     document_id: UUID
     document_title: str
+    domain: str | None
     chunk_id: UUID
     chunk_index: int
     similarity_score: Annotated[float, AfterValidator(lambda score: round(score, 3))]
@@ -121,6 +122,7 @@ class IndexResponse(_Success):
     created: bool
     document_id: UUID
     title: str
+    domain: str | None
     chunk_count: int
     leaf_count: int
     embedding_time_ms: float
@@ -131,6 +133,7 @@ class IndexResponse(_Success):
             created=result.created,
             document_id=result.document.id,
             title=result.document.title,
+            domain=result.document.domain,
             chunk_count=result.chunk_count,
             leaf_count=result.document.leaf_count,
             embedding_time_ms=result.embedding_time_ms,
@@ -141,6 +144,7 @@ class DocumentSummary(_View):
     id: UUID
     title: str
     uri: str
+    domain: str | None
     chunk_count: int
     leaf_count: int
     created_at: Annotated[datetime, AfterValidator(_as_utc)]
