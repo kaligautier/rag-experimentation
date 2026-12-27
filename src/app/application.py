@@ -44,9 +44,7 @@ async def app_error_handler(request: Request, error: AppError) -> JSONResponse:
         error,
         exc_info=error.status_code >= 500,
     )
-    payload = error.to_dict()
-    payload.pop("status_code")
-    return JSONResponse(status_code=error.status_code, content=payload)
+    return JSONResponse(status_code=error.status_code, content=error.to_dict())
 
 
 async def validation_error_handler(

@@ -58,14 +58,16 @@ Templates with frontmatter metadata for agent instructions.
 
 ### 5. Error Hierarchy
 
-Custom exceptions with automatic HTTP status mapping.
+Each error is a class that holds its code, its HTTP status and its message, in
+`utils/error.py`:
 
 ```python
-class AppError(Exception):
-    error_code: ErrorCode
-    status_code: int  # Auto-mapped
-    message: str
-    details: dict
+class DomainNotFoundError(AppError):
+    error_code = ErrorCode.DOMAIN_NOT_FOUND
+    status_code = 404
+    default_message = "This domain does not exist"
+
+raise DomainNotFoundError(details={"domain": name})
 ```
 
 ### 6. Ports, Adapters and One Composition Root

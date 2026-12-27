@@ -660,7 +660,7 @@ async def should_go_on_when_the_service_refuses_only_one_document(error):
         ReindexStatus.FAILED,
         ReindexStatus.REINDEXED,
     ]
-    assert outcomes[0].error_code == error.code.name
+    assert outcomes[0].error_code == error.error_code.name
 
 
 async def should_wait_for_an_overloaded_proxy_before_giving_up_on_reindexing(

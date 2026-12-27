@@ -1,4 +1,4 @@
-"""Error handling with structured exceptions and HTTP status mapping."""
+"""The errors that a client can see, each with its code, HTTP status and message."""
 
 from enum import Enum
 from typing import ClassVar
@@ -39,144 +39,58 @@ class ErrorCode(Enum):
     EMBEDDING_SCHEMA_MISMATCH = 5001
 
 
-HTTP_STATUS_CODES = {
-    ErrorCode.GENERIC_ERROR: 500,
-    ErrorCode.INVALID_INPUT: 400,
-    ErrorCode.CONFIGURATION_ERROR: 500,
-    ErrorCode.INSTRUCTION_ERROR: 500,
-    ErrorCode.UNSUPPORTED_DOCUMENT: 400,
-    ErrorCode.UNSAFE_FILENAME: 400,
-    ErrorCode.DOCUMENT_TOO_LARGE: 413,
-    ErrorCode.EMPTY_DOCUMENT: 400,
-    ErrorCode.DOCUMENT_NOT_FOUND: 404,
-    ErrorCode.DOCUMENT_NOT_INDEXED: 409,
-    ErrorCode.DUPLICATE_DOCUMENT: 409,
-    ErrorCode.DOCUMENT_CHANGED: 409,
-    ErrorCode.SOURCE_MISSING: 409,
-    ErrorCode.SOURCE_ALTERED: 409,
-    ErrorCode.SOURCE_UNREADABLE: 500,
-    ErrorCode.DOMAIN_NOT_FOUND: 404,
-    ErrorCode.DUPLICATE_DOMAIN: 409,
-    ErrorCode.DOMAIN_NOT_EMPTY: 409,
-    ErrorCode.ADMIN_REQUIRED: 403,
-    ErrorCode.EMBEDDING_ERROR: 502,
-    ErrorCode.EMBEDDING_UNAVAILABLE: 503,
-    ErrorCode.EMBEDDING_TIMEOUT: 504,
-    ErrorCode.EMBEDDING_SCHEMA_MISMATCH: 503,
-}
-
-
-ERROR_MESSAGES = {
-    ErrorCode.GENERIC_ERROR: "An unexpected error occurred",
-    ErrorCode.INVALID_INPUT: "Invalid input provided",
-    ErrorCode.CONFIGURATION_ERROR: "Configuration error",
-    ErrorCode.INSTRUCTION_ERROR: "Instruction loading or rendering failed",
-    ErrorCode.UNSUPPORTED_DOCUMENT: (
-        "Only Markdown (.md), images (.png, .jpg) and voice notes (.wav, .mp3) "
-        "are supported"
-    ),
-    ErrorCode.UNSAFE_FILENAME: "Uploaded filename must not contain a path",
-    ErrorCode.DOCUMENT_TOO_LARGE: "Document exceeds a configured size limit",
-    ErrorCode.EMPTY_DOCUMENT: "No text extracted from document",
-    ErrorCode.DOCUMENT_NOT_FOUND: "Document not found",
-    ErrorCode.DOCUMENT_NOT_INDEXED: (
-        "Document exists but is not indexed; retry with force=true"
-    ),
-    ErrorCode.DUPLICATE_DOCUMENT: "Another document already holds this content",
-    ErrorCode.DOCUMENT_CHANGED: (
-        "The document was changed by another request meanwhile; retry"
-    ),
-    ErrorCode.SOURCE_MISSING: (
-        "The original file is missing; upload it again with force=true"
-    ),
-    ErrorCode.SOURCE_ALTERED: (
-        "The stored original is no longer the file that was indexed; upload the right "
-        "file again with force=true"
-    ),
-    ErrorCode.SOURCE_UNREADABLE: (
-        "The original file cannot be read; check its permissions in RAG_STORAGE_PATH"
-    ),
-    ErrorCode.DOMAIN_NOT_FOUND: "This domain does not exist",
-    ErrorCode.DUPLICATE_DOMAIN: "This domain already exists",
-    ErrorCode.DOMAIN_NOT_EMPTY: (
-        "This domain still has documents; delete them or move them first"
-    ),
-    ErrorCode.ADMIN_REQUIRED: (
-        "This route needs the admin token in the X-Admin-Token header"
-    ),
-    ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
-    ErrorCode.EMBEDDING_UNAVAILABLE: "Embedding provider is unavailable; retry later",
-    ErrorCode.EMBEDDING_TIMEOUT: "Embedding provider did not answer in time",
-    ErrorCode.EMBEDDING_SCHEMA_MISMATCH: (
-        "Stored vectors must be migrated before embedding operations can run"
-    ),
-}
-
-
 class AppError(Exception):
-    """
-    Base application error with automatic HTTP status mapping.
+    """An error that the API and the agent's tools can show: raise a subclass of it.
 
-    Attributes:
-        error_code: ErrorCode enum value
-        message: Human-readable error message
-        details: Optional dictionary with error context
-        status_code: HTTP status code (automatically mapped)
+    Each subclass gives the code that a client reads, the HTTP status of the answer, and
+    the message for when the one who raises it gives none.
     """
 
-    def __init__(
-        self,
-        error_code: ErrorCode,
-        message: str | None = None,
-        details: dict | None = None,
-    ):
-        self.error_code = error_code
-        self.status_code = HTTP_STATUS_CODES.get(error_code, 500)
-        self.message = message or ERROR_MESSAGES.get(error_code, "An error occurred")
+    error_code: ClassVar[ErrorCode] = ErrorCode.GENERIC_ERROR
+    status_code: ClassVar[int] = 500
+    default_message: ClassVar[str] = "An unexpected error occurred"
+
+    def __init__(self, message: str | None = None, details: dict | None = None):
+        self.message = message or self.default_message
         self.details = details or {}
-
         super().__init__(self.message)
 
-    def __str__(self):
-        """String representation with error code and details."""
+    def __str__(self) -> str:
+        """The code, the message and the details, for the logs."""
         detail_str = f", details={self.details}" if self.details else ""
         return f"[{self.error_code.name}] {self.message}{detail_str}"
 
-    def to_dict(self):
-        """Convert exception to dictionary for API responses."""
+    def to_dict(self) -> dict:
+        """The body of the API's answer."""
         return {
             "error_code": self.error_code.name,
             "message": self.message,
-            "status_code": self.status_code,
             "details": self.details,
         }
 
 
-class _CodedError(AppError):
-    """An error whose class decides its code: raise it with a message and details."""
-
-    code: ClassVar[ErrorCode]
-
-    def __init__(self, message: str | None = None, details: dict | None = None):
-        super().__init__(self.code, message, details)
-
-
-class InvalidInputError(_CodedError, ValueError):
+class InvalidInputError(AppError, ValueError):
     """Raised when input validation fails."""
 
-    code = ErrorCode.INVALID_INPUT
+    error_code = ErrorCode.INVALID_INPUT
+    status_code = 400
+    default_message = "Invalid input provided"
 
 
-class ConfigurationError(_CodedError):
+class ConfigurationError(AppError):
     """Raised when configuration is invalid or missing."""
 
-    code = ErrorCode.CONFIGURATION_ERROR
+    error_code = ErrorCode.CONFIGURATION_ERROR
+    status_code = 500
+    default_message = "Configuration error"
 
 
-class InstructionError(_CodedError):
+class InstructionError(AppError):
     """Raised when instruction loading or rendering fails."""
 
-    code = ErrorCode.INSTRUCTION_ERROR
+    error_code = ErrorCode.INSTRUCTION_ERROR
+    status_code = 500
+    default_message = "Instruction loading or rendering failed"
 
 
 # --- RAG errors ---
@@ -185,118 +99,166 @@ class InstructionError(_CodedError):
 # typed hierarchy (and tests using ``pytest.raises(ValueError)``) keep working.
 
 
-class UnsupportedDocumentError(_CodedError, ValueError):
+class UnsupportedDocumentError(AppError, ValueError):
     """Raised when the MIME type or file extension is not Markdown."""
 
-    code = ErrorCode.UNSUPPORTED_DOCUMENT
+    error_code = ErrorCode.UNSUPPORTED_DOCUMENT
+    status_code = 400
+    default_message = (
+        "Only Markdown (.md), images (.png, .jpg) and voice notes (.wav, .mp3) "
+        "are supported"
+    )
 
 
-class UnsafeStoragePathError(_CodedError, ValueError):
+class UnsafeStoragePathError(AppError, ValueError):
     """A client-provided name or key would escape the configured storage root."""
 
-    code = ErrorCode.UNSAFE_FILENAME
+    error_code = ErrorCode.UNSAFE_FILENAME
+    status_code = 400
+    default_message = "Uploaded filename must not contain a path"
 
 
-class DocumentLimitError(_CodedError, ValueError):
+class DocumentLimitError(AppError, ValueError):
     """The document exceeds a configured resource limit (bytes or chunks)."""
 
-    code = ErrorCode.DOCUMENT_TOO_LARGE
+    error_code = ErrorCode.DOCUMENT_TOO_LARGE
+    status_code = 413
+    default_message = "Document exceeds a configured size limit"
 
 
-class EmptyDocumentError(_CodedError, ValueError):
+class EmptyDocumentError(AppError, ValueError):
     """The document produced no indexable text."""
 
-    code = ErrorCode.EMPTY_DOCUMENT
+    error_code = ErrorCode.EMPTY_DOCUMENT
+    status_code = 400
+    default_message = "No text extracted from document"
 
 
-class DocumentNotFoundError(_CodedError, ValueError):
+class DocumentNotFoundError(AppError, ValueError):
     """Raised when a document ID does not exist."""
 
-    code = ErrorCode.DOCUMENT_NOT_FOUND
+    error_code = ErrorCode.DOCUMENT_NOT_FOUND
+    status_code = 404
+    default_message = "Document not found"
 
 
-class EmbeddingError(_CodedError, ValueError):
+class EmbeddingError(AppError, ValueError):
     """The embedding provider returned an unusable response."""
 
-    code = ErrorCode.EMBEDDING_ERROR
+    error_code = ErrorCode.EMBEDDING_ERROR
+    status_code = 502
+    default_message = "Embedding provider returned an invalid response"
 
 
-class EmbeddingUnavailableError(_CodedError):
+class EmbeddingUnavailableError(AppError):
     """The embedding provider cannot be reached or is overloaded; a retry may work."""
 
-    code = ErrorCode.EMBEDDING_UNAVAILABLE
+    error_code = ErrorCode.EMBEDDING_UNAVAILABLE
+    status_code = 503
+    default_message = "Embedding provider is unavailable; retry later"
 
 
-class EmbeddingTimeoutError(_CodedError):
+class EmbeddingTimeoutError(AppError):
     """The embedding provider did not answer within the request timeout."""
 
-    code = ErrorCode.EMBEDDING_TIMEOUT
+    error_code = ErrorCode.EMBEDDING_TIMEOUT
+    status_code = 504
+    default_message = "Embedding provider did not answer in time"
 
 
-class EmbeddingSchemaMismatchError(_CodedError, RuntimeError):
+class EmbeddingSchemaMismatchError(AppError, RuntimeError):
     """Stored vectors must be migrated before embedding operations can run."""
 
-    code = ErrorCode.EMBEDDING_SCHEMA_MISMATCH
+    error_code = ErrorCode.EMBEDDING_SCHEMA_MISMATCH
+    status_code = 503
+    default_message = (
+        "Stored vectors must be migrated before embedding operations can run"
+    )
 
 
-class DocumentNotIndexedError(_CodedError):
+class DocumentNotIndexedError(AppError):
     """An existing document needs forced reindexing before it can be reused."""
 
-    code = ErrorCode.DOCUMENT_NOT_INDEXED
+    error_code = ErrorCode.DOCUMENT_NOT_INDEXED
+    status_code = 409
+    default_message = "Document exists but is not indexed; retry with force=true"
 
 
-class DuplicateDocumentError(_CodedError):
+class DuplicateDocumentError(AppError):
     """The new content of a document is already the content of another one."""
 
-    code = ErrorCode.DUPLICATE_DOCUMENT
+    error_code = ErrorCode.DUPLICATE_DOCUMENT
+    status_code = 409
+    default_message = "Another document already holds this content"
 
 
-class DocumentChangedError(_CodedError):
+class DocumentChangedError(AppError):
     """Another request replaced the document while this one was embedding."""
 
-    code = ErrorCode.DOCUMENT_CHANGED
+    error_code = ErrorCode.DOCUMENT_CHANGED
+    status_code = 409
+    default_message = "The document was changed by another request meanwhile; retry"
 
 
-class SourceMissingError(_CodedError):
+class SourceMissingError(AppError):
     """The original of a document is not in the storage, or was never recorded."""
 
-    code = ErrorCode.SOURCE_MISSING
+    error_code = ErrorCode.SOURCE_MISSING
+    status_code = 409
+    default_message = "The original file is missing; upload it again with force=true"
 
 
-class SourceAlteredError(_CodedError):
+class SourceAlteredError(AppError):
     """The stored original does not have the hash of the indexed content."""
 
-    code = ErrorCode.SOURCE_ALTERED
+    error_code = ErrorCode.SOURCE_ALTERED
+    status_code = 409
+    default_message = (
+        "The stored original is no longer the file that was indexed; upload the right "
+        "file again with force=true"
+    )
 
 
-class SourceUnreadableError(_CodedError):
+class SourceUnreadableError(AppError):
     """The original of a document is stored, but reading it fails."""
 
-    code = ErrorCode.SOURCE_UNREADABLE
+    error_code = ErrorCode.SOURCE_UNREADABLE
+    status_code = 500
+    default_message = (
+        "The original file cannot be read; check its permissions in RAG_STORAGE_PATH"
+    )
 
 
-class DomainNotFoundError(_CodedError):
+class DomainNotFoundError(AppError):
     """A request names a domain that nobody created."""
 
-    code = ErrorCode.DOMAIN_NOT_FOUND
+    error_code = ErrorCode.DOMAIN_NOT_FOUND
+    status_code = 404
+    default_message = "This domain does not exist"
 
 
-class DuplicateDomainError(_CodedError):
+class DuplicateDomainError(AppError):
     """The domain to create exists already."""
 
-    code = ErrorCode.DUPLICATE_DOMAIN
+    error_code = ErrorCode.DUPLICATE_DOMAIN
+    status_code = 409
+    default_message = "This domain already exists"
 
 
-class DomainNotEmptyError(_CodedError):
+class DomainNotEmptyError(AppError):
     """The domain to delete still has documents."""
 
-    code = ErrorCode.DOMAIN_NOT_EMPTY
+    error_code = ErrorCode.DOMAIN_NOT_EMPTY
+    status_code = 409
+    default_message = "This domain still has documents; delete them or move them first"
 
 
 # --- Access errors ---
 
 
-class AdminRequiredError(_CodedError):
+class AdminRequiredError(AppError):
     """The request does not carry the admin token, or none is configured."""
 
-    code = ErrorCode.ADMIN_REQUIRED
+    error_code = ErrorCode.ADMIN_REQUIRED
+    status_code = 403
+    default_message = "This route needs the admin token in the X-Admin-Token header"

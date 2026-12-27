@@ -114,8 +114,8 @@ src/test/{unit,integration}/
 ## Errors
 
 - Raise a typed `AppError` subclass from `utils/error.py`, with structured `details`, for
-  anything a client can see. A new one is a `_CodedError` subclass with its `ErrorCode`,
-  HTTP status and message.
+  anything a client can see. A new one is a subclass with its own `error_code`,
+  `status_code` and `default_message`.
 - Routes have no `try/except`: the handlers of `application.py` render
   `{error_code, message, details}`, and a generic 500 for anything unexpected.
 - Tools return `tool_error_result(...)` (`components/tools/custom/_errors.py`) instead of
