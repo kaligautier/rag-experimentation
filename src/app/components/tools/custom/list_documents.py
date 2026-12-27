@@ -8,6 +8,7 @@ from app.components.tools.custom._errors import tool_error_result
 from app.components.tools.custom._session import session_domain
 from app.dependencies import open_rag_repository
 from app.models.rag import AgentDocumentList
+from app.utils.tool_message import ToolAction
 
 logger = logging.getLogger(__name__)
 
@@ -29,4 +30,4 @@ async def list_documents(tool_context: ToolContext | None = None) -> dict:
             )
         return AgentDocumentList.of(documents, total).model_dump(mode="json")
     except Exception as e:
-        return tool_error_result(e, "Document listing", logger)
+        return tool_error_result(e, ToolAction.LIST_DOCUMENTS, logger)

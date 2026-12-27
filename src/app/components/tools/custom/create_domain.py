@@ -7,6 +7,7 @@ from google.adk.tools import ToolContext
 from app.components.tools.custom._errors import tool_error_result
 from app.components.tools.custom._session import domain_name, session_domain
 from app.dependencies import open_domain_service
+from app.utils.tool_message import ToolAction, ToolMessage
 
 logger = logging.getLogger(__name__)
 
@@ -27,18 +28,15 @@ async def create_domain(name: str, tool_context: ToolContext | None = None) -> d
         async with open_domain_service() as service:
             domain = await service.create_domain(name)
     except Exception as e:
-        return tool_error_result(e, "Domain creation", logger)
-    # Without this, a model could say that the next document goes into the new domain.
+        return tool_error_result(e, ToolAction.CREATE_DOMAIN, logger)
     if current == domain.name:
-        place = "The documents indexed in this conversation go into it"
+        message = ToolMessage.DOMAIN_CREATED_AND_USED
+    elif current:
+        message = ToolMessage.DOMAIN_CREATED_BESIDE_CURRENT
     else:
-        used = f"the domain '{current}'" if current else "no domain"
-        place = (
-            f"This conversation still uses {used}: its documents do not go into the "
-            "new one until the user changes the domain in the session's state"
-        )
+        message = ToolMessage.DOMAIN_CREATED
     return {
         "status": "success",
         "name": domain.name,
-        "message": f"Created the empty domain '{domain.name}'. {place}",
+        "message": message.format(domain=domain.name, current=current),
     }

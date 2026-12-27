@@ -5,6 +5,7 @@ import logging
 from app.components.tools.custom._errors import tool_error_result
 from app.dependencies import open_rag_repository
 from app.models.rag import AgentDomain, AgentDomainList
+from app.utils.tool_message import ToolAction
 
 logger = logging.getLogger(__name__)
 
@@ -24,4 +25,4 @@ async def list_domains() -> dict:
             domains=[AgentDomain.model_validate(domain) for domain in domains]
         ).model_dump(mode="json")
     except Exception as e:
-        return tool_error_result(e, "Domain listing", logger)
+        return tool_error_result(e, ToolAction.LIST_DOMAINS, logger)
