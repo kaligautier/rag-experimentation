@@ -166,7 +166,7 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
 
 - The model chooses among the domains that hold documents. With fewer than two, it is not
   asked.
-- Below `DOMAIN_ROUTER_THRESHOLD` (`0.8`), the domain of the question is `OOD`, for "out of
+- Below `DOMAIN_ROUTER_THRESHOLD` (`0.95`), the domain of the question is `OOD`, for "out of
   domain", and the search covers every document. No domain can be called `ood`.
 - When the model fails or takes more than 5 seconds, the search also covers every document,
   and the state holds the error instead of `OOD`.
@@ -181,12 +181,14 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
 - The evaluation suites run the agent without this choice.
 
 **Known limits.** On 48 short questions in French about hiking or Python, with keywords,
-Julia-1 found the domain of 41. At 0.8 or more, it was right 35 times out of 38: the 10
-others are `OOD`, but a wrong and sure choice hides the right passages from the first
-search. `OOD` means that the model hesitates, not that the question is off topic: 5 of 6
-questions about neither subject, such as a greeting, still went to `python-ia` at 0.8 or
-more. Measure again after adding a domain. In an earlier test of 16 questions, 3 of them
-about neither, Gemma 4 made no mistake, in about 1.1 seconds instead of 0.03.
+Julia-1 found the domain of 41. It can be sure and wrong, which hides the right passages
+from the first search: at 0.8 or more, 3 choices out of 38 were wrong, and a later question
+got the wrong domain at 0.93. Hence the high threshold, which costs little: with both
+domains loaded, a search of every document put the right one first for 18 questions out of
+18. `OOD` means that the model hesitates, not that the question is off topic: 38 out of 44
+questions about neither subject still got a domain at 0.8. Measure again after adding a
+domain. In an earlier test of 16 questions, 3 of them about neither, Gemma 4 made no
+mistake, in about 1.1 seconds instead of 0.03.
 
 ## Embeddings
 
