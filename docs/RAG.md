@@ -7,7 +7,8 @@ the commands; this page explains what they do.
 
 1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
    file and stores it under `RAG_STORAGE_PATH`
-   (`~/.local/share/rag-experimentation/storage`).
+   (`~/.local/share/rag-experimentation/storage`). Windows line ends are read as the
+   others.
 2. The file is split by headings; a `#` line inside a code block is not one. A section
    longer than `RAG_CHUNK_SIZE` tokens (300) is cut into smaller chunks, linked to their
    parent section.

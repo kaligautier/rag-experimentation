@@ -16,7 +16,11 @@ class MarkdownExtractor(TextExtractorPort):
     supported_mimes = ("text/markdown", "text/x-markdown", "text/plain")
 
     async def extract(self, content: bytes) -> str:
-        """Decode UTF-8 Markdown, dropping a leading byte-order mark."""
+        r"""Decode UTF-8 Markdown without its byte-order mark, one ``\n`` per line end.
+
+        Windows ends its lines with ``\r\n``: a blank line would hold a character, and
+        the chunker would recognise neither the paragraphs nor the tables.
+        """
         try:
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError as e:
@@ -30,6 +34,7 @@ class MarkdownExtractor(TextExtractorPort):
                 "Markdown document must not contain null characters; save it as UTF-8",
                 details={"offset": text.index("\0")},
             )
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         logger.info("Extracted markdown: %s chars", len(text))
         return text
 
