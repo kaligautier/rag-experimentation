@@ -2,10 +2,16 @@
 
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.config.settings import RagSettings, settings
 
@@ -33,6 +39,18 @@ class MediaType(str, Enum):
     IMAGE = "image"
     AUDIO = "audio"
     VIDEO = "video"
+
+
+# The subject of a document. In lowercase, so that "GR20" and "gr20" are one domain.
+Domain = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=50,
+        pattern=r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$",
+    ),
+]
 
 
 class ChunkHierarchy(BaseModel):
@@ -103,6 +121,9 @@ class Document(BaseModel):
     uri: str = Field(description="Original document URI/path")
     mime_type: str = Field(description="MIME type (application/pdf, etc.)")
     content_hash: str = Field(description="SHA256 hash of original content")
+    domain: Domain | None = Field(
+        default=None, description="Subject of the document, such as gr20 or python-ia"
+    )
     status: DocumentStatus = Field(default=DocumentStatus.PENDING)
     chunk_count: int = Field(default=0, description="Number of chunks created")
     leaf_count: int = Field(default=0, description="Number of searchable chunks")
@@ -134,6 +155,7 @@ class SearchHit(BaseModel):
     media_type: MediaType = MediaType.TEXT
     similarity_score: float = Field(description="Cosine similarity score [-1, 1]")
     document_title: str = Field(description="Document title for context")
+    domain: str | None = None
     chunk_index: int = Field(description="Chunk sequence position")
     metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
     hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
@@ -161,6 +183,10 @@ class SearchParameters(BaseModel):
     media_type: MediaType | None = Field(
         default=None,
         description="Optional media type filter",
+    )
+    domain: Domain | None = Field(
+        default=None,
+        description="Search the documents of this domain only; all of them by default",
     )
     hierarchical: bool = Field(
         default=True,

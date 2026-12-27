@@ -80,6 +80,8 @@ src/test/{unit,integration}/
   one, together with `adapters/persistence/entities.py` and `services/rag/models.py`.
 - **No JSON columns:** a new piece of metadata is a typed column. `parent_id` links a chunk
   to its section; `hierarchy.child_ids` is read from it and never stored.
+- **Domain:** a column of the document, never of its chunks. The agent's tools read it from
+  the session's state (`session_domain`); it is not an argument the model can choose.
 - **Transaction:** one `RagUnitOfWork` per request or tool call. `IndexationService` alone
   commits, inside `changing_source`, which restores the source file when the commit fails.
 - **No database connection during an embedding call:** the services end their read-only

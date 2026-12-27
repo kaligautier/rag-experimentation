@@ -33,7 +33,7 @@ from app.services.rag.document_source import is_markdown, validate_filename
 from app.services.rag.indexation_service import IndexationService
 from app.services.rag.interrogation_service import InterrogationService
 from app.services.rag.media import get_media_format
-from app.services.rag.models import SearchParameters
+from app.services.rag.models import Domain, SearchParameters
 from app.utils.error import UnsupportedDocumentError
 
 router = APIRouter(prefix="/rag", tags=["rag"])
@@ -70,11 +70,12 @@ async def index_document(
     file: Annotated[UploadFile, File()],
     title: Annotated[str, Form(max_length=500)],
     force: Annotated[bool, Form()] = False,
+    domain: Annotated[Domain | None, Form()] = None,
 ) -> IndexResponse:
     """Index a Markdown document, an image or a voice note into the RAG system."""
     upload = await _read_upload(file)
     result = await service.index_document(
-        **upload, title=title or upload["filename"], force=force
+        **upload, title=title or upload["filename"], force=force, domain=domain
     )
     return IndexResponse.of(result)
 
@@ -128,9 +129,10 @@ async def list_documents(
     repository: Repository,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
+    domain: Annotated[Domain | None, Query()] = None,
 ) -> DocumentListResponse:
     """List indexed documents."""
-    documents, total = await repository.list_documents(limit, offset)
+    documents, total = await repository.list_documents(limit, offset, domain)
     return DocumentListResponse(
         total=total,
         limit=limit,

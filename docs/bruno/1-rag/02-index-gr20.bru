@@ -13,6 +13,7 @@ post {
 body:multipart-form {
   file: @file(../fixtures/gr20.md) @contentType(text/markdown)
   title: GR20 Randonnée
+  domain: gr20
   force: true
 }
 
@@ -26,5 +27,8 @@ tests {
   });
   test("the document has chunks", function () {
     expect(res.getBody().chunk_count).to.be.above(0);
+  });
+  test("the document is in its domain", function () {
+    expect(res.getBody().domain).to.equal("gr20");
   });
 }

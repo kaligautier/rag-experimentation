@@ -88,6 +88,46 @@ When you ask it which documents are indexed, the agent calls `list_documents` in
 gets the number of documents and the titles of the 100 newest, images and voice notes
 included. `GET /rag/documents` gives their other details, and the older ones.
 
+## Domains
+
+Documents on several subjects can share the database without mixing in the answers. Name
+the domain of each one when you upload it, then search one domain at a time:
+
+```bash
+API=http://127.0.0.1:8000
+curl -F 'file=@docs/fixtures/gr20.md;type=text/markdown' -F 'title=GR20 Randonnée' \
+  -F 'domain=gr20' "$API/rag/index"
+curl -H 'Content-Type: application/json' "$API/rag/search" \
+  -d '{"query":"point culminant","domain":"gr20"}'
+```
+
+- A domain is a name of up to 50 letters, digits and hyphens, such as `python-ia`. It is
+  stored in lowercase, and exists as soon as a document names it.
+- The filter applies before the ranking: `top_k` passages come from the domain, however
+  close the others are.
+- Without `domain`, a search covers every document. One that names no domain is found only
+  this way.
+- A file belongs to one domain. Uploading it again with another `domain` moves it, without
+  a new embedding unless its index is stale. Without `domain`, an upload, a `PUT` or a
+  reindexing leaves it where it is.
+- A domain that no document names gives an empty result, not an error: check the spelling
+  with `GET /rag/documents`.
+
+For the agent, the domain belongs to the conversation. Whoever opens the session sets it in
+its state:
+
+```bash
+curl -H 'Content-Type: application/json' "$API/apps/root/users/me/sessions" \
+  -d '{"session_id":"hiking","state":{"domain":"gr20"}}'
+```
+
+In `/dev-ui`, press `+` beside the message, choose "Update state", type
+`{"domain":"gr20"}` and save. An empty domain, `""`, removes the limit.
+
+The agent then searches and lists this domain only, and adds documents to it. Without a
+domain, it uses all of them. The model is not told and cannot choose: a small one could
+pick the wrong domain, and then say that the documents do not hold the answer.
+
 ## Embeddings
 
 EmbeddingGemma expects a prefix before each text, which the application adds:
@@ -112,6 +152,7 @@ vectors are the same.
   folder named after the ID of its document: remove them yourself.
 - All chunks share one table. `rag_chunks.media_type` says what a vector represents:
   `text`, `image`, `audio`, or `video`, which nothing indexes yet.
+- `rag_documents.domain` is the subject of a document. Its chunks do not repeat it.
 - Every value has its own typed column. A chunk keeps the titles above it
   (`header_path`), its own title and level, and `parent_id`, the section it belongs to.
 - Each document records the model that embedded it. A search is refused while a
@@ -139,7 +180,7 @@ answer comes before all this: without the right `ADK_API_TOKEN`, ADK sends a 401
 | 409 | `DOCUMENT_CHANGED` | Another request changed the document meanwhile: send yours again if it still applies |
 | 409 | `SOURCE_MISSING`, `SOURCE_ALTERED` | The stored original is absent, or is not the file that was indexed: upload the right file again with `force=true` |
 | 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000). If the message names the stored original, raise the limit again, or move an altered file out of the storage before the upload with `force=true` |
-| 422 | `INVALID_INPUT` | A field is missing or wrong: see `details.errors` |
+| 422 | `INVALID_INPUT` | A field is missing or wrong, such as a `domain` with a space: see `details.errors` |
 | 500 | `SOURCE_UNREADABLE` | The stored original exists but cannot be read: check its permissions |
 | 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
 | 502 | `EMBEDDING_ERROR` | The proxy failed, or its answer is not one valid vector per text |

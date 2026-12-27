@@ -182,6 +182,58 @@ async def should_reuse_an_indexed_document_without_reembedding():
     indexing.embeddings.embed_documents.assert_not_awaited()
 
 
+async def should_record_the_domain_of_a_new_document():
+    indexing = Indexing()
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD, domain="gr20")
+
+    assert result.document.domain == "gr20"
+    [document] = indexing.uow.rag.create_document.await_args.args
+    assert document.domain == "gr20"
+
+
+async def should_move_a_known_document_without_embedding_it_again():
+    indexing = Indexing()
+    document = stored_document(**indexing.up_to_date())
+    moved = document.model_copy(update={"domain": "gr20"})
+    indexing.uow.rag.get_document_by_hash.return_value = document
+    indexing.uow.rag.move_document.return_value = moved
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD, domain="gr20")
+
+    assert (result.document, result.created, result.chunk_count) == (moved, False, 26)
+    indexing.uow.rag.move_document.assert_awaited_once_with(document.id, "gr20")
+    indexing.uow.commit.assert_awaited_once()
+    indexing.embeddings.embed_documents.assert_not_awaited()
+    indexing.storage.put.assert_not_awaited()
+
+
+@pytest.mark.parametrize("domain", ["gr20", None])
+async def should_leave_a_document_in_its_domain(domain):
+    indexing = Indexing()
+    document = stored_document(domain="gr20", **indexing.up_to_date())
+    indexing.uow.rag.get_document_by_hash.return_value = document
+
+    result = await indexing.service.index_document(CONTENT, **UPLOAD, domain=domain)
+
+    assert result.document == document
+    indexing.uow.rag.move_document.assert_not_awaited()
+    indexing.uow.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("domain", "expected"), [(None, "gr20"), ("hiking", "hiking")])
+async def should_keep_the_domain_of_a_rebuilt_document_unless_another_is_named(
+    domain, expected
+):
+    indexing = Indexing()
+    indexing.store(with_source(stored_document(domain="gr20")))
+
+    await indexing.service.index_document(CONTENT, **UPLOAD, force=True, domain=domain)
+
+    [updated] = indexing.uow.rag.update_document.await_args.args
+    assert updated.domain == expected
+
+
 async def should_refuse_to_reuse_a_document_that_is_not_indexed():
     indexing = Indexing()
     document = stored_document(status=DocumentStatus.FAILED)
@@ -302,6 +354,19 @@ async def should_reuse_the_document_that_another_upload_stored_meanwhile():
     indexing.uow.rag.add_chunks.assert_not_awaited()
     indexing.uow.commit.assert_not_awaited()
     indexing.storage.put.assert_not_awaited()
+
+
+async def should_move_the_document_that_another_upload_stored_meanwhile():
+    indexing = Indexing()
+    stored = stored_document(domain="other", **indexing.up_to_date())
+    indexing.uow.rag.get_document_by_hash.side_effect = [None, stored]
+    indexing.uow.rag.create_document.return_value = False
+    indexing.uow.rag.move_document.return_value = stored
+
+    await indexing.service.index_document(CONTENT, **UPLOAD, domain="gr20")
+
+    indexing.uow.rag.move_document.assert_awaited_once_with(stored.id, "gr20")
+    indexing.uow.commit.assert_awaited_once()
 
 
 async def should_ask_for_a_new_upload_when_the_other_document_is_gone():
@@ -464,6 +529,22 @@ async def should_rewrite_the_chunk_of_a_renamed_image():
 
     _, [chunk] = indexing.uow.rag.replace_chunks.await_args.args
     assert chunk.content == "Renamed"
+
+
+async def should_not_undo_a_move_with_a_rebuild():
+    indexing = Indexing()
+    document = with_source(stored_document())
+    indexing.store(document)
+    indexing.uow.rag.get_document_header.side_effect = [
+        document,
+        document.model_copy(update={"domain": "gr20"}),
+    ]
+
+    result = await indexing.service.reindex_document(document.id)
+
+    assert result.document.domain == "gr20"
+    [updated] = indexing.uow.rag.update_document.await_args.args
+    assert updated.domain == "gr20"
 
 
 async def should_not_undo_a_renaming_with_a_rebuild():

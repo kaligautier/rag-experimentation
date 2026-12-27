@@ -55,6 +55,7 @@ class RagRepository(RagRepositoryPort):
             uri=document.uri,
             mime_type=document.mime_type,
             content_hash=document.content_hash,
+            domain=document.domain,
             status=document.status.value,
             chunk_count=document.chunk_count,
             leaf_count=document.leaf_count,
@@ -106,17 +107,20 @@ class RagRepository(RagRepositoryPort):
         return list(ids)
 
     async def list_documents(
-        self, limit: int = 100, offset: int = 0
+        self, limit: int = 100, offset: int = 0, domain: str | None = None
     ) -> tuple[list[Document], int]:
         """List documents with pagination, without their chunks."""
+        selected = [] if domain is None else [RagDocumentEntity.domain == domain]
+
         # Count total
-        count_stmt = select(func.count(RagDocumentEntity.id))
+        count_stmt = select(func.count(RagDocumentEntity.id)).where(*selected)
         count_result = await self.session.execute(count_stmt)
         total = count_result.scalar() or 0
 
         # Fetch paginated; the id tie-breaker keeps pages stable.
         stmt = (
             select(RagDocumentEntity)
+            .where(*selected)
             .order_by(desc(RagDocumentEntity.created_at), RagDocumentEntity.id)
             .limit(limit)
             .offset(offset)
@@ -144,6 +148,7 @@ class RagRepository(RagRepositoryPort):
         entity.uri = document.uri
         entity.mime_type = document.mime_type
         entity.content_hash = document.content_hash
+        entity.domain = document.domain
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
         entity.leaf_count = document.leaf_count
@@ -162,6 +167,14 @@ class RagRepository(RagRepositoryPort):
             raise DuplicateDocumentError() from error
         logger.info("Updated document: %s", document.id)
         return document.model_copy(update={"updated_at": entity.updated_at})
+
+    async def move_document(self, document_id: UUID, domain: str) -> Document:
+        """Change the domain of a document, and nothing else."""
+        entity = await self._load_document(document_id, lock=True)
+        entity.domain = domain
+        await self.session.flush()
+        logger.info("Moved document %s to the domain %s", document_id, domain)
+        return self._entity_to_model(entity)
 
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document; the foreign key cascade deletes its chunks."""
@@ -256,6 +269,8 @@ class RagRepository(RagRepositoryPort):
             statement = statement.where(
                 RagChunkEntity.media_type == parameters.media_type.value
             )
+        if parameters.domain is not None:
+            statement = statement.where(RagDocumentEntity.domain == parameters.domain)
         statement = statement.order_by(
             distance, RagChunkEntity.document_id, RagChunkEntity.chunk_index
         ).limit(parameters.top_k)
@@ -264,6 +279,7 @@ class RagRepository(RagRepositoryPort):
             SearchHit(
                 document_id=document.id,
                 document_title=document.title,
+                domain=document.domain,
                 chunk_id=chunk.id,
                 chunk_content=chunk.content,
                 media_type=chunk.media_type,
@@ -359,6 +375,7 @@ class RagRepository(RagRepositoryPort):
             uri=entity.uri,
             mime_type=entity.mime_type,
             content_hash=entity.content_hash,
+            domain=entity.domain,
             status=entity.status,
             chunk_count=entity.chunk_count,
             leaf_count=entity.leaf_count,

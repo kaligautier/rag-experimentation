@@ -30,7 +30,7 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
             # The last column added by the migrations stands for all of them.
             "AND EXISTS (SELECT FROM pg_attribute m "
             "WHERE m.attrelid = to_regclass('rag_documents') "
-            "AND m.attname = 'chunker_version' AND NOT m.attisdropped)"
+            "AND m.attname = 'domain' AND NOT m.attisdropped)"
         )
     )
     if vector_type is None:

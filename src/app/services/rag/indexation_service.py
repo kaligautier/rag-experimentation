@@ -88,6 +88,7 @@ class IndexationService:
         mime_type: str = "application/octet-stream",
         filename: str = "",
         force: bool = False,
+        domain: str | None = None,
     ) -> IndexationResult:
         """Index a document and commit it together with its source file.
 
@@ -105,6 +106,7 @@ class IndexationService:
             mime_type: MIME type
             filename: Original filename
             force: Rebuild chunks and embeddings for an existing content hash
+            domain: Subject of the document; an existing one keeps its own without it
 
         Returns:
             IndexationResult with created flag and chunk count
@@ -118,15 +120,16 @@ class IndexationService:
                 uri=uri or f"file://{filename}",
                 mime_type=mime_type,
                 content_hash=content_hash,
+                domain=domain,
             )
             document.storage_key = source_key(document.id, content_hash, filename)
             return await self._build(document, content, filename)
         if not force:
             _require_indexed(existing)
             if not is_stale(self._config, existing):
-                return _reused(existing)
+                return await self._reuse(existing, domain)
             logger.info("Index settings changed; indexing %s again", existing.id)
-        return await self._rebuild(existing, content, title, filename)
+        return await self._rebuild(existing, content, title, filename, domain)
 
     async def replace_document(
         self,
@@ -140,7 +143,7 @@ class IndexationService:
         """Give a document new content under the same ID, and drop its old source.
 
         Until the commit, the old document, its chunks and its source stay as they are.
-        The title stays when none is given.
+        The title stays when none is given, and the domain always does.
 
         Raises:
             DocumentNotFoundError: No document has this ID.
@@ -234,7 +237,16 @@ class IndexationService:
         async with self._changing_source(key, None):
             await self._uow.commit()
 
-    async def _reuse_concurrent_upload(self, content_hash: str) -> IndexationResult:
+    async def _reuse(self, document: Document, domain: str | None) -> IndexationResult:
+        """Keep the index of a known content; only its domain can change."""
+        if domain is not None and domain != document.domain:
+            document = await self._uow.rag.move_document(document.id, domain)
+            await self._uow.commit()
+        return _reused(document)
+
+    async def _reuse_concurrent_upload(
+        self, content_hash: str, domain: str | None
+    ) -> IndexationResult:
         """Answer with the document that another request stored in the meantime."""
         await self._uow.rollback()
         stored = await self._uow.rag.get_document_by_hash(content_hash)
@@ -244,7 +256,7 @@ class IndexationService:
                 "send it again"
             )
         _require_indexed(stored)
-        return _reused(stored)
+        return await self._reuse(stored, domain)
 
     async def _refresh(
         self, current: Document, content: bytes, title: str, filename: str
@@ -307,7 +319,12 @@ class IndexationService:
         return await self._rebuild(document, content, document.title)
 
     async def _rebuild(
-        self, existing: Document, content: bytes, title: str, filename: str = ""
+        self,
+        existing: Document,
+        content: bytes,
+        title: str,
+        filename: str = "",
+        domain: str | None = None,
     ) -> IndexationResult:
         """Index the same content again.
 
@@ -318,7 +335,13 @@ class IndexationService:
             key = source_key(existing.id, existing.content_hash, filename)
         else:
             key = stored_source_key(existing)
-        document = existing.model_copy(update={"title": title, "storage_key": key})
+        document = existing.model_copy(
+            update={
+                "title": title,
+                "storage_key": key,
+                "domain": domain or existing.domain,
+            }
+        )
         return await self._build(
             document, content, _reindexed_filename(key, filename), previous=existing
         )
@@ -355,13 +378,18 @@ class IndexationService:
 
         if previous is None:
             if not await self._uow.rag.create_document(document):
-                return await self._reuse_concurrent_upload(document.content_hash)
+                return await self._reuse_concurrent_upload(
+                    document.content_hash, document.domain
+                )
             await self._uow.rag.add_chunks(document.id, chunks)
         else:
             locked = await self._lock_unchanged(previous)
             if document.title == previous.title != locked.title:
                 # This request did not choose the title: do not undo a renaming.
                 raise DocumentChangedError(details={"document_id": str(document.id)})
+            if document.domain == previous.domain:
+                # Nor the domain: a move made during the embedding stays.
+                document.domain = locked.domain
             document = await self._uow.rag.update_document(document)
             await self._uow.rag.replace_chunks(document.id, chunks)
         async with self._changing_source(stored_source_key(document), content):

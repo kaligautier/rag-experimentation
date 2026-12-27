@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: 012-add-document-domain
+      author: system
+      changes:
+        # Nothing says which subject the existing documents belong to: they stay NULL,
+        # so only a search without a domain finds them until someone names one.
+        - addColumn:
+            tableName: rag_documents
+            columns:
+              - column:
+                  name: domain
+                  type: VARCHAR(50)
+      dbms: postgresql
+      comment: Name the subject of each document, to search one at a time
