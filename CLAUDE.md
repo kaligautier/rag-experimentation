@@ -110,6 +110,8 @@ src/test/{unit,integration}/
 - **Images and voice notes** are one chunk whose vector comes from the file and whose
   content is the title. The agent's search tool returns texts only.
 - **Logs and errors:** never write a question, an embedded text or a key in them.
+- **Traces:** ADK only traces its own calls. Wrap any other model call in `model_call_span`
+  (`utils/tracing.py`), and write a text in a span only when `captures_content()` is true.
 
 ## Errors
 

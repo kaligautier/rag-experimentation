@@ -134,6 +134,35 @@ upload to `/rag/index` would keep both versions:
 curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
 ```
 
+## See what happened for a question
+
+The Trace tab of `/dev-ui` shows every model call made for a question, with its duration:
+
+| Span | Call |
+| --- | --- |
+| `classify <model>` | Choice of the [domain](RAG.md#let-a-model-choose-the-domain), with the label and its probability |
+| `generate_content <model>` | Each call of the agent to its model |
+| `execute_tool <tool>` | Each tool |
+| `embeddings <model>` | The question, embedded for the search: how many texts, never the texts |
+
+By default, the spans hold no prompt. Set
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` before you start the API to
+add what each model read and answered, and what each tool received and returned.
+
+`/dev-ui` forgets the traces when the API stops. To keep, search and replay them, start
+[Phoenix](https://arize.com/docs/phoenix) in another terminal, then the API:
+
+```bash
+just traces       # http://127.0.0.1:6006
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6006/v1/traces
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+just api
+```
+
+The traces then hold the questions and the passages: keep Phoenix on your machine. They
+stay in the `phoenix_data` volume. The Docker image of the API cannot send traces: the
+exporter is a development dependency.
+
 ## Docker and access to the API
 
 `just build` builds the image, and `just run` starts it on `127.0.0.1:8000` with the

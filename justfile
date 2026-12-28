@@ -43,6 +43,11 @@ migrate-external network="bridge":
 api port="8000": _check-uv
     cd {{ source_directory() }}/src && DEV_UI="${DEV_UI:-true}" uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
+# Phoenix, to search and replay the traces of the API, at http://127.0.0.1:6006 until Ctrl+C. The API sends them when OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set: see docs/SETUP.md
+[group('run')]
+traces:
+    cd {{ source_directory() }} && docker compose up phoenix
+
 # Format code with ruff
 [group('quality')]
 format: _check-uv
