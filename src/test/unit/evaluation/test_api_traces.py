@@ -34,6 +34,8 @@ from test.unit.fakes import fake_unit_of_work
 ROOT = Path(__file__).resolve().parents[4]
 QUESTION = "Quelle est l'altitude maximale du GR20 ?"
 MODEL = "openai/gemma-4-12b"
+# The name the settings give, as a .env may change it.
+AGENT = settings.AGENT_NAME
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 CASE_SPAN_ID = "00f067aa0ba902b7"
 TRACEPARENT = f"00-{TRACE_ID}-{CASE_SPAN_ID}-01"
@@ -184,14 +186,14 @@ def should_file_every_step_of_the_api_under_the_case(provider, whole_trace):
     assert sorted((names[span.parent.span_id], span.name) for span in done) == [
         ("case", "rag_http_provider"),
         ("execute_tool search_documents", "rag.search"),
-        ("invoke_agent template_agent", "execute_tool search_documents"),
-        ("invoke_agent template_agent", f"generate_content {MODEL}"),
-        ("invoke_agent template_agent", f"generate_content {MODEL}"),
-        ("invoke_workflow template_agent", "invoke_agent template_agent"),
+        (f"invoke_agent {AGENT}", "execute_tool search_documents"),
+        (f"invoke_agent {AGENT}", f"generate_content {MODEL}"),
+        (f"invoke_agent {AGENT}", f"generate_content {MODEL}"),
+        (f"invoke_workflow {AGENT}", f"invoke_agent {AGENT}"),
         ("rag.search", f"embeddings {settings.rag.EMBEDDING_MODEL}"),
         ("rag.search", "rag.merge_parents"),
         ("rag.search", "rag.vector_search"),
-        ("rag_http_provider", "invoke_workflow template_agent"),
+        ("rag_http_provider", f"invoke_workflow {AGENT}"),
     ]
 
 
