@@ -1,0 +1,43 @@
+databaseChangeLog:
+  - changeSet:
+      id: 012-create-rag-domains-table
+      author: system
+      changes:
+        - createTable:
+            tableName: rag_domains
+            columns:
+              - column:
+                  name: name
+                  type: VARCHAR(50)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: TIMESTAMP
+                  constraints:
+                    nullable: false
+      dbms: postgresql
+      comment: List the domains that documents can belong to
+
+  - changeSet:
+      id: 013-add-document-domain
+      author: system
+      changes:
+        # Nothing says which subject the existing documents belong to: they stay NULL,
+        # so only a search without a domain finds them until someone names one.
+        - addColumn:
+            tableName: rag_documents
+            columns:
+              - column:
+                  name: domain
+                  type: VARCHAR(50)
+        # No cascade: a domain cannot be deleted while a document names it.
+        - addForeignKeyConstraint:
+            constraintName: fk_rag_documents_domain
+            baseTableName: rag_documents
+            baseColumnNames: domain
+            referencedTableName: rag_domains
+            referencedColumnNames: name
+      dbms: postgresql
+      comment: Name the subject of each document, to search one at a time

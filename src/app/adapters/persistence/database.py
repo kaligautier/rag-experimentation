@@ -28,15 +28,17 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
             "WHERE a.attrelid = to_regclass('rag_chunks') "
             "AND a.attname = 'embedding' AND NOT a.attisdropped "
             "AND to_regclass('rag_documents') IS NOT NULL "
-            "AND EXISTS (SELECT FROM pg_attribute m WHERE m.attrelid = a.attrelid "
-            "AND m.attname = 'parent_id' AND NOT m.attisdropped)"
+            # The last column added by the migrations stands for all of them.
+            "AND EXISTS (SELECT FROM pg_attribute m "
+            "WHERE m.attrelid = to_regclass('rag_domains') "
+            "AND m.attname = 'keywords' AND NOT m.attisdropped)"
         )
     )
     if vector_type is None:
         raise ConfigurationError(
             "RAG schema not found or out of date. Apply the Liquibase migrations "
             "with `just migrate`, or `just migrate-external` for another database.",
-            details={"tables": ["rag_documents", "rag_chunks"]},
+            details={"tables": ["rag_domains", "rag_documents", "rag_chunks"]},
         )
     expected_type = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
     if vector_type != expected_type:

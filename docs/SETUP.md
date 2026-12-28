@@ -4,14 +4,15 @@ From nothing to a first answer, with Gemma 4 and EmbeddingGemma 2 on your machin
 
 ## 1. Serve the models
 
-This repository starts no model. It calls one LiteLLM proxy that serves both:
+This repository starts no model. It calls one LiteLLM proxy that serves them:
 
 | Role | Name on the proxy | Setting |
 | --- | --- | --- |
 | Agent | `gemma-4-12b` | `LITELLM_MODEL=openai/gemma-4-12b` |
 | Embeddings | `embeddinggemma-2` | `RAG_EMBEDDING_MODEL=embeddinggemma-2` |
+| [Domain of a question](RAG.md#let-a-model-choose-the-domain), optional | `julia-1` | `DOMAIN_ROUTER_MODEL=julia-1` |
 
-Check both before going further. The second command must print `768`:
+Check the first two before going further. The second command must print `768`:
 
 ```bash
 export LITELLM_API_BASE=http://127.0.0.1:4000/v1
@@ -40,13 +41,35 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `LITELLM_MODEL` | `openai/gemma-4-12b` | The proxy gives the agent model another name; keep `openai/` |
 | `RAG_EMBEDDING_MODEL` | `embeddinggemma-2` | The proxy gives the embedding model another name |
 | `RAG_DB_URL` | The Docker database | You use another PostgreSQL |
-| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first |
+| `RAG_STORAGE_PATH` | `~/.local/share/rag-experimentation/storage` | You keep the original files elsewhere; choose a folder that is never cleaned, unlike `/tmp` |
+| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `300`, `50` tokens | You want longer passages: raise the limit of the embedding server first, then [reindex](RAG.md#changing-the-settings) |
 | `RAG_TOP_K` | `5` | The agent needs more, or fewer, passages |
 | `RAG_SIMILARITY_THRESHOLD` | `0` (off) | You have chosen a threshold from the scores you observe |
+| `DOMAIN_ROUTER_MODEL` | `julia-1` | Another model must [choose the domain](RAG.md#let-a-model-choose-the-domain) of each question; leave it empty for none |
+| `DOMAIN_ROUTER_NOT_COVERED_KEYWORDS` | `cuisine, sport, météo, histoire, santé, argent, jardinage, animaux` | A domain is about one of these subjects: remove it from the list; leave the setting empty to always choose a domain |
+| `DOMAIN_ROUTER_THRESHOLD` | `0.95` | You have measured another probability from which this choice can be trusted; below it, the question is `OOD` |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
-Export `LITELLM_API_KEY` and real database passwords in the shell that starts the
+Export `LITELLM_API_KEY`, `ADMIN_API_TOKEN` and real database passwords in the shell that starts the
 API, never in `.env`. An exported variable wins over the file.
+
+**If you used `/tmp/rag_storage`**, the former default, stop the API and copy the
+originals. The database holds relative paths, so nothing else changes:
+
+```bash
+mkdir -p ~/.local/share/rag-experimentation/storage
+cp -Rn /tmp/rag_storage/. ~/.local/share/rag-experimentation/storage/
+```
+
+Then set `RAG_STORAGE_PATH=~/.local/share/rag-experimentation/storage` in your `.env`: a
+copy of the old example still names `/tmp`.
+
+`just run` ignores this setting and keeps the originals of the container in the Docker
+volume `rag_storage`. Build the image again with `just build` before its first use.
+
+The image itself keeps the originals in `/app/storage`. If you start it another way, mount
+a volume there, or they are lost with the container. With a read-only root file system
+(`--read-only`), the volume is required, and the server also needs `--tmpfs /tmp`.
 
 ## 3. Prepare the database
 
@@ -104,10 +127,46 @@ assertions, and `/dev-ui` offers a chat in the browser.
 Your own documents are UTF-8 Markdown files, uploaded one per request. Headings
 matter: each section becomes a passage, embedded with the titles above it.
 
+To correct a document, replace it under its ID, listed by `GET /rag/documents`. A second
+upload to `/rag/index` would keep both versions:
+
+```bash
+curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
+```
+
+## See what happened for a question
+
+The Trace tab of `/dev-ui` shows every model call made for a question, with its duration:
+
+| Span | Call |
+| --- | --- |
+| `classify <model>` | Choice of the [domain](RAG.md#let-a-model-choose-the-domain), with the label and its probability |
+| `generate_content <model>` | Each call of the agent to its model |
+| `execute_tool <tool>` | Each tool |
+| `embeddings <model>` | The question, embedded for the search: how many texts, never the texts |
+
+By default, the spans hold no prompt. Set
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` before you start the API to
+add what each model read and answered, and what each tool received and returned.
+
+`/dev-ui` forgets the traces when the API stops. To keep, search and replay them, start
+[Phoenix](https://arize.com/docs/phoenix) in another terminal, then the API:
+
+```bash
+just traces       # http://127.0.0.1:6006
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6006/v1/traces
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+just api
+```
+
+The traces then hold the questions and the passages: keep Phoenix on your machine. They
+stay in the `phoenix_data` volume. The Docker image of the API cannot send traces: the
+exporter is a development dependency.
+
 ## Docker and access to the API
 
 `just build` builds the image, and `just run` starts it on `127.0.0.1:8000` with the
-`LITELLM_` and `RAG_` settings of your shell.
+`LITELLM_`, `RAG_` and `DOMAIN_ROUTER_` settings of your shell.
 
 The API has no user accounts. Whoever reaches it can read the conversations, search and
 delete the documents, and use your proxy key through the agent. Before you open it to a
@@ -121,6 +180,21 @@ curl -H "Authorization: Bearer $ADK_API_TOKEN" "$API/rag/documents"
 Every route then asks for the token, except `/health` and `/version`. Keep `DEV_UI` off
 there: it also serves debug routes that show the content of every conversation, and its
 chat cannot send the token.
+
+### The admin token
+
+The routes under `/rag/admin`, which create, describe and delete the domains, need a token
+of their own. The agent can also create a domain, without this token, but never delete one.
+The routes stay closed until you export a token and restart the API:
+
+```bash
+export ADMIN_API_TOKEN="$(<command that prints the token from your secret store>)"
+curl -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application/json' \
+  "$API/rag/admin/domains" -d '{"name":"gr20"}'
+```
+
+Choose another value than `ADK_API_TOKEN`. When both are set, send both headers. In
+`/docs`, the "Authorize" button sends the admin token.
 
 ## Images and voice notes
 
@@ -155,8 +229,12 @@ curl -H 'Content-Type: application/json' "$API/rag/search" \
 | The migration does not find `db.changelog-master.yaml` | Docker cannot read this folder. With Colima, keep the repository in your home folder |
 | The migration cannot connect to `127.0.0.1` | In its container, that is the container itself: see step 3 |
 | 503 `EMBEDDING_UNAVAILABLE` | Start the proxy, or correct `LITELLM_API_BASE` |
-| 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another model: run the migration, then index the files again |
+| 503 `EMBEDDING_SCHEMA_MISMATCH` | The tables were made for another width: run the migration, then index the files again. If the message names another model, send `POST /rag/reindex` |
+| 403 `ADMIN_REQUIRED` | Export [`ADMIN_API_TOKEN`](#the-admin-token), restart the API, and send the token in `X-Admin-Token` |
+| 409 `SOURCE_MISSING` or `SOURCE_ALTERED` | Copy the originals to `RAG_STORAGE_PATH` (step 2), or upload the file again with `force=true` |
 | 502 `EMBEDDING_ERROR` with `upstream_status: 500` | Start the embedding server; if it refuses long texts, lower `RAG_CHUNK_SIZE` or raise its limit (llama.cpp: `--batch-size` and `--ubatch-size`) |
 | 502 `EMBEDDING_ERROR` on an image or a voice note | The embedding server runs without `--mmproj`, or the voice note is too long: see [Images and voice notes](#images-and-voice-notes) |
 | 500 `CONFIGURATION_ERROR` about truncation | Turn truncation off where the model is served, or lower `RAG_CHUNK_SIZE` |
+| The logs say `No domain chosen` after each question | The model of `DOMAIN_ROUTER_MODEL` does not answer: start it, or leave the setting empty. Until then, the agent searches every document |
+| The agent searches the wrong domain | Look at `domain_router` in the State tab of `/dev-ui`, then [change the keywords](RAG.md#let-a-model-choose-the-domain) of the domains or the model |
 | The agent answers without searching | Look for `search_documents` in the events of `/run`. Small models skip tools more often: serve a larger one |

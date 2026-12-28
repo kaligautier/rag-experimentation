@@ -38,17 +38,23 @@ async def should_refuse_chunks_built_for_another_document(method):
     session.add_all.assert_not_called()
 
 
-@pytest.mark.parametrize("method", ["update_document", "delete_document"])
+@pytest.mark.parametrize(
+    "method", ["update_document", "move_document", "delete_document"]
+)
 async def should_report_missing_documents_before_writing(method):
     session = AsyncMock()
     session.get.return_value = None
     document = Document(
         title="Missing", uri="missing.md", mime_type="text/markdown", content_hash="0"
     )
-    argument = document if method == "update_document" else document.id
+    arguments = {
+        "update_document": [document],
+        "move_document": [document.id, "gr20"],
+        "delete_document": [document.id],
+    }
 
     with pytest.raises(DocumentNotFoundError):
-        await getattr(RagRepository(session), method)(argument)
+        await getattr(RagRepository(session), method)(*arguments[method])
 
     # The lock makes two forced uploads replace the chunks one after the other.
     assert session.get.await_args.kwargs["with_for_update"] is True

@@ -1,0 +1,26 @@
+meta {
+  name: 02 Index gr20.md in the domain
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/rag/index
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(../fixtures/gr20.md) @contentType(text/markdown)
+  title: GR20 Randonnée
+  domain: gr20
+}
+
+tests {
+  test("responds 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("the document is in its domain", function () {
+    expect(res.getBody().domain).to.equal("gr20");
+  });
+}

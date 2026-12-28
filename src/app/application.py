@@ -13,10 +13,12 @@ from starlette.exceptions import HTTPException
 from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import close_db, init_db
 from app.config.settings import settings
-from app.routes import rag
+from app.routes import admin, rag
 from app.utils.error import AppError, ErrorCode
 
 logger = logging.getLogger(__name__)
+
+DOMAIN_ROUTER = "app.components.plugins.domain_router.DomainRouterPlugin"
 
 
 @asynccontextmanager
@@ -127,6 +129,7 @@ def create_app() -> FastAPI:
         agents_dir=settings.AGENT_DIR,
         web=settings.DEV_UI,
         lifespan=rag_lifespan,
+        extra_plugins=[DOMAIN_ROUTER] if settings.DOMAIN_ROUTER_MODEL else [],
     )
 
     # Set application metadata
@@ -136,6 +139,7 @@ def create_app() -> FastAPI:
 
     # Include RAG routes and the shared error handlers
     app.include_router(rag.router)
+    app.include_router(admin.router)
     register_error_handlers(app)
 
     logger.info(
@@ -143,5 +147,6 @@ def create_app() -> FastAPI:
     )
     logger.info(f"Agent directory: {settings.AGENT_DIR}")
     logger.info("Web UI enabled: %s", settings.DEV_UI)
+    logger.info("Domain router: %s", settings.DOMAIN_ROUTER_MODEL or "off")
 
     return app

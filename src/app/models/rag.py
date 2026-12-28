@@ -10,8 +10,11 @@ from app.services.rag.models import (
     ChunkHierarchy,
     ChunkMetadata,
     Document,
+    Domain,
+    DomainKeywords,
     IndexationResult,
     MediaType,
+    ReindexOutcome,
     SearchHit,
     SearchParameters,
 )
@@ -35,6 +38,7 @@ class _Success(BaseModel):
 class SearchResult(_View):
     document_id: UUID
     document_title: str
+    domain: str | None
     chunk_id: UUID
     chunk_index: int
     similarity_score: Annotated[float, AfterValidator(lambda score: round(score, 3))]
@@ -102,24 +106,51 @@ class AgentSearchResponse(_Success):
         )
 
 
-class AgentDocumentList(_Success):
-    """Titles alone, to spare a small model's context.
+class AgentDomainTitles(BaseModel):
+    domain: str | None
+    documents: list[str]
 
-    ``total`` counts every document, even when only some are listed.
+
+class AgentDocumentList(_Success):
+    """Titles alone, to spare a small model's context, and each domain named once.
+
+    ``total`` counts every document, even when only some are listed. ``limited_to`` is
+    the only domain listed, or None for all of them.
     """
 
     total: int
-    documents: list[str]
+    limited_to: str | None
+    domains: list[AgentDomainTitles]
 
     @classmethod
-    def of(cls, documents: list[Document], total: int) -> Self:
-        return cls(total=total, documents=[document.title for document in documents])
+    def of(cls, documents: list[Document], total: int, domain: str | None) -> Self:
+        titles: dict[str | None, list[str]] = {}
+        for document in documents:
+            titles.setdefault(document.domain, []).append(document.title)
+        return cls(
+            total=total,
+            limited_to=domain,
+            domains=[
+                AgentDomainTitles(domain=name, documents=listed)
+                for name, listed in titles.items()
+            ],
+        )
+
+
+class AgentDomain(_View):
+    name: str
+    document_count: int
+
+
+class AgentDomainList(_Success):
+    domains: list[AgentDomain]
 
 
 class IndexResponse(_Success):
     created: bool
     document_id: UUID
     title: str
+    domain: str | None
     chunk_count: int
     leaf_count: int
     embedding_time_ms: float
@@ -130,6 +161,7 @@ class IndexResponse(_Success):
             created=result.created,
             document_id=result.document.id,
             title=result.document.title,
+            domain=result.document.domain,
             chunk_count=result.chunk_count,
             leaf_count=result.document.leaf_count,
             embedding_time_ms=result.embedding_time_ms,
@@ -140,6 +172,7 @@ class DocumentSummary(_View):
     id: UUID
     title: str
     uri: str
+    domain: str | None
     chunk_count: int
     leaf_count: int
     created_at: Annotated[datetime, AfterValidator(_as_utc)]
@@ -170,5 +203,46 @@ class DocumentResponse(_Success):
     document: DocumentDetail
 
 
+_KEYWORDS = (
+    "One to three keywords about the domain, such as: randonnée, montagne, Corse. "
+    "The model that chooses the domain of a question reads them"
+)
+
+
+class DomainRequest(BaseModel):
+    name: Domain = Field(
+        description="Letters, digits and hyphens, such as python-ia; ood and "
+        "hors-sujet are reserved"
+    )
+    keywords: DomainKeywords | None = Field(default=None, description=_KEYWORDS)
+
+
+class DomainDescription(BaseModel):
+    # Required: a request that misspells the field must not erase the keywords.
+    keywords: DomainKeywords | None = Field(
+        description=f"{_KEYWORDS}. Send null to remove them"
+    )
+
+
+class DomainSummary(_View):
+    name: str
+    keywords: str | None
+    document_count: int
+    chunk_count: int
+    created_at: Annotated[datetime, AfterValidator(_as_utc)]
+
+
+class DomainResponse(_Success):
+    domain: DomainSummary
+
+
+class DomainListResponse(_Success):
+    domains: list[DomainSummary]
+
+
 class DeletionResponse(_Success):
     message: str
+
+
+class ReindexResponse(_Success):
+    documents: list[ReindexOutcome]

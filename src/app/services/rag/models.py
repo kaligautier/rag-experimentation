@@ -2,10 +2,17 @@
 
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.config.settings import RagSettings, settings
 
@@ -33,6 +40,56 @@ class MediaType(str, Enum):
     IMAGE = "image"
     AUDIO = "audio"
     VIDEO = "video"
+
+
+# What a question can get instead of a domain; no domain can have these names.
+# "Out of domain": the model is not sure enough of its answer.
+OUT_OF_DOMAIN = "OOD"
+# The model is sure that no domain covers the subject.
+NOT_COVERED = "hors-sujet"
+
+
+def _refuse_reserved_name(name: str) -> str:
+    if name in (OUT_OF_DOMAIN.lower(), NOT_COVERED):
+        raise ValueError(f"{name} is reserved: choose another name")
+    return name
+
+
+# The subject of a document. In lowercase, so that "GR20" and "gr20" are one domain.
+Domain = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=50,
+        pattern=r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$",
+    ),
+    AfterValidator(_refuse_reserved_name),
+]
+
+
+# What a decision model reads to recognise the questions of a domain. It chooses better
+# from a few words than from a sentence, hence the short limit.
+DomainKeywords = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=100,
+        # PostgreSQL cannot store a NUL character, and the others have no use here.
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    ),
+]
+
+
+class DomainRecord(BaseModel):
+    """A domain that documents can belong to, and what it holds."""
+
+    name: Domain
+    keywords: DomainKeywords | None = None
+    document_count: int = 0
+    chunk_count: int = 0
+    created_at: datetime = Field(default_factory=naive_utcnow)
 
 
 class ChunkHierarchy(BaseModel):
@@ -103,6 +160,9 @@ class Document(BaseModel):
     uri: str = Field(description="Original document URI/path")
     mime_type: str = Field(description="MIME type (application/pdf, etc.)")
     content_hash: str = Field(description="SHA256 hash of original content")
+    domain: Domain | None = Field(
+        default=None, description="Subject of the document, such as gr20 or python-ia"
+    )
     status: DocumentStatus = Field(default=DocumentStatus.PENDING)
     chunk_count: int = Field(default=0, description="Number of chunks created")
     leaf_count: int = Field(default=0, description="Number of searchable chunks")
@@ -110,6 +170,11 @@ class Document(BaseModel):
         default=None, description="Model of the vectors; the oldest documents name none"
     )
     embedding_document_prefix: str | None = None
+    chunk_size: int | None = Field(
+        default=None, description="How the text was cut; None when unknown or a media"
+    )
+    chunk_overlap: int | None = None
+    chunker_version: int | None = None
     storage_key: str | None = Field(
         default=None, description="Where the original file is stored"
     )
@@ -129,6 +194,7 @@ class SearchHit(BaseModel):
     media_type: MediaType = MediaType.TEXT
     similarity_score: float = Field(description="Cosine similarity score [-1, 1]")
     document_title: str = Field(description="Document title for context")
+    domain: str | None = None
     chunk_index: int = Field(description="Chunk sequence position")
     metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
     hierarchy: ChunkHierarchy = Field(default_factory=ChunkHierarchy)
@@ -156,6 +222,10 @@ class SearchParameters(BaseModel):
     media_type: MediaType | None = Field(
         default=None,
         description="Optional media type filter",
+    )
+    domain: Domain | None = Field(
+        default=None,
+        description="Search the documents of this domain only; all of them by default",
     )
     hierarchical: bool = Field(
         default=True,
@@ -197,3 +267,20 @@ class IndexationResult(BaseModel):
     embedding_time_ms: float = Field(
         default=0.0, description="Time spent on embeddings"
     )
+
+
+class ReindexStatus(str, Enum):
+    """What reindexing did to one document."""
+
+    REINDEXED = "reindexed"
+    UP_TO_DATE = "up_to_date"
+    FAILED = "failed"
+
+
+class ReindexOutcome(BaseModel):
+    """The result of reindexing one document among all of them."""
+
+    document_id: UUID
+    status: ReindexStatus
+    error_code: str | None = None
+    message: str | None = None

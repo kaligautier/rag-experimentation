@@ -56,6 +56,20 @@ def should_never_replace_what_embeddinggemma_expects(monkeypatch):
     assert rag.EMBEDDING_DOCUMENT_PREFIX == "title: none | text: "
 
 
+@pytest.mark.parametrize(
+    "configured", [None, "~/.local/share/rag-experimentation/storage"]
+)
+def should_keep_the_originals_in_the_home_folder(monkeypatch, configured):
+    monkeypatch.setenv("HOME", "/home/hiker")
+    monkeypatch.delenv("RAG_STORAGE_PATH", raising=False)
+    if configured:
+        monkeypatch.setenv("RAG_STORAGE_PATH", configured)
+
+    assert Settings(_env_file=None).rag.STORAGE_PATH == (
+        "/home/hiker/.local/share/rag-experimentation/storage"
+    )
+
+
 def should_report_a_wrong_rag_setting_at_start_up(monkeypatch):
     monkeypatch.setenv("RAG_EMBEDDING_BATCH_SIZE", "0")
 
@@ -119,6 +133,13 @@ def should_refuse_a_litellm_key_that_no_header_can_hold(key):
         Settings(LITELLM_API_KEY=key)
 
     assert key not in str(error.value)
+
+
+@pytest.mark.parametrize("blank", ["", " \n"])
+def should_take_a_blank_admin_token_for_none(blank):
+    assert Settings(ADMIN_API_TOKEN=blank).ADMIN_API_TOKEN is None
+    configured = Settings(ADMIN_API_TOKEN="admin-token\n")
+    assert configured.ADMIN_API_TOKEN.get_secret_value() == "admin-token"
 
 
 def should_report_invalid_settings_without_echoing_their_values(monkeypatch):

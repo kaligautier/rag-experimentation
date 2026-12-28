@@ -9,7 +9,7 @@ provide the database, the models and the storage. Google ADK runs the agent.
 
 ```
 main.py, application.py          FastAPI app and error handlers
-routes/, components/             HTTP routes; ADK agent, tools and callbacks
+routes/, components/             HTTP routes; ADK agent, tools and hooks
         │
         ▼
 dependencies.py                  gives the services their adapters
@@ -28,7 +28,9 @@ config/, utils/                  settings, errors, logging: used by every layer
 components/
 ├── agents/      # ADK auto-detects subfolders
 ├── tools/       # Python tools of the agent
-└── callbacks/   # Lifecycle hooks
+├── callbacks/   # Lifecycle hooks of the agent
+├── classifiers/ # Typed questions to a decision model
+└── plugins/     # Hooks of every run: the choice of the domain
 ```
 
 **Why:** Clear separation, ADK conventions, scalability.
@@ -72,7 +74,7 @@ The RAG services are written against `ports/rag`. Only `dependencies.py` gives t
 adapter that stands behind each port.
 
 ```
-routes/rag.py ──┐                       ┌── services/rag ──> ports/rag
+routes/ ────────┐                       ┌── services/rag ──> ports/rag
                 ├──> dependencies.py ───┤                        ▲
 tools/custom ───┘                       └── adapters ────────────┘
 ```
@@ -81,11 +83,13 @@ tools/custom ───┘                       └── adapters ────�
   storage, the chunker, the settings. A test passes doubles, without patching a module.
 - **The service owns the transaction.** `RagUnitOfWork` holds the repository and the
   commit; routes and tools call one method and never commit.
+- **Admin routes share one router.** `routes/admin.py` asks for the admin token once, on
+  the router: a route added there is protected without a line of its own.
 - **Another storage or embedding model** is a new adapter, returned by the factory that
   `dependencies.py` calls: `get_storage()` or `get_embeddings_client()`.
-- **Two other files import adapters**: `application.py` checks the schema at start-up and
+- **Three other files import adapters**: `application.py` checks the schema at start-up and
   closes the database and the embedding client at shutdown; `agent.py` creates the agent's
-  model.
+  model, and `domain_classifier.py` the one that chooses a domain.
 - **The rule is checked**: `just lint` refuses an import of an adapter, SQLAlchemy,
   FastAPI or ADK in `services/` and `ports/` (`banned-api` in `pyproject.toml`).
 

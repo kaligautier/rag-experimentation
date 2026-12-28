@@ -1,0 +1,22 @@
+meta {
+  name: 05 Keep a domain that has documents
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/rag/admin/domains/gr20
+  body: none
+  auth: none
+}
+
+headers {
+  X-Admin-Token: {{adminToken}}
+}
+
+tests {
+  test("the deletion is refused", function () {
+    expect(res.getStatus()).to.equal(409);
+    expect(res.getBody().error_code).to.equal("DOMAIN_NOT_EMPTY");
+  });
+}

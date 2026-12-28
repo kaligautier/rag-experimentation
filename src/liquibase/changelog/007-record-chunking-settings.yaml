@@ -1,0 +1,21 @@
+databaseChangeLog:
+  - changeSet:
+      id: 011-record-chunking-settings
+      author: system
+      changes:
+        # Nothing says how the existing documents were cut: they stay NULL, which the
+        # application reads as stale.
+        - addColumn:
+            tableName: rag_documents
+            columns:
+              - column:
+                  name: chunk_size
+                  type: INT
+              - column:
+                  name: chunk_overlap
+                  type: INT
+              - column:
+                  name: chunker_version
+                  type: INT
+      dbms: postgresql
+      comment: Record how each document was cut, to find those to rebuild after a change of settings

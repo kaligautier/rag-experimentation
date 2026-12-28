@@ -1,0 +1,25 @@
+meta {
+  name: 06 Refuse an unknown domain
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/rag/search
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "query": "What equipment should I bring?",
+    "domain": "nobody-created-this"
+  }
+}
+
+tests {
+  test("the search is refused", function () {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody().error_code).to.equal("DOMAIN_NOT_FOUND");
+  });
+}

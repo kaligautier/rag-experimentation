@@ -1,9 +1,12 @@
+import pkgutil
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from app import application
 from app.application import register_error_handlers
+from app.components.plugins.domain_router import DomainRouterPlugin
 from app.services.rag.models import SearchParameters
 from app.utils.error import (
     DocumentNotFoundError,
@@ -108,6 +111,28 @@ def should_only_serve_the_development_interface_on_request(monkeypatch, enabled)
     application.create_app()
 
     assert options["web"] is enabled
+
+
+@pytest.mark.parametrize(("model", "count"), [("julia-1", 1), ("", 0)])
+def should_only_route_the_domains_with_a_decision_model(monkeypatch, model, count):
+    monkeypatch.setattr(
+        application,
+        "settings",
+        application.settings.model_copy(update={"DOMAIN_ROUTER_MODEL": model}),
+    )
+    options = {}
+
+    def get_fast_api_app(**kwargs):
+        options.update(kwargs)
+        return FastAPI()
+
+    monkeypatch.setattr(application, "get_fast_api_app", get_fast_api_app)
+
+    application.create_app()
+
+    # ADK only logs a plugin that it cannot import.
+    plugins = [pkgutil.resolve_name(name) for name in options["extra_plugins"]]
+    assert plugins == [DomainRouterPlugin] * count
 
 
 async def should_hide_internals_behind_a_generic_500(client):

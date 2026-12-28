@@ -1,4 +1,4 @@
-"""Model adapters: EmbeddingGemma 2 and Gemma 4, both behind the LiteLLM proxy."""
+"""Model adapters: EmbeddingGemma 2, Gemma 4 and Julia-1, behind the LiteLLM proxy."""
 
 from functools import cache
 

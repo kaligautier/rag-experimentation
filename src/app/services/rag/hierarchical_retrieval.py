@@ -69,6 +69,7 @@ def _promote(parent: Chunk, children: list[SearchHit]) -> SearchHit:
     return SearchHit(
         document_id=parent.document_id,
         document_title=best.document_title,
+        domain=best.domain,
         chunk_id=parent.id,
         chunk_content=parent.content,
         media_type=parent.media_type,

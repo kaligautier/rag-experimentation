@@ -6,12 +6,17 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import cast, delete, desc, func, select
+from sqlalchemy import ColumnElement, Select, cast, delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
+from app.adapters.persistence.entities import (
+    RagChunkEntity,
+    RagDocumentEntity,
+    RagDomainEntity,
+)
 from app.config.settings import settings
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
@@ -20,12 +25,39 @@ from app.services.rag.models import (
     ChunkMetadata,
     Document,
     DocumentStatus,
+    DomainRecord,
     SearchHit,
     SearchParameters,
 )
-from app.utils.error import ConfigurationError, DocumentNotFoundError
+from app.utils.error import (
+    ConfigurationError,
+    DocumentNotFoundError,
+    DomainNotEmptyError,
+    DomainNotFoundError,
+    DuplicateDocumentError,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _total_chunks() -> ColumnElement[int]:
+    """The chunks of the selected documents, 0 without any document."""
+    return func.coalesce(func.sum(RagDocumentEntity.chunk_count), 0)
+
+
+def _domains_and_counts() -> Select:
+    """The fields of a DomainRecord, one row per domain, even for an empty one."""
+    return (
+        select(
+            RagDomainEntity.name,
+            RagDomainEntity.keywords,
+            RagDomainEntity.created_at,
+            func.count(RagDocumentEntity.id).label("document_count"),
+            _total_chunks().label("chunk_count"),
+        )
+        .outerjoin(RagDocumentEntity, RagDocumentEntity.domain == RagDomainEntity.name)
+        .group_by(RagDomainEntity.name)
+    )
 
 
 class RagRepository(RagRepositoryPort):
@@ -50,11 +82,15 @@ class RagRepository(RagRepositoryPort):
             uri=document.uri,
             mime_type=document.mime_type,
             content_hash=document.content_hash,
+            domain=document.domain,
             status=document.status.value,
             chunk_count=document.chunk_count,
             leaf_count=document.leaf_count,
             embedding_model=document.embedding_model,
             embedding_document_prefix=document.embedding_document_prefix,
+            chunk_size=document.chunk_size,
+            chunk_overlap=document.chunk_overlap,
+            chunker_version=document.chunker_version,
             storage_key=document.storage_key,
             created_at=document.created_at,
             updated_at=document.updated_at,
@@ -82,18 +118,39 @@ class RagRepository(RagRepositoryPort):
         entity = self._require_found(result.scalar_one_or_none(), document_id)
         return self._entity_to_model(entity, entity.chunks)
 
+    async def get_document_header(
+        self, document_id: UUID, *, lock: bool = False
+    ) -> Document:
+        """Get document by ID, without its chunks."""
+        return self._entity_to_model(await self._load_document(document_id, lock=lock))
+
+    async def list_document_ids(self) -> list[UUID]:
+        """List the ID of every document, the oldest first."""
+        ids = await self.session.scalars(
+            select(RagDocumentEntity.id).order_by(
+                RagDocumentEntity.created_at, RagDocumentEntity.id
+            )
+        )
+        return list(ids)
+
     async def list_documents(
-        self, limit: int = 100, offset: int = 0
+        self, limit: int = 100, offset: int = 0, domain: str | None = None
     ) -> tuple[list[Document], int]:
         """List documents with pagination, without their chunks."""
+        selected = []
+        if domain is not None:
+            await self.require_domain(domain)
+            selected.append(RagDocumentEntity.domain == domain)
+
         # Count total
-        count_stmt = select(func.count(RagDocumentEntity.id))
+        count_stmt = select(func.count(RagDocumentEntity.id)).where(*selected)
         count_result = await self.session.execute(count_stmt)
         total = count_result.scalar() or 0
 
         # Fetch paginated; the id tie-breaker keeps pages stable.
         stmt = (
             select(RagDocumentEntity)
+            .where(*selected)
             .order_by(desc(RagDocumentEntity.created_at), RagDocumentEntity.id)
             .limit(limit)
             .offset(offset)
@@ -116,22 +173,42 @@ class RagRepository(RagRepositoryPort):
 
     async def update_document(self, document: Document) -> Document:
         """Update what indexing changes and return it with the stored timestamp."""
-        entity = await self._lock_document(document.id)
+        entity = await self._load_document(document.id, lock=True)
         entity.title = document.title
+        entity.uri = document.uri
+        entity.mime_type = document.mime_type
+        entity.content_hash = document.content_hash
+        entity.domain = document.domain
         entity.status = document.status.value
         entity.chunk_count = document.chunk_count
         entity.leaf_count = document.leaf_count
         entity.embedding_model = document.embedding_model
         entity.embedding_document_prefix = document.embedding_document_prefix
+        entity.chunk_size = document.chunk_size
+        entity.chunk_overlap = document.chunk_overlap
+        entity.chunker_version = document.chunker_version
         entity.storage_key = document.storage_key
 
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError as error:
+            # The hash is the only unique value written here: another request took it
+            # after the service looked for it.
+            raise DuplicateDocumentError() from error
         logger.info("Updated document: %s", document.id)
         return document.model_copy(update={"updated_at": entity.updated_at})
 
+    async def move_document(self, document_id: UUID, domain: str) -> Document:
+        """Change the domain of a document, and nothing else."""
+        entity = await self._load_document(document_id, lock=True)
+        entity.domain = domain
+        await self.session.flush()
+        logger.info("Moved document %s to the domain %s", document_id, domain)
+        return self._entity_to_model(entity)
+
     async def delete_document(self, document_id: UUID) -> None:
         """Delete document; the foreign key cascade deletes its chunks."""
-        entity = await self._lock_document(document_id)
+        entity = await self._load_document(document_id, lock=True)
         await self.session.delete(entity)
         await self.session.flush()
         logger.info("Deleted document: %s", document_id)
@@ -192,6 +269,86 @@ class RagRepository(RagRepositoryPort):
         )
         return [self._entity_to_model(entity) for entity in entities]
 
+    async def create_domain(self, domain: DomainRecord) -> bool:
+        """Create an empty domain; two simultaneous requests create one."""
+        created = await self.session.scalar(
+            insert(RagDomainEntity)
+            .values(
+                name=domain.name,
+                keywords=domain.keywords,
+                created_at=domain.created_at,
+            )
+            .on_conflict_do_nothing(index_elements=[RagDomainEntity.name])
+            .returning(RagDomainEntity.name)
+        )
+        if created is None:
+            return False
+        logger.info("Created domain: %s", domain.name)
+        return True
+
+    async def describe_domain(self, name: str, keywords: str | None) -> DomainRecord:
+        """Replace the keywords of a domain, and nothing else."""
+        described = await self.session.scalar(
+            update(RagDomainEntity)
+            .where(RagDomainEntity.name == name)
+            .values(keywords=keywords)
+            .returning(RagDomainEntity.name)
+        )
+        if described is None:
+            raise DomainNotFoundError(details={"domain": name})
+        logger.info("Changed the keywords of the domain: %s", name)
+        rows = await self.session.execute(
+            _domains_and_counts().where(RagDomainEntity.name == name)
+        )
+        return DomainRecord(**rows.mappings().one())
+
+    async def list_domains(self) -> list[DomainRecord]:
+        """List every domain by name; an empty one counts zero documents."""
+        rows = await self.session.execute(
+            _domains_and_counts().order_by(RagDomainEntity.name)
+        )
+        return [DomainRecord(**row) for row in rows.mappings()]
+
+    async def require_domain(self, name: str, *, lock: bool = False) -> None:
+        """Refuse to go on without this domain."""
+        statement = select(RagDomainEntity.name).where(RagDomainEntity.name == name)
+        if lock:
+            # The lock that PostgreSQL itself takes to check the foreign key: uploads
+            # share it, and only a deletion waits.
+            statement = statement.with_for_update(read=True, key_share=True)
+        if await self.session.scalar(statement) is None:
+            raise DomainNotFoundError(details={"domain": name})
+
+    async def delete_domain(self, name: str) -> None:
+        """Delete a domain that no document names.
+
+        The lock waits for the uploads that hold the domain, so that the count sees
+        their documents, and makes the next ones wait for the end of this deletion.
+        """
+        domain = await self.session.get(
+            RagDomainEntity, name, with_for_update=True, populate_existing=True
+        )
+        if domain is None:
+            raise DomainNotFoundError(details={"domain": name})
+        documents, chunks = (
+            await self.session.execute(
+                select(func.count(RagDocumentEntity.id), _total_chunks()).where(
+                    RagDocumentEntity.domain == name
+                )
+            )
+        ).one()
+        if documents:
+            raise DomainNotEmptyError(
+                details={
+                    "domain": name,
+                    "document_count": documents,
+                    "chunk_count": chunks,
+                }
+            )
+        await self.session.delete(domain)
+        await self.session.flush()
+        logger.info("Deleted domain: %s", name)
+
     async def search(
         self, parameters: SearchParameters, query_embedding: Sequence[float]
     ) -> list[SearchHit]:
@@ -222,6 +379,8 @@ class RagRepository(RagRepositoryPort):
             statement = statement.where(
                 RagChunkEntity.media_type == parameters.media_type.value
             )
+        if parameters.domain is not None:
+            statement = statement.where(RagDocumentEntity.domain == parameters.domain)
         statement = statement.order_by(
             distance, RagChunkEntity.document_id, RagChunkEntity.chunk_index
         ).limit(parameters.top_k)
@@ -230,6 +389,7 @@ class RagRepository(RagRepositoryPort):
             SearchHit(
                 document_id=document.id,
                 document_title=document.title,
+                domain=document.domain,
                 chunk_id=chunk.id,
                 chunk_content=chunk.content,
                 media_type=chunk.media_type,
@@ -251,16 +411,19 @@ class RagRepository(RagRepositoryPort):
         )
         await self.add_chunks(document_id, chunks)
 
-    async def _lock_document(self, document_id: UUID) -> RagDocumentEntity:
-        """Read a document and keep other transactions from changing it.
+    async def _load_document(
+        self, document_id: UUID, *, lock: bool
+    ) -> RagDocumentEntity:
+        """Read what is committed now, whatever this session loaded before.
 
-        Writing the same values sends no UPDATE, so only an explicit lock makes two
-        forced uploads replace the chunks one after the other.
+        ``lock`` keeps other transactions from changing the document. Writing the same
+        values sends no UPDATE, so only an explicit lock makes two forced uploads
+        replace the chunks one after the other.
         """
         entity = await self.session.get(
             RagDocumentEntity,
             document_id,
-            with_for_update=True,
+            with_for_update=lock,
             populate_existing=True,
         )
         return self._require_found(entity, document_id)
@@ -322,11 +485,15 @@ class RagRepository(RagRepositoryPort):
             uri=entity.uri,
             mime_type=entity.mime_type,
             content_hash=entity.content_hash,
+            domain=entity.domain,
             status=entity.status,
             chunk_count=entity.chunk_count,
             leaf_count=entity.leaf_count,
             embedding_model=entity.embedding_model,
             embedding_document_prefix=entity.embedding_document_prefix,
+            chunk_size=entity.chunk_size,
+            chunk_overlap=entity.chunk_overlap,
+            chunker_version=entity.chunker_version,
             storage_key=entity.storage_key,
             created_at=entity.created_at,
             updated_at=entity.updated_at,

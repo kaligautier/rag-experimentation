@@ -78,6 +78,9 @@ class RagSettings(BaseSettings):
         ge=0,
         description="Token overlap when subdividing a long Markdown section",
     )
+    # Recorded with each document: increase it when HierarchicalChunker cuts the same
+    # text differently, so that the existing documents are seen as stale.
+    CHUNKER_VERSION: ClassVar[int] = 2
     MAX_CHUNKS_PER_DOC: int = Field(
         default=2000,
         ge=1,
@@ -114,9 +117,16 @@ class RagSettings(BaseSettings):
         description="Storage backend; only 'local' is implemented",
     )
     STORAGE_PATH: str = Field(
-        default="/tmp/rag_storage",
-        description="Directory of the source files",
+        default="~/.local/share/rag-experimentation/storage",
+        validate_default=True,
+        description="Directory of the source files; ~ is the home folder",
     )
+
+    @field_validator("STORAGE_PATH")
+    @classmethod
+    def expand_home(cls, value: str) -> str:
+        """Expand ~, which no shell does for a default or a line of .env."""
+        return str(Path(value).expanduser())
 
     @model_validator(mode="after")
     def validate_chunk_overlap(self) -> Self:
@@ -186,7 +196,7 @@ class Settings(BaseSettings):
     )
     LITELLM_API_BASE: str = Field(
         default="http://127.0.0.1:4000/v1",
-        description="Base URL of the LiteLLM proxy that serves both models",
+        description="Base URL of the LiteLLM proxy that serves the models",
     )
     LITELLM_API_KEY: SecretStr | None = Field(
         default=None,
@@ -197,6 +207,33 @@ class Settings(BaseSettings):
         default="openai/gemma-4-12b",
         pattern=r"^openai/.+",
         description="Agent model: openai/ followed by its name on the proxy",
+    )
+
+    # Choice of the domain of a question
+    DOMAIN_ROUTER_MODEL: str = Field(
+        default="julia-1",
+        description="Model that chooses the domain of each question: the name of a "
+        "decision model on the proxy, or openai/ followed by the name of a chat model; "
+        "empty, no model chooses",
+    )
+    DOMAIN_ROUTER_NOT_COVERED_KEYWORDS: str = Field(
+        default="cuisine, sport, météo, histoire, santé, argent, jardinage, animaux",
+        description="Subjects that no domain covers, in a few words: the model can "
+        "choose them, as hors-sujet, instead of a domain; empty, it cannot",
+    )
+    DOMAIN_ROUTER_THRESHOLD: float = Field(
+        default=0.95,
+        ge=0.0,
+        le=1.0,
+        description="Probability below which the answer of the model is not used: the "
+        "question is out of domain (OOD) and the search covers every document",
+    )
+
+    # Access to the admin routes
+    ADMIN_API_TOKEN: SecretStr | None = Field(
+        default=None,
+        description="Token of the admin routes, which are closed without it; read it "
+        "from a secret store, never from a file",
     )
 
     # Gemini judge of eval/rag/correctness; the application never calls it
@@ -263,6 +300,13 @@ class Settings(BaseSettings):
         if not (key.isascii() and key.isprintable()):
             raise ValueError(LITELLM_API_KEY_MESSAGE)
         return SecretStr(key)
+
+    @field_validator("ADMIN_API_TOKEN")
+    @classmethod
+    def normalize_admin_api_token(cls, value: SecretStr | None) -> SecretStr | None:
+        """Take a blank token for none: it would open the admin routes to anyone."""
+        token = value.get_secret_value().strip() if value else ""
+        return SecretStr(token) if token else None
 
     @model_validator(mode="after")
     def validate_rag_settings(self) -> Self:

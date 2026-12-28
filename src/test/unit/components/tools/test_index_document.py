@@ -11,7 +11,7 @@ from app import dependencies
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.components.tools.custom.index_document import index_document
 from app.config.settings import settings
-from app.services.rag.embedding_space import embedding_space
+from app.services.rag.embedding_space import index_settings
 from app.services.rag.models import Document, DocumentStatus
 from test.unit.fakes import fake_unit_of_work
 
@@ -42,13 +42,30 @@ async def should_say_that_a_known_content_changed_nothing(uow, mock_tool_context
         content_hash="0",
         status=DocumentStatus.INDEXED,
         chunk_count=3,
-        **embedding_space(settings.rag),
+        **index_settings(settings.rag, is_media=False),
     )
 
     result = await index_document("guide.md", "# Guide\nText.", mock_tool_context)
 
     assert result["status"] == "success"
     assert result["message"].endswith("already indexed; nothing changed")
+
+
+async def should_index_in_the_domain_of_the_session(uow, mock_tool_context):
+    mock_tool_context.state["domain"] = "gr20"
+    args = {"title": "guide.md", "content": "# Guide\nText."}
+    tool = FunctionTool(index_document)
+
+    result = await tool.run_async(args=args, tool_context=mock_tool_context)
+
+    document = uow.rag.create_document.call_args.args[0]
+    assert document.domain == "gr20"
+    assert result["message"].endswith("in the domain 'gr20'")
+
+    uow.rag.get_document_by_hash.return_value = document
+    result = await tool.run_async(args=args, tool_context=mock_tool_context)
+
+    assert result["message"].endswith("already indexed; it is in 'gr20'")
 
 
 async def should_index_json_markdown_and_enforce_utf8_byte_limit(
@@ -61,6 +78,8 @@ async def should_index_json_markdown_and_enforce_utf8_byte_limit(
     result = await tool.run_async(args=args, tool_context=mock_tool_context)
 
     assert result["status"] == "success"
+    # The model must not claim a domain that the user named in the message.
+    assert result["message"].endswith("in no domain")
     document = uow.rag.create_document.call_args.args[0]
     assert document.content_hash == hashlib.sha256(raw).hexdigest()
     assert next(tmp_path.rglob("été.md")).read_bytes() == raw

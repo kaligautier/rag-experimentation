@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 014-add-domain-keywords
+      author: system
+      changes:
+        # Existing domains stay NULL: only their owner knows the right words.
+        - addColumn:
+            tableName: rag_domains
+            columns:
+              - column:
+                  name: keywords
+                  type: VARCHAR(100)
+      dbms: postgresql
+      comment: Describe each domain in a few words, for the model that chooses one

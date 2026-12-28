@@ -20,7 +20,7 @@ from sqlalchemy.engine import make_url
 from test.integration.support import orm_schema
 
 CHANGELOG_DIR = Path(__file__).resolve().parents[2] / "liquibase"
-RAG_TABLES = ["rag_documents", "rag_chunks"]
+RAG_TABLES = ["rag_domains", "rag_documents", "rag_chunks"]
 # Applied on a shared database, where Liquibase rejects edited changesets.
 # Add each changelog file here once it has been deployed.
 APPLIED_CHANGELOG_SHA256 = {
@@ -41,6 +41,15 @@ APPLIED_CHANGELOG_SHA256 = {
     ),
     "changelog/006-store-metadata-in-columns.yaml": (
         "c6e732ba56baa25bfd06bf250575239fad8e30cf657713af111b695e4ebce869"
+    ),
+    "changelog/007-record-chunking-settings.yaml": (
+        "d9fd37e73580795431740407dc806b514ee2abdf71e227ffd7944ab48946148f"
+    ),
+    "changelog/008-add-document-domain.yaml": (
+        "773d9275b3a91e7b656406070bc2b3176c9e700e6c4adf495f3f2e35310cc574"
+    ),
+    "changelog/009-add-domain-keywords.yaml": (
+        "5114a46254ed0bb05c5ffe709d81028acdd62dee635bcc10740e1bda50933e84"
     ),
 }
 
@@ -381,6 +390,28 @@ async def should_move_the_json_metadata_to_columns(migration_db):
         (parent_id, "/", "GR20", 1, None, 0, 12),
         *((leaf_id, "/GR20/", "Water", 2, parent_id, 1, 6) for leaf_id in leaf_ids),
     ]
+
+
+async def should_leave_the_chunking_of_existing_documents_unknown(migration_db):
+    connection, migrate, _ = migration_db
+    # The thirteen changesets applied before the chunking was recorded.
+    result = await migrate("update-count", "--count=13")
+    assert result.returncode == 0, result.stderr
+    await connection.execute(
+        "INSERT INTO rag_documents (id, title, uri, mime_type, content_hash, "
+        "status, embedding_model) VALUES ($1, 'Stored', 'stored.md', "
+        "'text/markdown', 'stored', 'indexed', 'embeddinggemma-2')",
+        uuid4(),
+    )
+
+    result = await migrate("update")
+
+    assert result.returncode == 0, result.stderr
+    document = await connection.fetchrow(
+        "SELECT title, embedding_model, chunk_size, chunk_overlap, chunker_version "
+        "FROM rag_documents"
+    )
+    assert tuple(document) == ("Stored", "embeddinggemma-2", None, None, None)
 
 
 async def should_keep_the_json_when_a_key_has_no_column(migration_db):

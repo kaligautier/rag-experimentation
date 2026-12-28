@@ -10,6 +10,7 @@ from uuid import UUID
 from app.services.rag.models import (
     Chunk,
     Document,
+    DomainRecord,
     ParsedChunk,
     SearchHit,
     SearchParameters,
@@ -31,18 +32,46 @@ class RagRepositoryPort(ABC):
         """Get document by ID, with its chunks."""
 
     @abstractmethod
+    async def get_document_header(
+        self, document_id: UUID, *, lock: bool = False
+    ) -> Document:
+        """Get document by ID, without its chunks.
+
+        ``lock`` makes the other writers of this document wait for the end of the
+        transaction, and reads what the previous one committed.
+        """
+
+    @abstractmethod
+    async def list_document_ids(self) -> list[UUID]:
+        """List the ID of every document, the oldest first."""
+
+    @abstractmethod
     async def get_document_by_hash(self, content_hash: str) -> Document | None:
         """Find an existing document by its content hash, without its chunks."""
 
     @abstractmethod
     async def list_documents(
-        self, limit: int = 100, offset: int = 0
+        self, limit: int = 100, offset: int = 0, domain: str | None = None
     ) -> tuple[list[Document], int]:
-        """List documents with pagination, without their chunks."""
+        """List documents with pagination, without their chunks.
+
+        A domain keeps its own documents only, in the list and in the total.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
 
     @abstractmethod
     async def update_document(self, document: Document) -> Document:
-        """Update document metadata."""
+        """Update document metadata.
+
+        Raises:
+            DuplicateDocumentError: Another document holds the new content.
+        """
+
+    @abstractmethod
+    async def move_document(self, document_id: UUID, domain: str) -> Document:
+        """Change the domain of a document, and nothing else."""
 
     @abstractmethod
     async def delete_document(self, document_id: UUID) -> None:
@@ -65,6 +94,41 @@ class RagRepositoryPort(ABC):
         self, model: str, limit: int = 10
     ) -> list[Document]:
         """Find indexed documents that were built with a model other than this one."""
+
+    @abstractmethod
+    async def create_domain(self, domain: DomainRecord) -> bool:
+        """Create an empty domain; returns False when it exists already."""
+
+    @abstractmethod
+    async def describe_domain(self, name: str, keywords: str | None) -> DomainRecord:
+        """Replace the keywords of a domain, and return it with what it holds.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
+
+    @abstractmethod
+    async def list_domains(self) -> list[DomainRecord]:
+        """List every domain by name, with what it holds."""
+
+    @abstractmethod
+    async def require_domain(self, name: str, *, lock: bool = False) -> None:
+        """Refuse to go on without this domain.
+
+        ``lock`` keeps it from being deleted until the end of the transaction.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+        """
+
+    @abstractmethod
+    async def delete_domain(self, name: str) -> None:
+        """Delete a domain that no document names.
+
+        Raises:
+            DomainNotFoundError: The domain does not exist.
+            DomainNotEmptyError: Documents still name it.
+        """
 
     @abstractmethod
     async def search(

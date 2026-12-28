@@ -10,6 +10,7 @@ from app.components.tools.custom._errors import tool_error_result
 from app.services.calculator_service import Operation, calculator_client
 from app.services.time_service import time_client
 from app.utils.error import InvalidInputError
+from app.utils.tool_message import ToolAction
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def calculate(
     except ValueError as e:
         # Returned, not raised: the agent can correct its call or explain the error.
         error = InvalidInputError(str(e), details={"operation": name, "a": a, "b": b})
-        return tool_error_result(error, "Calculation", logger)
+        return tool_error_result(error, ToolAction.CALCULATE, logger)
 
 
 def get_current_time(
@@ -64,7 +65,7 @@ def get_current_time(
         return time_client.get_current_time_info(timezone)
     except InvalidInputError as error:
         # Returned, not raised: the agent can correct the name or explain the error.
-        return tool_error_result(error, "Current time", logger)
+        return tool_error_result(error, ToolAction.GET_CURRENT_TIME, logger)
 
 
 # ADK Tool definitions

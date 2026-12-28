@@ -33,6 +33,7 @@ async def tree_and_hits(indices=(2, 3)):
         SearchHit(
             document_id=document_id,
             document_title="GR20",
+            domain="gr20",
             chunk_id=nodes[i].id,
             chunk_content=nodes[i].content,
             chunk_index=i,
@@ -60,6 +61,7 @@ async def should_merge_matching_siblings_and_keep_their_evidence():
     assert results[0].score_type == "max_leaf_cosine"
     assert results[0].hierarchy == nodes[1].hierarchy
     assert results[0].metadata == nodes[1].metadata
+    assert (results[0].document_title, results[0].domain) == ("GR20", "gr20")
 
 
 @pytest.mark.parametrize("indices,budget", [((2,), 4096), ((2, 3), 1)])

@@ -2,12 +2,14 @@ import asyncio
 import json
 from datetime import datetime
 from hashlib import sha256
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
+from google.adk.tools import ToolContext
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -17,11 +19,13 @@ from app.adapters.persistence import database
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
 from app.application import register_error_handlers
+from app.components.tools.custom.create_domain import create_domain as create_tool
 from app.components.tools.custom.index_document import index_document as index_tool
 from app.components.tools.custom.list_documents import list_documents as list_tool
+from app.components.tools.custom.list_domains import list_domains as domains_tool
 from app.components.tools.custom.search_documents import search_documents as search_tool
 from app.config.settings import settings
-from app.routes import rag
+from app.routes import admin, rag
 from app.services.rag.models import Chunk, ChunkMetadata, Document, DocumentStatus
 from app.utils.error import DocumentLimitError, DocumentNotFoundError
 from test.integration.support import vector
@@ -97,12 +101,26 @@ def rag_runtime(repository, monkeypatch):
 async def rag_client(rag_runtime):
     app = FastAPI()
     app.include_router(rag.router)
+    app.include_router(admin.router)
     register_error_handlers(app)
     async with AsyncClient(
         transport=ASGITransport(app=app, raise_app_exceptions=False),
         base_url="http://rag.test",
     ) as client:
         yield client
+
+
+@pytest.fixture
+def as_admin(monkeypatch):
+    """The header that opens the admin routes."""
+    monkeypatch.setattr(settings, "ADMIN_API_TOKEN", SecretStr("admin-token"))
+    return {"headers": {"X-Admin-Token": "admin-token"}}
+
+
+@pytest.fixture
+def mock_session():
+    """What a tool sees of an ADK session opened with this state."""
+    return lambda **state: MagicMock(spec=ToolContext, state=state)
 
 
 async def upload_and_search(client):
@@ -152,6 +170,78 @@ async def should_repair_by_upload_a_search_blocked_by_a_model_change(
     assert search.status_code == 200
 
 
+async def should_replace_a_document_so_that_only_its_new_content_is_found(rag_client):
+    [upload, _] = await upload_and_search(rag_client)
+    document_id = upload.json()["document_id"]
+
+    replaced = await rag_client.put(
+        f"/rag/documents/{document_id}",
+        files={"file": ("test.md", b"# Test\nCorrected", "text/markdown")},
+    )
+    search = await rag_client.post("/rag/search", json={"query": "Body"})
+
+    assert replaced.status_code == 200
+    assert replaced.json()["document_id"] == document_id
+    assert (replaced.json()["created"], replaced.json()["title"]) == (
+        False,
+        "Model change",
+    )
+    assert [hit["content"] for hit in search.json()["results"]] == ["# Test\nCorrected"]
+
+
+async def should_refuse_a_replacement_that_cannot_be_applied(rag_client):
+    [upload, _] = await upload_and_search(rag_client)
+    other = await rag_client.post(
+        "/rag/index",
+        data={"title": "Other"},
+        files={"file": ("other.md", b"# Other\nBody", "text/markdown")},
+    )
+    path = f"/rag/documents/{upload.json()['document_id']}"
+
+    answers = [
+        await rag_client.put(target, files={"file": (name, content, "text/markdown")})
+        for target, name, content in (
+            (f"/rag/documents/{uuid4()}", "test.md", b"# New\nBody"),
+            (path, "other.md", b"# Other\nBody"),
+            (path, "test.pdf", b"%PDF"),
+        )
+    ]
+
+    assert [(a.status_code, a.json()["error_code"]) for a in answers] == [
+        (404, "DOCUMENT_NOT_FOUND"),
+        (409, "DUPLICATE_DOCUMENT"),
+        (400, "UNSUPPORTED_DOCUMENT"),
+    ]
+    assert answers[1].json()["details"] == {"document_id": other.json()["document_id"]}
+
+
+async def should_search_stale_chunks_and_reindex_them_over_http(
+    rag_runtime, rag_client, monkeypatch
+):
+    _, _, storage = rag_runtime
+    [upload, _] = await upload_and_search(rag_client)
+    document_id = upload.json()["document_id"]
+    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+
+    search = await rag_client.post("/rag/search", json={"query": "Body"})
+    reindexed = await rag_client.post("/rag/reindex")
+    again = await rag_client.post("/rag/reindex")
+    one = await rag_client.post(f"/rag/documents/{document_id}/reindex")
+    storage.objects.clear()
+    missing = await rag_client.post(f"/rag/documents/{document_id}/reindex")
+
+    assert (search.status_code, search.json()["result_count"]) == (200, 1)
+    assert [
+        [(d["document_id"], d["status"]) for d in answer.json()["documents"]]
+        for answer in (reindexed, again)
+    ] == [[(document_id, "reindexed")], [(document_id, "up_to_date")]]
+    assert one.json()["document_id"] == document_id
+    assert (missing.status_code, missing.json()["error_code"]) == (
+        409,
+        "SOURCE_MISSING",
+    )
+
+
 async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     repository, rag_runtime, rag_client
 ):
@@ -191,6 +281,154 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
     assert [hit["document"] for hit in agent["results"]] == ["My text"]
 
 
+async def should_keep_two_domains_apart_over_http_and_in_the_agent(
+    rag_client, mock_session, as_admin
+):
+    for name in ("GR20", "python-ia"):
+        created = await rag_client.post(
+            "/rag/admin/domains", json={"name": name}, **as_admin
+        )
+        assert created.status_code == 201, created.text
+
+    async def upload(name, domain=None):
+        response = await rag_client.post(
+            "/rag/index",
+            data={"title": name} | ({"domain": domain} if domain is not None else {}),
+            files={"file": (f"{name}.md", f"# {name}\nText.", "text/markdown")},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def search(**filters):
+        response = await rag_client.post(
+            "/rag/search", json={"query": "text", **filters}
+        )
+        return sorted(hit["document_title"] for hit in response.json()["results"])
+
+    # A form that leaves the field empty names no domain.
+    unnamed = await upload("trail", "")
+    await upload("prompting", "Python-IA")
+
+    assert unnamed["domain"] is None
+    assert await search() == ["prompting", "trail"]
+    assert await search(domain="python-ia") == ["prompting"]
+    assert await search(domain="gr20") == []
+
+    moved = await upload("trail", "gr20")
+    kept = await upload("trail")
+
+    assert (moved["domain"], kept["domain"]) == ("gr20", "gr20")
+    assert (moved["created"], moved["embedding_time_ms"]) == (False, 0)
+    assert moved["document_id"] == unnamed["document_id"]
+    assert await search(domain="gr20") == ["trail"]
+    corrected = await rag_client.put(
+        f"/rag/documents/{unnamed['document_id']}",
+        files={"file": ("trail.md", b"# Trail\nCorrected text.", "text/markdown")},
+    )
+    assert corrected.json()["domain"] == "gr20"
+    listing = (await rag_client.get("/rag/documents?domain=GR20")).json()
+    assert (listing["total"], listing["documents"][0]["domain"]) == (1, "gr20")
+
+    session = mock_session(domain="gr20")
+    found = await search_tool("text", tool_context=session)
+    assert [hit["document"] for hit in found["results"]] == ["trail"]
+    of_trails = [{"domain": "gr20", "documents": ["trail"]}]
+    of_python = [{"domain": "python-ia", "documents": ["prompting"]}]
+    assert (await list_tool(tool_context=session))["domains"] == of_trails
+    assert (await list_tool("python-ia"))["domains"] == of_python
+    assert (await list_tool())["domains"] == of_python + of_trails
+    assert (await list_tool("gr2o"))["error_code"] == "DOMAIN_NOT_FOUND"
+
+
+async def should_manage_the_domains_over_http(rag_client, as_admin):
+    async def domains():
+        listing = (await rag_client.get("/rag/domains")).json()["domains"]
+        return [(d["name"], d["document_count"], d["chunk_count"]) for d in listing]
+
+    assert await domains() == []
+    created = await rag_client.post(
+        "/rag/admin/domains", json={"name": " GR20 "}, **as_admin
+    )
+    again = await rag_client.post(
+        "/rag/admin/domains", json={"name": "gr20"}, **as_admin
+    )
+    upload = await rag_client.post(
+        "/rag/index",
+        data={"title": "Trail", "domain": "gr20"},
+        files={"file": ("trail.md", b"# Trail\nText.", "text/markdown")},
+    )
+
+    assert (created.status_code, created.json()["domain"]["name"]) == (201, "gr20")
+    assert (again.status_code, again.json()["error_code"]) == (409, "DUPLICATE_DOMAIN")
+    assert await domains() == [("gr20", 1, 1)]
+
+    described = await rag_client.patch(
+        "/rag/admin/domains/GR20", json={"keywords": "randonnée, Corse"}, **as_admin
+    )
+    [listed] = (await rag_client.get("/rag/domains")).json()["domains"]
+    assert described.json()["domain"] == listed
+    assert (listed["keywords"], listed["document_count"]) == ("randonnée, Corse", 1)
+
+    refused = await rag_client.delete("/rag/admin/domains/gr20", **as_admin)
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "error_code": "DOMAIN_NOT_EMPTY",
+        "message": "This domain still has documents; delete them or move them first",
+        "details": {"domain": "gr20", "document_count": 1, "chunk_count": 1},
+    }
+
+    await rag_client.delete(f"/rag/documents/{upload.json()['document_id']}")
+    deleted = await rag_client.delete("/rag/admin/domains/GR20", **as_admin)
+    missing = await rag_client.delete("/rag/admin/domains/gr20", **as_admin)
+
+    assert (deleted.status_code, await domains()) == (200, [])
+    assert (missing.status_code, missing.json()["error_code"]) == (
+        404,
+        "DOMAIN_NOT_FOUND",
+    )
+
+
+async def should_index_in_a_domain_that_the_agent_created(rag_client, mock_session):
+    session = mock_session(domain="eval")
+    unknown = await index_tool("adr.md", "# ADR\nText.", tool_context=session)
+
+    created = await create_tool("eval", session)
+    indexed = await index_tool("adr.md", "# ADR\nText.", tool_context=session)
+
+    assert unknown["error_code"] == "DOMAIN_NOT_FOUND"
+    assert (created["status"], indexed["status"]) == ("success", "success")
+    assert (await domains_tool())["domains"] == [{"name": "eval", "document_count": 1}]
+    [domain] = (await rag_client.get("/rag/domains")).json()["domains"]
+    assert (domain["name"], domain["document_count"]) == ("eval", 1)
+
+
+async def should_refuse_an_unknown_domain_everywhere(
+    rag_runtime, rag_client, mock_session
+):
+    stats, embedded_queries, storage = rag_runtime
+    session = mock_session(domain="gr2O")
+    responses = [
+        await rag_client.post(
+            "/rag/index",
+            data={"title": "Trail", "domain": "gr2O"},
+            files={"file": ("trail.md", b"# Trail\nText.", "text/markdown")},
+        ),
+        await rag_client.post("/rag/search", json={"query": "text", "domain": "gr2O"}),
+        await rag_client.get("/rag/documents?domain=gr2O"),
+    ]
+    answers = [
+        await index_tool("trail.md", "# Trail\nText.", tool_context=session),
+        await search_tool("text", tool_context=session),
+        await list_tool(tool_context=session),
+    ]
+
+    assert [response.status_code for response in responses] == [404] * 3
+    for answer in [*(response.json() for response in responses), *answers]:
+        assert answer["error_code"] == "DOMAIN_NOT_FOUND"
+        assert answer["details"] == {"domain": "gr2o"}
+    assert (embedded_queries, storage.objects, stats["active"]) == ([], {}, 0)
+
+
 async def should_list_the_newest_titles_with_the_tool_and_release_its_session(
     repository, rag_runtime
 ):
@@ -211,8 +449,9 @@ async def should_list_the_newest_titles_with_the_tool_and_release_its_session(
 
     listing = await list_tool()
 
-    assert (listing["total"], len(listing["documents"])) == (124, 100)
-    assert listing["documents"][:5] == ["31/3", "31/2", "31/1", "31/0", "30/3"]
+    [titles] = [group["documents"] for group in listing["domains"]]
+    assert (listing["total"], len(titles)) == (124, 100)
+    assert titles[:5] == ["31/3", "31/2", "31/1", "31/0", "30/3"]
     assert stats["active"] == 0
 
 
@@ -362,6 +601,8 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 127}),
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
         ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
+        ("POST", "/rag/search", {"query": "returns", "domain": "python ia"}),
+        ("GET", "/rag/documents?domain=python_ia", None),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
     ],
@@ -547,7 +788,7 @@ async def legacy_vectors(repository):
                 text("SELECT count(*) FROM pg_tables WHERE schemaname = :schema"),
                 {"schema": schema},
             )
-            == 2
+            == 3
         )
         await connection.execute(
             text(
@@ -607,11 +848,14 @@ async def legacy_vectors(repository):
 
 
 async def should_allow_browsing_legacy_chunks_while_blocking_embedding_operations(
-    legacy_vectors, monkeypatch
+    legacy_vectors, monkeypatch, tmp_path
 ):
     from app.application import rag_lifespan
 
     engine, schema, original = legacy_vectors
+    # The default folder is the developer's own.
+    storage = LocalFileStorageAdapter(str(tmp_path))
+    monkeypatch.setattr(dependencies, "get_storage", lambda: storage)
     monkeypatch.setattr(database, "_async_engine", engine)
     monkeypatch.setattr(
         database,
