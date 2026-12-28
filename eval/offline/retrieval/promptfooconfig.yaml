@@ -48,3 +48,12 @@ derivedMetrics:
 - name: fact_rate
   value: fact_at_k / __count
 tests: file://tests.py:generate_tests
+# Dense and hybrid columns only: the API's search spans, to see where a slow case spends
+# its time. No assertion reads them, because random and bm25 never call the API.
+tracing:
+  enabled: true
+  otlp:
+    http:
+      enabled: true
+      port: 4318
+      acceptFormats: [json, protobuf]

@@ -1,4 +1,4 @@
-"""Check the HTTP agent provider: events read, passages kept, spans replayed."""
+"""Check the HTTP agent provider: events read, passages kept, trace continued."""
 
 import json
 import re
@@ -185,47 +185,20 @@ def should_let_an_answer_without_a_search_be_judged(provider, monkeypatch):
     assert result["metadata"]["documents"] == [provider.NO_PASSAGE]
 
 
-def should_replay_each_tool_call_as_a_span_under_the_case(provider, monkeypatch):
-    events = [search_call(), search_response(), answer()]
-    api(monkeypatch, provider, lambda request: httpx.Response(200, json=events))
+def should_send_the_trace_of_the_case_with_every_request(provider, monkeypatch):
+    requests = api(monkeypatch, provider, lambda request: httpx.Response(500))
+    trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
 
-    provider.call_api("Question", {}, {})
-
-    spans = {span.name: span for span in provider.spans.get_finished_spans()}
-    tool, case = spans["execute_tool search_documents"], spans[provider.PROVIDER_SPAN]
-    assert tool.parent.span_id == case.context.span_id
-    assert tool.attributes["gen_ai.tool.name"] == "search_documents"
-    assert json.loads(tool.attributes["gen_ai.tool.call.arguments"]) == {
-        "query": "Query"
-    }
-
-
-def should_mark_a_tool_call_refused_by_adk_as_a_failed_span(provider, monkeypatch):
-    refused = {"error": "Invoking `search_documents()` failed"}
-    response = search_response()
-    part = response["content"]["parts"][0]["functionResponse"]
-    part["response"] = refused
-    api(
-        monkeypatch,
-        provider,
-        lambda request: httpx.Response(200, json=[search_call(), response, answer()]),
+    provider.call_api(
+        "Question", {}, {"traceparent": f"00-{trace_id}-00f067aa0ba902b7-01"}
     )
 
-    provider.call_api("Question", {}, {})
-
-    tool = provider.spans.get_finished_spans()[0]
-    assert tool.name == "execute_tool search_documents"
-    assert tool.status.status_code is provider.trace.StatusCode.ERROR
-
-
-@pytest.mark.parametrize("response", [{"result": 4}, {"result": 4, "error": None}, 4])
-def should_not_mark_a_completed_tool_call_as_failed(provider, response):
-    provider._ensure_tracer_provider("http://one")
-    provider._replay_tool_spans(
-        [{"id": "c", "name": "calculate", "args": {}, "response": response}]
-    )
-    (tool,) = provider.spans.get_finished_spans()
-    assert tool.status.status_code is provider.trace.StatusCode.UNSET
+    (case,) = provider.spans.get_finished_spans()
+    assert case.name == provider.PROVIDER_SPAN
+    # The session, the run, then the lookup of its error.
+    assert [request.headers["traceparent"] for request in requests] == [
+        f"00-{trace_id}-{case.context.span_id:016x}-01"
+    ] * 3
 
 
 def should_open_a_new_session_for_each_call_of_a_case(provider):
@@ -386,10 +359,3 @@ async def should_release_embeddings_client_and_database_after_each_call(monkeypa
 
     client.close.assert_awaited_once()
     close_db.assert_awaited_once()
-
-
-def should_keep_trace_assertions_on_the_provider_span(provider):
-    for suite in ("generation", "abstention"):
-        config = Path(__file__).resolve().parents[4] / "eval" / "offline" / suite
-        text = (config / "promptfooconfig.yaml").read_text(encoding="utf-8")
-        assert f"pattern: {provider.PROVIDER_SPAN}" in text

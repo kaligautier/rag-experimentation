@@ -28,9 +28,13 @@ confidence intervals, judge caveats and commands.
 [`eval/provider.py`](eval/provider.py) asks the running API's agent each question
 over HTTP (`POST /run`, one ADK session per case) and returns its answer alongside
 the passages of the `search_documents` calls found in the returned events. The
-context assertions grade the passages retrieved during that run; the tool calls are
-replayed as spans for Promptfoo's trace and trajectory assertions. Each suite starts
+context assertions grade the passages retrieved during that run. Each suite starts
 this API on the evaluation database, and stops it at the end.
+
+The run is judged as a black box, from its answer, and as a white box, from what
+happened inside: the API exports the OpenTelemetry spans of the agent, its model calls,
+its tools and the search to Promptfoo, in the trace of the case. See
+[Tracing](eval/README.md#tracing).
 
 Live runs call models and can incur costs; CI does not run them. The ADK
 reference-answer evaluation is documented in its [overview](eval/rag/correctness/OVERVIEW.md).

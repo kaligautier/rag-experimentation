@@ -413,6 +413,22 @@ def should_print_rank_labels_and_passages_from_the_search_endpoint(
     }
 
 
+@pytest.mark.parametrize("mode", ["dense", "hybrid"])
+def should_send_the_trace_of_the_case_to_the_search(modules, monkeypatch, mode):
+    requests = _search_api(
+        monkeypatch, modules.retrievers, lambda request: httpx.Response(503, json={})
+    )
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    options = {"config": {"mode": mode}}
+
+    modules.retrieve.call_api("Question", options, {"traceparent": traceparent})
+    modules.retrieve.call_api("Question", options, {})
+
+    traced, untraced = requests
+    assert traced.headers["traceparent"] == traceparent
+    assert "traceparent" not in untraced.headers
+
+
 def should_report_a_failed_search_as_a_provider_error(modules, monkeypatch):
     _search_api(
         monkeypatch,

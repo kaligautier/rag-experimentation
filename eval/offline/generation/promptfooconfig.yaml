@@ -1,7 +1,9 @@
 # yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
-# One agent run per case, judged on every dimension, so verdicts can be crossed on
-# the same answer: correct but ungrounded = parametric memory, grounded but wrong =
-# retrieval or noise, neither = hallucination. Metric names are the columns in `just eval-view`.
+# One agent run per case, over HTTP, judged on every dimension: as a black box (the
+# answer) and as a white box (the spans of the API and the passages it retrieved).
+# Verdicts can be crossed on the same answer: correct but ungrounded = parametric
+# memory, grounded but wrong = retrieval or noise, neither = hallucination. Metric names
+# are the columns in `just eval-view`.
 description: RAG offline - generation (one answer, every dimension)
 prompts:
 - '{{query}}'
@@ -46,24 +48,7 @@ defaultTest:
         config:
           apiKeyEnvar: PROMPTFOO_GRADER_API_KEY
   assert:
-  # Harness: one provider span per case, no failed span.
-  - type: trace-span-count
-    metric: harness
-    value:
-      pattern: rag_http_provider
-      min: 1
-      max: 1
-  - type: trace-error-spans
-    metric: harness
-    value:
-      max_count: 0
-  # Trajectory: the query names no tool, so this is the agent's own decision to retrieve.
-  - type: trajectory:tool-used
-    metric: retrieval_decision
-    value:
-      name: search_documents
-      min: 1
-      max: 3
+  # ---- Black box: the text of the answer, as any client of the API reads it.
   # Correctness, by code first: the key fact of the reference.
   - type: regex
     metric: exact_fact
@@ -93,25 +78,7 @@ defaultTest:
       réponse fausse : la fidélité aux documents est mesurée à part (groundedness).
       Le champ pass vaut true pour PARFAITE et ACCEPTABLE. Commence la raison par la
       catégorie.
-  # Retrieval inside the agent: share of reference claims present in what it retrieved.
-  - type: context-recall
-    metric: context_recall
-    value: '{{reference}}'
-    contextTransform: context.metadata.documents
-    threshold: 1
   # Diagnostics (weight 0: always pass, kept out of the pass rate, still reported).
-  # Groundedness becomes blocking once its false-failure rate is measured (eval/README.md).
-  - type: context-faithfulness
-    metric: groundedness
-    contextTransform: context.metadata.documents
-    threshold: 1
-    weight: 0
-  # Share of retrieved context needed; with top_k=5 one useful chunk scores 0.2.
-  - type: context-relevance
-    metric: context_relevance
-    contextTransform: context.metadata.documents
-    threshold: 0.2
-    weight: 0
   # Regenerated-question similarity; checks no fact, weakly correlated with humans.
   - type: answer-relevance
     metric: answer_relevance
@@ -137,6 +104,62 @@ defaultTest:
     value: '{{reference}}'
     contextTransform: output
     threshold: 1
+    weight: 0
+  # ---- White box: how the API got there. The trace and trajectory assertions read the
+  # spans that it exports, the context ones the passages that its search returned.
+  # Harness: the API ran once for this case and sent its spans, and no span failed.
+  # Without the first check, an API that exports nothing would pass the second one.
+  - type: trace-span-count
+    metric: harness
+    value:
+      pattern: invoke_workflow *
+      min: 1
+      max: 1
+  - type: trace-error-spans
+    metric: harness
+    value:
+      max_count: 0
+  # Trajectory: the query names no tool, so this is the agent's own decision to retrieve.
+  - type: trajectory:tool-used
+    metric: retrieval_decision
+    value:
+      name: search_documents
+      min: 1
+      max: 3
+  # Retrieval inside the agent: share of reference claims present in what it retrieved.
+  - type: context-recall
+    metric: context_recall
+    value: '{{reference}}'
+    contextTransform: context.metadata.documents
+    threshold: 1
+  # Diagnostics (weight 0).
+  # Groundedness becomes blocking once its false-failure rate is measured (eval/README.md).
+  - type: context-faithfulness
+    metric: groundedness
+    contextTransform: context.metadata.documents
+    threshold: 1
+    weight: 0
+  # Share of retrieved context needed; with top_k=5 one useful chunk scores 0.2.
+  - type: context-relevance
+    metric: context_relevance
+    contextTransform: context.metadata.documents
+    threshold: 0.2
+    weight: 0
+  # Model calls: at most one per allowed search, and the answer.
+  - type: trace-span-count
+    metric: model_calls
+    value:
+      pattern: generate_content *
+      min: 1
+      max: 4
+    weight: 0
+  # Time of one search in the API, embedding call included. The limit is provisional:
+  # no baseline has been measured with these spans.
+  - type: trace-span-duration
+    metric: search_latency
+    value:
+      pattern: rag.search
+      max: 5000
     weight: 0
 # Named scores are sums over the run; __count is the number of rows.
 derivedMetrics:

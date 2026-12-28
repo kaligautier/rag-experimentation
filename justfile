@@ -128,7 +128,7 @@ eval-abstention *args:
 eval-retrieval *args:
     @just _eval-suite retrieval "$@"
 
-# Recreate the rag_eval database, migrate it and index the evaluation corpus with the configured embedding model. A database of your own (RAG_EVAL_DB_URL) is never erased: it must be migrated and empty
+# Recreate the rag_eval database, migrate it and index the evaluation corpus with EmbeddingGemma 2 (or RAG_EVAL_EMBEDDING_MODEL). A database of your own (RAG_EVAL_DB_URL) is never erased: it must be migrated and empty
 [group('eval')]
 eval-index: _check-uv
     #!/usr/bin/env bash
@@ -144,6 +144,8 @@ eval-index: _check-uv
     fi
     export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    # The same model as eval-api: a search is refused on vectors of another one.
+    export RAG_EMBEDDING_MODEL="${RAG_EVAL_EMBEDDING_MODEL:-embeddinggemma-2}"
     PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
 
 # Serve the API on the rag_eval database, as each suite does for itself. To debug a suite, run it in another terminal and give the suite RAG_EVAL_API_URL=http://127.0.0.1:8001
@@ -155,6 +157,10 @@ eval-api port="8001": _check-uv
     # The evaluation database, never the development one.
     export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    # Pinned local models, so a .env that names a paid one cannot be evaluated by mistake;
+    # override with RAG_EVAL_MODEL / RAG_EVAL_EMBEDDING_MODEL (then run eval-index again).
+    export LITELLM_MODEL="${RAG_EVAL_MODEL:-openai/gemma-4-12b}"
+    export RAG_EMBEDDING_MODEL="${RAG_EVAL_EMBEDDING_MODEL:-embeddinggemma-2}"
     # Pinned search settings, so a stale .env (e.g. an old 0.6 threshold) cannot filter
     # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
     export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
@@ -164,6 +170,16 @@ eval-api port="8001": _check-uv
     # The suites send no token, and this server listens on this machine only. Empty, not
     # unset: the application would read it again from .env.
     export ADK_API_TOKEN=
+    # The spans of the agent and of the search go to Promptfoo's receiver, which files
+    # them under the case named by the request's traceparent.
+    export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://127.0.0.1:4318/v1/traces"
+    export OTEL_SERVICE_NAME=rag-api
+    # Promptfoo reads the trace just after the answer and stops waiting once two reads,
+    # 250 ms apart, see as many spans. The default delay between exports is 5 s.
+    export OTEL_BSP_SCHEDULE_DELAY=100
+    # Tool arguments, prompts and answers go in the spans: the corpus and the questions
+    # are test data. Without this variable, ADK leaves them out.
+    export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
     cd src && uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port {{ port }}
 
 # ADK evaluation of the answers, judged on Vertex AI (billable): rag_correctness or rag_correctness_gr20
@@ -216,7 +232,7 @@ _eval-suite suite *args: _check-uv
     cd {{ source_directory() }}
     case "{{ suite }}" in generation|abstention|retrieval) ;; *) exit 2 ;; esac
     if [ -n "${RAG_EVAL_API_URL:-}" ]; then
-        for name in RAG_EVAL_TOP_K RAG_EVAL_SIMILARITY_THRESHOLD RAG_EVAL_DB_URL; do
+        for name in RAG_EVAL_MODEL RAG_EVAL_EMBEDDING_MODEL RAG_EVAL_TOP_K RAG_EVAL_SIMILARITY_THRESHOLD RAG_EVAL_DB_URL; do
             if [ -n "${!name:-}" ]; then
                 echo "$name acts only on an API that the suite starts: give it to the server at $RAG_EVAL_API_URL instead, and run the suite with $name= if .env sets it" >&2
                 exit 1

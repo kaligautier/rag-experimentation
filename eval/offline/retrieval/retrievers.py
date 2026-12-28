@@ -114,11 +114,19 @@ async def bm25_sections(query: str, top_k: int) -> list[Section]:
     return [sections[index] for score, index in ranked[:top_k] if score > 0]
 
 
-async def dense_sections(query: str, top_k: int, hierarchical: bool) -> list[Section]:
-    """Ask the API's search endpoint and read only its public result fields."""
+async def dense_sections(
+    query: str, top_k: int, hierarchical: bool, traceparent: str | None = None
+) -> list[Section]:
+    """Ask the API's search endpoint and read only its public result fields.
+
+    With ``traceparent``, the spans of the search join the trace of the case.
+    """
     api_url = (os.environ.get("RAG_EVAL_API_URL") or DEFAULT_API_URL).rstrip("/")
     async with httpx.AsyncClient(
-        base_url=api_url, timeout=SEARCH_TIMEOUT_SECONDS, mounts=direct_mounts(api_url)
+        base_url=api_url,
+        timeout=SEARCH_TIMEOUT_SECONDS,
+        mounts=direct_mounts(api_url),
+        headers={"traceparent": traceparent} if traceparent else None,
     ) as client:
         response = await client.post(
             "/rag/search",
@@ -154,7 +162,11 @@ def reciprocal_rank_fusion(rankings: list[list[Section]], top_k: int) -> list[Se
     return [by_label[key] for key in ordered[:top_k]]
 
 
-async def hybrid_sections(query: str, top_k: int) -> list[Section]:
-    dense = await dense_sections(query, HYBRID_DEPTH, hierarchical=False)
+async def hybrid_sections(
+    query: str, top_k: int, traceparent: str | None = None
+) -> list[Section]:
+    dense = await dense_sections(
+        query, HYBRID_DEPTH, hierarchical=False, traceparent=traceparent
+    )
     lexical = await bm25_sections(query, HYBRID_DEPTH)
     return reciprocal_rank_fusion([dense, lexical], top_k)

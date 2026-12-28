@@ -136,14 +136,18 @@ curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
 
 ## See what happened for a question
 
-The Trace tab of `/dev-ui` shows every model call made for a question, with its duration:
+The Trace tab of `/dev-ui` shows every model call made for a question and the steps of
+the search, with their duration:
 
-| Span | Call |
+| Span | Call or step |
 | --- | --- |
 | `classify <model>` | Choice of the [domain](RAG.md#let-a-model-choose-the-domain), with the label and its probability |
 | `generate_content <model>` | Each call of the agent to its model |
 | `execute_tool <tool>` | Each tool |
+| `rag.search` | The whole search: its settings, the number of passages and the best similarity, never the question |
 | `embeddings <model>` | The question, embedded for the search: how many texts, never the texts |
+| `rag.vector_search` | The query to pgvector |
+| `rag.merge_parents` | Passages replaced by their section, when the search is hierarchical |
 
 By default, the spans hold no prompt. Set
 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` before you start the API to

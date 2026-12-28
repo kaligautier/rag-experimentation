@@ -3,14 +3,14 @@
 Each case opens its own ADK session (``POST /apps/{app}/users/{user}/sessions/{id}``)
 and sends the question to ``POST /run``, as any client would. The events it returns
 carry the answer, the agent's ``search_documents`` calls with their passages, and the
-token usage. The search calls are replayed as OpenTelemetry tool spans under the
-case's trace, so Promptfoo's trajectory assertions see what the agent did.
+token usage: the black box. The requests carry the ``traceparent`` of the case, so the
+spans that the API exports (agent, model calls, tools, search) join the trace that
+Promptfoo judges: the white box.
 
 The API must run on the evaluation database: each suite starts its own, unless
 ``RAG_EVAL_API_URL`` names one that is already running.
 """
 
-import json
 import logging
 import os
 from contextlib import contextmanager
@@ -22,7 +22,7 @@ import httpx
 from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.propagate import extract
+from opentelemetry.propagate import extract, inject
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -134,9 +134,15 @@ def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Iterator[None
 
 
 def _client(options: dict[str, Any]) -> httpx.Client:
+    """A client whose requests continue the current span's trace in the API."""
     url = _api_url(options)
+    headers: dict[str, str] = {}
+    inject(headers)
     return httpx.Client(
-        base_url=url, timeout=_timeout(options), mounts=direct_mounts(url)
+        base_url=url,
+        timeout=_timeout(options),
+        mounts=direct_mounts(url),
+        headers=headers,
     )
 
 
@@ -269,27 +275,6 @@ def _capture_documents(calls: list[dict], *, require_search: bool = True) -> dic
     }
 
 
-def _replay_tool_spans(calls: list[dict]) -> None:
-    """One child span per tool call, so trajectory assertions can count them."""
-    tracer = trace.get_tracer("rag.eval")
-    for call in calls:
-        with tracer.start_as_current_span(f"execute_tool {call['name']}") as span:
-            span.set_attributes(
-                {
-                    "gen_ai.tool.name": str(call["name"]),
-                    "gen_ai.tool.call.id": call["id"],
-                    "gen_ai.tool.call.arguments": json.dumps(call["args"]),
-                }
-            )
-            response = call["response"]
-            # The application's tools answer a status; ADK answers an ``error`` alone
-            # for a call it refuses (unknown tool, missing argument).
-            if isinstance(response, dict) and (
-                response.get("error") or response.get("status") == "error"
-            ):
-                span.set_status(trace.StatusCode.ERROR)
-
-
 def _recorded_error(options: dict[str, Any], session_path: str) -> str | None:
     """The run's error code: a 500 body hides it, the stored session keeps it.
 
@@ -335,7 +320,6 @@ def _ask_agent(prompt: str, options: dict[str, Any], session_id: str) -> list[di
 def _run_case(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> dict:
     events = _ask_agent(prompt, options, _session_id(context))
     calls = _tool_calls(events)
-    _replay_tool_spans(calls)
     evidence = _capture_documents(calls, require_search=_require_search(options))
     return {
         "output": _final_text(events),
