@@ -29,6 +29,7 @@ class ErrorCode(Enum):
 
     # Access errors (2xxx)
     ADMIN_REQUIRED = 2001
+    HOST_NOT_ALLOWED = 2002
 
     # External dependency errors (3xxx)
     TOOL_EXECUTION_ERROR = 3001
@@ -60,6 +61,7 @@ HTTP_STATUS_CODES = {
     ErrorCode.DUPLICATE_DOMAIN: 409,
     ErrorCode.DOMAIN_NOT_EMPTY: 409,
     ErrorCode.ADMIN_REQUIRED: 403,
+    ErrorCode.HOST_NOT_ALLOWED: 403,
     ErrorCode.TOOL_EXECUTION_ERROR: 502,
     ErrorCode.EMBEDDING_ERROR: 502,
     ErrorCode.EMBEDDING_UNAVAILABLE: 503,
@@ -105,6 +107,10 @@ ERROR_MESSAGES = {
     ),
     ErrorCode.ADMIN_REQUIRED: (
         "This route needs the admin token in the X-Admin-Token header"
+    ),
+    ErrorCode.HOST_NOT_ALLOWED: (
+        "The API does not answer to this host name; add it to ALLOWED_HOSTS if it is "
+        "one of its names"
     ),
     ErrorCode.TOOL_EXECUTION_ERROR: "Tool execution failed",
     ErrorCode.EMBEDDING_ERROR: "Embedding provider returned an invalid response",
@@ -309,3 +315,9 @@ class AdminRequiredError(_CodedError):
     """The request does not carry the admin token, or none is configured."""
 
     code = ErrorCode.ADMIN_REQUIRED
+
+
+class HostNotAllowedError(_CodedError):
+    """The request is addressed to a host name that is not one of this API."""
+
+    code = ErrorCode.HOST_NOT_ALLOWED

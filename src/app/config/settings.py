@@ -229,6 +229,13 @@ class Settings(BaseSettings):
         "question is out of domain (OOD) and the search covers every document",
     )
 
+    # Names of the API, checked when ADK_API_TOKEN is not set
+    ALLOWED_HOSTS: str = Field(
+        default="",
+        description="Host names, separated by commas, that the API answers to besides "
+        "localhost, 127.0.0.1 and [::1] when ADK_API_TOKEN is not set",
+    )
+
     # Access to the admin routes
     ADMIN_API_TOKEN: SecretStr | None = Field(
         default=None,
