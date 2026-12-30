@@ -1,7 +1,10 @@
 """Calculator service - Business logic for mathematical operations."""
 
 import logging
+import math
 from enum import Enum
+
+from app.utils.error import InvalidInputError
 
 logger = logging.getLogger(__name__)
 
@@ -13,6 +16,32 @@ class Operation(str, Enum):
     SUBTRACT = "subtract"
     MULTIPLY = "multiply"
     DIVIDE = "divide"
+
+
+def _is_finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer that no float can hold
+        return False
+
+
+def _require_number(name: str, value: object) -> None:
+    """Refuse what the operators would accept without computing: "x" * 10**10.
+
+    The value comes from a model, which can ignore the declared type. The error names
+    the type only: the value can be a text of the question.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        kind = type(value).__name__
+        raise InvalidInputError(
+            f"'{name}' must be a number, not {kind}",
+            details={"argument": name, "type": kind},
+        )
+    if not _is_finite(value):
+        raise InvalidInputError(
+            f"'{name}' is not a finite number, or is too large",
+            details={"argument": name},
+        )
 
 
 class CalculatorClient:
@@ -63,8 +92,11 @@ class CalculatorClient:
             dict: Calculation result with operation details
 
         Raises:
+            InvalidInputError: If a or b is not a finite number
             ValueError: If operation fails
         """
+        _require_number("a", a)
+        _require_number("b", b)
         logger.debug(f"Calculating: {operation.value}({a}, {b})")
 
         # Map operations to methods
@@ -78,6 +110,8 @@ class CalculatorClient:
         # Execute operation
         try:
             result = operations[operation](a, b)
+            if isinstance(result, float) and not math.isfinite(result):
+                raise ValueError("The result is too large")
         except ValueError as e:
             # Re-raise with operation context
             raise ValueError(f"Operation '{operation.value}' failed: {e}") from e
