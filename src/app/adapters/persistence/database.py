@@ -1,8 +1,9 @@
 """Async SQLAlchemy engine and sessions for the Liquibase-managed RAG schema."""
 
 import logging
+import os
 
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncSession,
@@ -17,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 # The first version with subvector().
 MIN_PGVECTOR_VERSION = (0, 7)
+
+# From a container, host.docker.internal is the machine that runs it.
+LOCAL_DATABASE_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 
 async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -> None:
@@ -60,6 +64,32 @@ async def _warn_about_old_pgvector(connection: AsyncConnection) -> None:
             "fails. Update the extension.",
             version,
             *MIN_PGVECTOR_VERSION,
+        )
+
+
+def _warn_about_unverified_server(db_url: str) -> None:
+    """Say that another server could pose as a remote database and get the password.
+
+    asyncpg reads the hosts and the mode in the URL, else in PGHOST and PGSSLMODE.
+    ``require`` encrypts the connection without checking who answers; only
+    ``verify-full`` checks the certificate and the host name.
+    """
+    url = make_url(db_url)
+    _, arguments = url.get_dialect()().create_connect_args(url)
+    hosts = arguments.get("host") or os.environ.get("PGHOST", "")
+    if isinstance(hosts, str):
+        hosts = hosts.split(",")
+    if all(
+        not host or host in LOCAL_DATABASE_HOSTS or host.startswith("/")
+        for host in hosts
+    ):
+        return
+    mode = str(arguments.get("ssl") or os.environ.get("PGSSLMODE") or "prefer")
+    if mode.replace("_", "-") != "verify-full":
+        logger.warning(
+            "The database server is not verified (ssl=%s): use ssl=verify-full in "
+            "RAG_DB_URL, with the CA certificate in PGSSLROOTCERT. See docs/SETUP.md.",
+            mode,
         )
 
 
@@ -113,6 +143,7 @@ async def init_db() -> None:
     Missing tables stop startup. Incompatible vectors only block embedding
     operations, so stored documents remain browsable until they are migrated.
     """
+    _warn_about_unverified_server(settings.rag.DB_URL)
     async with _async_engine.connect() as connection:
         try:
             await require_embedding_schema(connection)
