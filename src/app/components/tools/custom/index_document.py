@@ -3,6 +3,7 @@
 import logging
 
 from google.adk.tools import ToolContext
+from google.adk.tools.function_tool import FunctionTool
 
 from app.components.tools.custom._errors import tool_error_result
 from app.components.tools.custom._session import session_domain
@@ -63,3 +64,7 @@ async def index_document(
             title=title, chunk_count=result.chunk_count, domain=stored
         ),
     }
+
+
+# The user approves each call: a passage that the agent reads could ask for one.
+index_document_tool = FunctionTool(func=index_document, require_confirmation=True)

@@ -1,6 +1,7 @@
 """FastAPI application factory."""
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 
@@ -13,6 +14,7 @@ from starlette.exceptions import HTTPException
 from app.adapters.llm import get_embeddings_client
 from app.adapters.persistence.database import close_db, init_db
 from app.config.settings import settings
+from app.middleware.host_check import HostCheckMiddleware
 from app.routes import admin, rag
 from app.utils.error import AppError, ErrorCode
 
@@ -119,7 +121,8 @@ def create_app() -> FastAPI:
     """Create and configure the FastAPI application instance.
 
     ADK provides ``/health``, and asks for a bearer token on every other route when
-    ADK_API_TOKEN is set.
+    ADK_API_TOKEN is set. Without a token, only the names of this machine and those of
+    ALLOWED_HOSTS are answered, so that a web page cannot use the API through its own.
     """
 
     # Create FastAPI app with ADK integration
@@ -139,6 +142,17 @@ def create_app() -> FastAPI:
     app.include_router(rag.router)
     app.include_router(admin.router)
     register_error_handlers(app)
+
+    # ADK reads the token from the environment too: it is not a setting. A web page
+    # cannot know it, so the names need no check then. ADK's own check, ``bind_host``,
+    # does not suit a container, which listens on every address.
+    if not os.environ.get("ADK_API_TOKEN"):
+        names = [name.strip() for name in settings.ALLOWED_HOSTS.split(",")]
+        app.add_middleware(
+            HostCheckMiddleware,
+            allowed_hosts=[name for name in names if name],
+            refuse=app_error_handler,
+        )
 
     logger.info(
         f"FastAPI application created: {settings.APP_NAME} v{settings.APP_VERSION}"

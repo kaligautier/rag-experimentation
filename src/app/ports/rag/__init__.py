@@ -239,5 +239,6 @@ class TextChunkerPort(ABC):
         """Split text into chunks.
 
         Raises:
-            DocumentLimitError: The text gives more than ``max_chunks`` chunks.
+            DocumentLimitError: The text gives more than ``max_chunks`` chunks, or a
+                heading is too long to repeat in each of them.
         """

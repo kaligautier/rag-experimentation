@@ -4,13 +4,17 @@ It asks one typed question and returns a label with its probability, without gen
 any text. The model is behind the LiteLLM proxy: see DOMAIN_ROUTER_MODEL.
 """
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from google.adk.labs.classifiers import BaseClassifier, Choice, ChoiceAnswer
+from google.adk.telemetry import TelemetryConfig
+from opentelemetry.trace import Span
 
 from app.adapters.llm.decision_model import create_classifier
 from app.config.settings import settings
+from app.utils.tracing import model_call_span
 
 # In French, like the questions that this wording was measured on: see docs/RAG.md.
 INSTRUCTIONS = "De quel domaine parle cette question ?"
@@ -48,13 +52,51 @@ class DomainClassifier:
             question: The question of the user, as it was written
             domains: What each domain is about, in a few words; two domains at least
         """
-        response = await self.classifier.classify(
-            input=question,
-            questions={"domain": Choice(instructions=INSTRUCTIONS, criteria=domains)},
-        )
-        answer = response.answers["domain"]
-        if not isinstance(answer, ChoiceAnswer):
-            return None
-        return DomainChoice(
-            domain=answer.choice, probability=answer.probabilities[answer.choice]
-        )
+        choice = Choice(instructions=INSTRUCTIONS, criteria=domains)
+        with model_call_span("classify", settings.DOMAIN_ROUTER_MODEL) as span:
+            if captures_content():
+                _trace_request(span, question, domains)
+            response = await self.classifier.classify(
+                input=question, questions={"domain": choice}
+            )
+            answer = response.answers["domain"]
+            if not isinstance(answer, ChoiceAnswer):
+                return None
+            probability = answer.probabilities[answer.choice]
+            span.set_attribute("classifier.choice", answer.choice)
+            span.set_attribute("classifier.probability", probability)
+            if captures_content():
+                _trace_answer(span, answer)
+        return DomainChoice(domain=answer.choice, probability=probability)
+
+
+def captures_content() -> bool:
+    """Whether the spans may hold texts: the setting that ADK reads for its own.
+
+    It is OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT, off by default.
+    """
+    return TelemetryConfig().should_add_content_to_experimental_spans
+
+
+def _trace_request(span: Span, question: str, domains: Mapping[str, str]) -> None:
+    """Everything the model reads, to ask it again from the trace alone."""
+    span.set_attribute("gen_ai.system_instructions", _json([_text(INSTRUCTIONS)]))
+    span.set_attribute(
+        "gen_ai.input.messages", _json([{"role": "user", "parts": [_text(question)]}])
+    )
+    span.set_attribute("classifier.criteria", _json(dict(domains)))
+
+
+def _trace_answer(span: Span, answer: ChoiceAnswer) -> None:
+    parts = [_text(_json(dict(answer.probabilities)))]
+    span.set_attribute(
+        "gen_ai.output.messages", _json([{"role": "assistant", "parts": parts}])
+    )
+
+
+def _text(content: str) -> dict[str, str]:
+    return {"type": "text", "content": content}
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)

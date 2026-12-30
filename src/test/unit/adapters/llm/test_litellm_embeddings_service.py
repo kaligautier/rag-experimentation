@@ -557,3 +557,29 @@ async def should_close_without_connecting_when_unused(proxy, client):
     await client.close()
 
     assert proxy.connections == 0
+
+
+async def should_trace_each_request_without_its_texts(client, proxy, spans):
+    await client.embed_documents([SECRET_TEXT, "b", "c"])
+
+    traced = [(span.name, dict(span.attributes)) for span in spans.get_finished_spans()]
+    expected = {
+        "gen_ai.operation.name": "embeddings",
+        "gen_ai.request.model": "embeddinggemma-2",
+        "gen_ai.embeddings.dimension.count": MODEL_DIMENSIONS,
+    }
+    assert traced == [
+        ("embeddings embeddinggemma-2", expected | {"embeddings.input_count": 2}),
+        ("embeddings embeddinggemma-2", expected | {"embeddings.input_count": 1}),
+    ]
+
+
+async def should_trace_a_failed_request_without_its_texts(client, proxy, spans):
+    proxy.status = 500
+
+    with pytest.raises(EmbeddingError):
+        await client.embed_query(SECRET_TEXT)
+
+    [span] = spans.get_finished_spans()
+    assert span.attributes["error.type"] == "EmbeddingError"
+    assert SECRET_TEXT not in span.to_json()

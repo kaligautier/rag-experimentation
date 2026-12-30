@@ -1,5 +1,7 @@
 """One typed question to the decision model, and its answer read back."""
 
+import json
+
 import pytest
 from google.adk.labs.classifiers import (
     BaseClassifier,
@@ -7,6 +9,7 @@ from google.adk.labs.classifiers import (
     ClassifierResponse,
     RefusalAnswer,
 )
+from opentelemetry.trace import StatusCode
 from pydantic import Field
 
 from app.components.classifiers import domain_classifier
@@ -58,3 +61,64 @@ def should_use_the_model_of_the_settings(monkeypatch, model):
     DomainClassifier()
 
     assert created == [model]
+
+
+SURE = ChoiceAnswer(choice="python-ia", probabilities={"gr20": 0.03, "python-ia": 0.97})
+CONTENT = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
+
+
+async def should_trace_the_choice_without_the_question_by_default(monkeypatch, spans):
+    monkeypatch.setenv(CONTENT, "NO_CONTENT")
+    monkeypatch.setattr(settings, "DOMAIN_ROUTER_MODEL", "julia-1")
+
+    await DomainClassifier(FakeModel(answer=SURE)).classify("C'est quoi ?", DOMAINS)
+
+    [span] = spans.get_finished_spans()
+    assert span.name == "classify julia-1"
+    assert dict(span.attributes) == {
+        "gen_ai.operation.name": "classify",
+        "gen_ai.request.model": "julia-1",
+        "classifier.choice": "python-ia",
+        "classifier.probability": 0.97,
+    }
+
+
+async def should_trace_what_the_model_read_when_the_content_is_captured(
+    monkeypatch, spans
+):
+    monkeypatch.setenv(CONTENT, "SPAN_ONLY")
+
+    await DomainClassifier(FakeModel(answer=SURE)).classify("C'est quoi ?", DOMAINS)
+
+    [span] = spans.get_finished_spans()
+    sent = {
+        name: json.loads(span.attributes[name])
+        for name in ("gen_ai.system_instructions", "gen_ai.input.messages")
+    }
+    assert sent == {
+        "gen_ai.system_instructions": [
+            {"type": "text", "content": domain_classifier.INSTRUCTIONS}
+        ],
+        "gen_ai.input.messages": [
+            {"role": "user", "parts": [{"type": "text", "content": "C'est quoi ?"}]}
+        ],
+    }
+    assert json.loads(span.attributes["classifier.criteria"]) == DOMAINS
+    [answer] = json.loads(span.attributes["gen_ai.output.messages"])
+    assert json.loads(answer["parts"][0]["content"]) == SURE.probabilities
+
+
+async def should_trace_a_failure_without_its_message(monkeypatch, spans):
+    async def fail(self, *, input, questions):
+        raise ValueError(f"cannot read {input}")
+
+    monkeypatch.setattr(FakeModel, "classify", fail)
+
+    with pytest.raises(ValueError):
+        await DomainClassifier(FakeModel(answer=SURE)).classify("Secret", DOMAINS)
+
+    [span] = spans.get_finished_spans()
+    assert span.attributes["error.type"] == "ValueError"
+    assert span.status.status_code is StatusCode.ERROR
+    # The message can quote the question.
+    assert (span.status.description, span.events) == (None, ())

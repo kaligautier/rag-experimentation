@@ -47,7 +47,7 @@ time_client = TimeClient()
 ```python
 # components/tools/custom/example_tool.py, shortened
 def get_current_time(
-    timezone: Optional[str] = None,
+    timezone: str | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
     """Get the current date and time."""
@@ -67,7 +67,11 @@ their services need adapters: see [Architecture](ARCHITECTURE.md).
 
 `calculate` declares `operation: Operation`: the model sees the allowed values. ADK passes an
 `Operation` member, or the raw string when the model sent another value, so the tool converts
-it with `Operation(operation)` and returns the `ValueError` as an `INVALID_INPUT` error.
+it with `Operation(operation)` and returns an `INVALID_INPUT` error for an unknown one.
+
+ADK does not check the other types: the tool reads a text such as `"10"` as a number, and the
+service refuses an `a` or a `b` that is not a finite number, because `"x" * 10**10` would fill
+the memory.
 
 ## Testing Strategy
 

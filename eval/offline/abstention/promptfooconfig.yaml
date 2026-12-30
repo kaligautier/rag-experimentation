@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
 # Negative cases: absent answers, false premises, and questions for another tool.
-# Each case adds its own trajectory assertion (searched first, or must not search).
+# Judged over HTTP as a black box (the answer) and a white box (the spans): each case
+# adds its own trajectory assertion (searched first, or must not search).
 description: RAG offline - abstention (refuse, correct the premise, or use another tool)
 prompts:
 - '{{query}}'
@@ -27,16 +28,7 @@ defaultTest:
           temperature: 0
           apiKeyEnvar: PROMPTFOO_GRADER_API_KEY
   assert:
-  - type: trace-span-count
-    metric: harness
-    value:
-      pattern: promptfoo_google_adk_provider
-      min: 1
-      max: 1
-  - type: trace-error-spans
-    metric: harness
-    value:
-      max_count: 0
+  # Black box: the text of the answer.
   # Binary rubric. llm-rubric does not see the question unless it is interpolated.
   - type: llm-rubric
     metric: abstention
@@ -49,6 +41,19 @@ defaultTest:
       accepte une prémisse fausse. Citer le document consulté ou rappeler un fait
       voisin présenté comme tel (« le document indique 17 refuges ») ne fait pas
       échouer la réponse. En cas d'échec, cite la phrase fautive.
+  # White box: the spans that the API exports. Each case adds its trajectory assertion.
+  # Harness: the API ran once for this case and sent its spans, and no span failed.
+  # Without the first check, an API that exports nothing would pass the second one.
+  - type: trace-span-count
+    metric: harness
+    value:
+      pattern: invoke_workflow *
+      min: 1
+      max: 1
+  - type: trace-error-spans
+    metric: harness
+    value:
+      max_count: 0
 tests: file://../datasets/unanswerable.yaml
 tracing:
   enabled: true

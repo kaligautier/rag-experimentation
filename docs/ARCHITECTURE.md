@@ -9,6 +9,7 @@ provide the database, the models and the storage. Google ADK runs the agent.
 
 ```
 main.py, application.py          FastAPI app and error handlers
+middleware/                      check of the Host header, before every route
 routes/, components/             HTTP routes; ADK agent, tools and hooks
         │
         ▼
@@ -17,7 +18,7 @@ dependencies.py                  gives the services their adapters
         ▼
 services/ ──> ports/ <── adapters/     logic; what it needs; what provides it
 
-config/, utils/                  settings, errors, logging: used by every layer
+config/, utils/                  settings, errors, logging, spans: used by every layer
 ```
 
 ## Key Decisions
@@ -113,8 +114,8 @@ never changes, whatever the folder is called. Here it is a `Workflow` with one n
 ## Error Handling
 
 Services and adapters raise a typed `AppError` subclass for anything a client can see. The
-calculator is the exception: it raises `ValueError`, which its tool converts to
-`InvalidInputError`. Then:
+calculator is the exception: it raises a plain `ValueError` for a division by zero or a
+result that is too large, which its tool converts to `InvalidInputError`. Then:
 
 - a route lets it through, and the handlers of `application.py` render its status with
   `{error_code, message, details}`;

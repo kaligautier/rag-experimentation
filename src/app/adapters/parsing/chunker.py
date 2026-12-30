@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
@@ -30,6 +30,15 @@ logger = logging.getLogger(__name__)
 # Splitting is pure computation: on the event loop, one large file would stop every
 # other request. One thread is enough, and NLTK loads its data without a lock.
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chunker")
+
+# Each chunk repeats its heading and holds the titles above it: a long one above many
+# short sections would fill the memory. In characters, because one token can stand for
+# more than a hundred spaces.
+MAX_HEADINGS_LENGTH = 2000
+
+# Stops the cutting of a section when that many parts are far above what the document
+# may still hold.
+_RequireRoom = Callable[[int], None]
 
 
 def _cut_at_headings(text: str) -> Iterator[tuple[re.Match[str] | None, str]]:
@@ -62,33 +71,82 @@ class _Section:
     def content(self) -> str:
         return "\n\n".join([self.own_text, *(c.content for c in self.children)])
 
-    @property
-    def size(self) -> int:
-        """How many sections it holds, itself included."""
-        return 1 + sum(child.size for child in self.children)
-
-    def prune(self) -> bool:
-        """Drop the headings without any text below, and say if this one remains."""
-        self.children = [child for child in self.children if child.prune()]
-        return self.has_body or bool(self.children)
-
 
 def _read_section(
     heading: re.Match[str] | None, content: str, ancestors: list[_Section]
 ) -> _Section:
     """Describe a section by its own heading and the titles above it."""
+    title = heading[2].strip() if heading else ""
     titles = [
         ancestor.metadata.section_title
         for ancestor in ancestors
         if ancestor.metadata.section_title
     ]
+    # The whole line, not the title: an oversized section repeats its spaces too.
+    length = sum(map(len, titles)) + (len(heading[0]) if heading else 0)
+    if length > MAX_HEADINGS_LENGTH:
+        raise DocumentLimitError(
+            f"A heading and those above it exceed {MAX_HEADINGS_LENGTH} characters",
+            details={
+                "limit_characters": MAX_HEADINGS_LENGTH,
+                "heading_characters": length,
+            },
+        )
     metadata = ChunkMetadata(
         header_path=f"/{'/'.join(titles)}/" if titles else "/",
-        section_title=(heading[2].strip() or None) if heading else None,
+        section_title=title or None,
         header_level=len(heading[1]) if heading else None,
     )
     body = content.partition("\n")[2] if heading else content
     return _Section(content, metadata, has_body=bool(body.strip()))
+
+
+class _SectionTree:
+    """Nest each section under the closest heading of a higher level.
+
+    A section joins the tree when it ends: a heading without any text below never
+    does, and one section too many is refused before the next one is read.
+    """
+
+    def __init__(self, max_chunks: int | None) -> None:
+        self.roots: list[_Section] = []
+        # The section being read and those above it, from the highest level.
+        self._open: list[_Section] = []
+        self._count = 0
+        self._max_chunks = max_chunks
+
+    def add(self, heading: re.Match[str] | None, content: str) -> None:
+        """Start a section, which ends those of the same level or below."""
+        self.close_from(len(heading[1]) if heading else 0)
+        section = _read_section(heading, content, self._open)
+        if heading:
+            self._open.append(section)
+        else:
+            self._close(section)
+
+    def close_from(self, level: int) -> None:
+        """End the open sections of this level and below."""
+        while self._open and self._open[-1].level >= level:
+            self._close(self._open.pop())
+
+    def _close(self, section: _Section) -> None:
+        if not (section.has_body or section.children):
+            return
+        # Each section is at least one chunk: refuse before counting any token.
+        self._count += 1
+        _require_chunk_count(self._count, self._max_chunks)
+        siblings = self._open[-1].children if self._open else self.roots
+        siblings.append(section)
+
+
+def _read_sections(text: str, max_chunks: int | None) -> list[_Section]:
+    """Build the tree of the sections of a document; return the highest ones."""
+    tree = _SectionTree(max_chunks)
+    for heading, content in _cut_at_headings(text):
+        if content:
+            tree.add(heading, content)
+    tree.close_from(0)
+    return tree.roots
 
 
 class HierarchicalChunker(TextChunkerPort):
@@ -117,29 +175,10 @@ class HierarchicalChunker(TextChunkerPort):
         return chunks
 
     def _split(self, text: str, max_chunks: int | None) -> list[ParsedChunk]:
-        roots = [root for root in self._read_sections(text) if root.prune()]
-        # Each section is at least one chunk: refuse before counting any token.
-        _require_chunk_count(sum(root.size for root in roots), max_chunks)
         chunks: list[ParsedChunk] = []
-        for root in roots:
+        for root in _read_sections(text, max_chunks):
             self._emit(root, None, 0, chunks, max_chunks)
         return chunks
-
-    def _read_sections(self, text: str) -> list[_Section]:
-        """Nest each section under the closest heading of a higher level."""
-        roots: list[_Section] = []
-        ancestors: list[_Section] = []
-        for heading, content in _cut_at_headings(text):
-            if not content:
-                continue
-            level = len(heading[1]) if heading else 0
-            while ancestors and ancestors[-1].level >= level:
-                ancestors.pop()
-            section = _read_section(heading, content, ancestors)
-            (ancestors[-1].children if ancestors else roots).append(section)
-            if heading:
-                ancestors.append(section)
-        return roots
 
     def _emit(
         self,
@@ -172,7 +211,14 @@ class HierarchicalChunker(TextChunkerPort):
             and not section.is_part
             and node.hierarchy.token_count > self.chunk_size
         ):
-            children = self._divide(section)
+            # The parts can be cut again and be fewer in the end: only the chunks added
+            # below count one by one. The work stops at twice the room that is left.
+            children = self._divide(
+                section,
+                lambda parts: _require_chunk_count(
+                    len(chunks) + parts // 2, max_chunks
+                ),
+            )
 
         for child in children:
             node.hierarchy.child_ids.append(
@@ -180,7 +226,7 @@ class HierarchicalChunker(TextChunkerPort):
             )
         return node.id
 
-    def _divide(self, section: _Section) -> list[_Section]:
+    def _divide(self, section: _Section, require_room: _RequireRoom) -> list[_Section]:
         """Cut an oversized section into parts that each repeat its heading."""
         heading, body = "", section.own_text
         if section.level:
@@ -197,7 +243,9 @@ class HierarchicalChunker(TextChunkerPort):
                 },
             )
         while True:
-            parts = [heading + part for part in self._cut(body, budget, heading_tokens)]
+            bodies = self._cut(body, budget, heading_tokens, require_room)
+            require_room(len(bodies))
+            parts = [heading + part for part in bodies]
             # The splitter adds up pieces counted one by one: once joined, they can
             # hold more tokens. A smaller budget each time guarantees an end.
             excess = max(len(self.tokenizer(part)) for part in parts) - self.chunk_size
@@ -209,23 +257,27 @@ class HierarchicalChunker(TextChunkerPort):
             for part in parts
         ]
 
-    def _cut(self, body: str, budget: int, heading_tokens: int) -> list[str]:
+    def _cut(
+        self, body: str, budget: int, heading_tokens: int, require_room: _RequireRoom
+    ) -> list[str]:
         """Cut a section into parts of about this many tokens.
 
         LlamaIndex sees sentences only: it would cut a table or a code block anywhere.
         """
-        blocks = read_blocks(body)
-        if all(block.kind is BlockKind.TEXT for block in blocks):
-            return self._cut_text(body, budget, heading_tokens)
+        if all(block.kind is BlockKind.TEXT for block in read_blocks(body)):
+            return self._cut_text(body, budget, heading_tokens, require_room)
 
         parts: list[list[_Piece]] = []
         current: list[_Piece] = []
         introduction: list[_Piece] = []
-        for block in blocks:
+        for block in read_blocks(body):
             room = budget - _size(introduction)
-            for piece in self._cut_block(block, room, budget, heading_tokens):
+            for piece in self._cut_block(
+                block, room, budget, heading_tokens, require_room
+            ):
                 if current and _size([*current, piece]) > budget:
                     parts.append(current)
+                    require_room(len(parts))
                     fits = _size([*introduction, piece]) <= budget
                     current = introduction if fits else []
                 current = [*current, piece]
@@ -234,18 +286,24 @@ class HierarchicalChunker(TextChunkerPort):
         return ["\n\n".join(piece.text for piece in part) for part in parts]
 
     def _cut_block(
-        self, block: Block, room: int, budget: int, heading_tokens: int
+        self,
+        block: Block,
+        room: int,
+        budget: int,
+        heading_tokens: int,
+        require_room: _RequireRoom,
     ) -> Iterator["_Piece"]:
         """Keep a block whole when a part can hold it, else fill the room it has."""
         whole = self._measure(block.text)
         if whole.size <= budget:
             yield whole
             return
+        self._require_room_for(whole.size, heading_tokens, require_room)
         for part in map(self._measure, block.cut(room, self._count)):
             if part.size <= budget:
                 yield part
             else:
-                texts = self._cut_text(part.text, budget, heading_tokens)
+                texts = self._cut_text(part.text, budget, heading_tokens, require_room)
                 yield from map(self._measure, texts)
 
     def _introduction(self, block: Block, piece: "_Piece") -> list["_Piece"]:
@@ -262,8 +320,23 @@ class HierarchicalChunker(TextChunkerPort):
     def _count(self, text: str) -> int:
         return len(self.tokenizer(text))
 
-    def _cut_text(self, body: str, budget: int, heading_tokens: int) -> list[str]:
+    def _require_room_for(
+        self, tokens: int, heading_tokens: int, require_room: _RequireRoom
+    ) -> None:
+        """Refuse a text that gives too many parts, however well each one is filled.
+
+        A part and its heading hold the chunk size at most. The budget says less: it is
+        lowered when joined pieces hold more tokens than the sum of each.
+        """
+        require_room(tokens // max(self.chunk_size - heading_tokens, 1))
+
+    def _cut_text(
+        self, body: str, budget: int, heading_tokens: int, require_room: _RequireRoom
+    ) -> list[str]:
         """Split a text between sentences, with some of the previous part repeated."""
+        # The splitter gives all the parts at once, and a long overlap repeats the text
+        # many times: refuse a text too long before.
+        self._require_room_for(self._count(body), heading_tokens, require_room)
         try:
             if budget < 1:
                 raise ValueError("No token left for the body")

@@ -5,10 +5,10 @@ the commands; this page explains what they do.
 
 ## Indexing
 
-1. `POST /rag/index`, or the agent's `index_document` tool, receives a UTF-8 Markdown
-   file and stores it under `RAG_STORAGE_PATH`
-   (`~/.local/share/rag-experimentation/storage`). Windows line ends are read as the
-   others.
+1. `POST /rag/index`, or the agent's `index_document` tool once
+   [approved](#approve-what-the-agent-writes), receives a UTF-8 Markdown file and stores it
+   under `RAG_STORAGE_PATH` (`~/.local/share/rag-experimentation/storage`). Windows line
+   ends are read as the others.
 2. The file is split by headings; a `#` line inside a code block is not one. A section
    longer than `RAG_CHUNK_SIZE` tokens (300) is cut into smaller chunks, linked to their
    parent section.
@@ -153,8 +153,9 @@ The domain that a model [chose for the question](#let-a-model-choose-the-domain)
 limits this list.
 
 Ask the agent which domains exist, or to create one: it calls `list_domains` or
-`create_domain`. This creation needs no admin token, so whoever can talk to the agent can
-add an empty domain. Deleting one stays on the admin route. A new domain changes nothing
+`create_domain`. This creation needs [your approval](#approve-what-the-agent-writes) but no
+admin token, so whoever can talk to the agent can add an empty domain. Deleting one stays on
+the admin route. A new domain changes nothing
 for the conversation: set it in the state before you ask the agent to index a document into
 it. The agent says in which domain a document went.
 
@@ -196,7 +197,8 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
 - The choice never decides where a document is stored, nor which ones are listed.
 - To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain of
   the question, `OOD` or `hors-sujet`, the model's answer and its probability. The logs
-  have them too, never the question.
+  have them too, never the question. The Trace tab shows the call to the model: see
+  [Setup](SETUP.md#see-what-happened-for-a-question).
 - The evaluation suites run the agent without this choice.
 
 **Known limits.** On 48 short questions in French about hiking or Python, with keywords,
@@ -256,6 +258,28 @@ vectors are the same.
 - A rebuild or a deletion locks the document's row before it writes, never during the
   embedding calls. A rebuild gives up when the content was replaced in the meantime.
 
+## Approve what the agent writes
+
+The agent reads passages that other people may have written, and a passage can hold an
+instruction. So `index_document` and `create_domain`, its two tools that write, do nothing
+until the user approves the call. The chat of `/dev-ui` asks. A client of `/run` receives a
+function call `adk_request_confirmation`, whose `originalFunctionCall` shows what would be
+written, and answers it in the same session with the ID of that call:
+
+```json
+{
+  "app_name": "root", "user_id": "me", "session_id": "first",
+  "new_message": {"role": "user", "parts": [{"functionResponse": {
+    "id": "<id of the adk_request_confirmation call>",
+    "name": "adk_request_confirmation",
+    "response": {"confirmed": true}
+  }}]}
+}
+```
+
+With `false`, or with any other message, nothing is written. Show the call to a person: a
+client that always answers `true` removes the protection.
+
 ## Errors
 
 Every error is `{error_code, message, details}`. The agent's tools return the same codes.
@@ -268,6 +292,7 @@ answer comes before all this: without the right `ADK_API_TOKEN`, ADK sends a 401
 | 400 | `UNSUPPORTED_DOCUMENT`, `UNSAFE_FILENAME`, `EMPTY_DOCUMENT` | The file cannot be indexed |
 | 400 | `INVALID_INPUT` | The title or the URI cannot be stored, or the upload was interrupted |
 | 403 | `ADMIN_REQUIRED` | The `X-Admin-Token` header is missing or wrong, or the API was started without `ADMIN_API_TOKEN` |
+| 403 | `HOST_NOT_ALLOWED` | The API runs without `ADK_API_TOKEN` and the request was sent to another name than `localhost`: see [`ALLOWED_HOSTS`](SETUP.md#docker-and-access-to-the-api) |
 | 404 | `DOCUMENT_NOT_FOUND` | Unknown document ID |
 | 404 | `DOMAIN_NOT_FOUND` | Nobody created this domain, or it was deleted during the upload |
 | 409 | `DOCUMENT_NOT_INDEXED` | An earlier upload of this content did not finish: send `force=true` |
@@ -276,7 +301,7 @@ answer comes before all this: without the right `ADK_API_TOKEN`, ADK sends a 401
 | 409 | `DUPLICATE_DOMAIN` | The domain to create exists already |
 | 409 | `DOMAIN_NOT_EMPTY` | The domain to delete still has documents, counted in `details` |
 | 409 | `SOURCE_MISSING`, `SOURCE_ALTERED` | The stored original is absent, or is not the file that was indexed: upload the right file again with `force=true` |
-| 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000). If the message names the stored original, raise the limit again, or move an altered file out of the storage before the upload with `force=true` |
+| 413 | `DOCUMENT_TOO_LARGE` | Above `RAG_MAX_UPLOAD_BYTES` (5 MiB) or `RAG_MAX_CHUNKS_PER_DOC` (2,000), or a heading, a table header or a code fence that is too long: see [Limits](#limits). If the message names the stored original, raise the limit again, or move an altered file out of the storage before the upload with `force=true` |
 | 422 | `INVALID_INPUT` | A field is missing, wrong, such as a `domain` with a space, or, in a JSON body, unknown, such as `topk`: see `details.errors` |
 | 500 | `SOURCE_UNREADABLE` | The stored original exists but cannot be read: check its permissions |
 | 500 | `CONFIGURATION_ERROR` | The proxy refuses the key, the model name or the text, returns another vector size, or cuts long texts |
@@ -293,6 +318,10 @@ SQL statements are logged without their values.
 - Markdown, images and voice notes only, and source files on the local disk only.
 - Chunk sizes are counted with LlamaIndex's tokenizer, not Gemma's, and leave out the
   titles added to each chunk.
+- A heading and those above it hold 2,000 characters at most, spaces included, because each
+  chunk repeats them. The fences of a code block that must be cut hold 8,000, and so does
+  the header of a table with its row of dashes: above about 4,000 characters of width,
+  remove the spaces that align the columns.
 - One line of code or one table row longer than a chunk is cut as ordinary text.
 - The agent answers each message on its own and does not see the earlier ones: write
   complete questions.

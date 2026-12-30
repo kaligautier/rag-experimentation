@@ -41,6 +41,8 @@ class DomainRouterPlugin(BasePlugin):
         self, *, agent: BaseAgent, callback_context: CallbackContext
     ) -> None:
         """Route the question before the agent reads it."""
+        if _has_searched(callback_context):
+            return
         state = callback_context.state
         content = callback_context.user_content
         parts = content.parts if content and content.parts else []
@@ -88,6 +90,20 @@ class DomainRouterPlugin(BasePlugin):
             "choice": choice.domain,
             "probability": round(choice.probability, 3),
         }
+
+
+def _has_searched(context: CallbackContext) -> bool:
+    """Whether the first search of this question already used the choice.
+
+    ADK runs the agent again on the same question when the user approves or refuses a
+    write: a second choice would limit the next search, which covers every document.
+    """
+    return any(
+        response.name == "search_documents"
+        for event in context.session.events
+        if event.invocation_id == context.invocation_id
+        for response in event.get_function_responses()
+    )
 
 
 async def _filled_domains() -> dict[str, str]:

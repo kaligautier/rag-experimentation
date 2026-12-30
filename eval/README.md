@@ -21,12 +21,14 @@ separate ADK `adk eval` path and is unchanged.
 
 ```
 eval/
-├── provider.py                    # Agent provider: runs root_agent, returns the answer and the retrieved passages
-├── lifecycle.py                   # Closes the embeddings client and DB pool after each case
+├── provider.py                    # Agent provider: POST /run, returns the answer and the retrieved passages, forwards the trace
+├── lifecycle.py                   # Closes the embeddings client and DB pool after indexing
+├── proxies.py                     # Reaches a local API without the system proxy
 ├── sections.py                    # Stable section labels from Markdown headings
 └── offline/
     ├── manifest.py                # Corpus files and corpus version
     ├── index_corpus.py            # Indexes the corpus into rag_eval (just eval-index)
+    ├── check_corpus.py            # Checks, before a suite, that the API serves that corpus
     ├── corpus/                    # Distractors and the fictional trail (GR20 itself is docs/fixtures/gr20.md)
     ├── datasets/
     │   ├── golden.yaml            # 52 answerable cases
@@ -45,6 +47,8 @@ eval/
 model call: unique ids, known categories, natural queries with no tool instruction,
 answer patterns that match their reference, and `expected_sections` that exist in
 the chunked corpus. A heading change that breaks a gold label fails in PR checks.
+`test_api_traces.py` asks the real application one question, with a scripted model, and
+checks that its spans are the ones the suites judge.
 
 ## Corpus
 
@@ -67,20 +71,29 @@ not grounded points to parametric memory, grounded but wrong to retrieval or noi
 neither to hallucination. The previous design ran the agent once per metric, so
 the verdicts came from different answers.
 
-| Metric | Assertion | Blocking | Why |
-| --- | --- | --- | --- |
-| `harness` | `trace-span-count`, `trace-error-spans` | yes | One provider span and no failed span per case |
-| `retrieval_decision` | `trajectory:tool-used` `search_documents`, 1 to 3 calls | yes | Queries name no tool, so this is the agent's decision |
-| `exact_fact` | `regex` on `answer_pattern` | yes | Code check of the key fact, the most reliable |
-| `correctness` | `factuality` against `reference` | yes | Only category D (contradiction) fails; the score is 0 or 1, so no threshold |
-| `context_recall` | `context-recall` against `reference` | yes, 1 | Share of reference claims present in the retrieved passages |
-| `groundedness` | `context-faithfulness` | no (weight 0) | Blocking once its false-failure rate is measured |
-| `context_relevance` | `context-relevance` | no (weight 0) | With top_k = 5, one useful chunk scores 0.2: a blocking 0.5 punished a larger k |
-| `answer_relevance` | `answer-relevance` | no (weight 0) | Regenerated-question similarity; checks no fact, weakest human correlation |
-| `answer_similarity` | `similar` against `reference` | no (weight 0) | Embedding similarity (RAGAS answer similarity); cheap trend, no fact check |
-| `claim_precision` | `context-faithfulness` with the reference as context | no (weight 0) | Share of answer claims the reference supports |
-| `crag` | `llm-rubric` with four categories | no (weight 0) | CRAG score: a wrong answer costs more than an abstention |
-| `claim_recall` | `context-recall` with the answer as context | no (weight 0) | Share of reference claims the answer states |
+The assertions look at the run from two sides, and the config groups them the same way:
+
+- **Black box:** the text of the answer, as any client of the API reads it. These
+  metrics would judge another RAG without a change.
+- **White box:** what happened inside, from the spans that the API exports and from the
+  passages that its search returned. They say why an answer is right or wrong.
+
+| Box | Metric | Assertion | Blocking | Why |
+| --- | --- | --- | --- | --- |
+| Black | `exact_fact` | `regex` on `answer_pattern` | yes | Code check of the key fact, the most reliable |
+| Black | `correctness` | `factuality` against `reference` | yes | Only category D (contradiction) fails; the score is 0 or 1, so no threshold |
+| Black | `crag` | `llm-rubric` with four categories | no (weight 0) | CRAG score: a wrong answer costs more than an abstention |
+| Black | `answer_relevance` | `answer-relevance` | no (weight 0) | Regenerated-question similarity; checks no fact, weakest human correlation |
+| Black | `answer_similarity` | `similar` against `reference` | no (weight 0) | Embedding similarity (RAGAS answer similarity); cheap trend, no fact check |
+| Black | `claim_precision` | `context-faithfulness` with the reference as context | no (weight 0) | Share of answer claims the reference supports |
+| Black | `claim_recall` | `context-recall` with the answer as context | no (weight 0) | Share of reference claims the answer states |
+| White | `harness` | `trace-span-count` on `invoke_workflow *`, `trace-error-spans` | yes | The API ran once, its spans arrived and none failed |
+| White | `retrieval_decision` | `trajectory:tool-used` `search_documents`, 1 to 3 calls | yes | Queries name no tool, so this is the agent's decision |
+| White | `context_recall` | `context-recall` against `reference` | yes, 1 | Share of reference claims present in the retrieved passages |
+| White | `groundedness` | `context-faithfulness` | no (weight 0) | Blocking once its false-failure rate is measured |
+| White | `context_relevance` | `context-relevance` | no (weight 0) | With top_k = 5, one useful chunk scores 0.2: a blocking 0.5 punished a larger k |
+| White | `model_calls` | `trace-span-count` on `generate_content *`, 1 to 4 | no (weight 0) | One call per allowed search, and the answer |
+| White | `search_latency` | `trace-span-duration` on `rag.search`, 5 s | no (weight 0) | Provisional limit: set it from the first baseline |
 
 `claim_precision` and `claim_recall` are the RAGChecker claim metrics built from
 native assertions: the same judges, pointed at the reference instead of the
@@ -112,16 +125,13 @@ that no corpus sentence matches it. A binary `llm-rubric` interpolates
 the query and the expected behaviour, because `llm-rubric` does not see the question
 otherwise. Out-of-corpus and false-premise cases must search before answering;
 should-not cases must call `calculate` or `get_current_time` and never
-`search_documents`.
-
-Both suites run the provider with `require_search: false`. An answer given without a search
-is judged like the others and fails `retrieval_decision`; as an error, it would count as a
-wrong answer in `crag_score`.
+`search_documents`. The rubric and the patterns are the black box; the trajectory and
+`harness`, as in the generation suite, are the white box. The provider runs with `require_search: false` here.
 
 ### Retrieval
 
-`retrieve.py` runs one retriever and prints the sections, best first, one block each
-(`---`, the section label, then its text). `tests.py` turns each `golden.yaml` case
+`retrieve.py` runs one retriever and prints the ranked sections, one block per rank
+(`#1`, the section label, then its text). `tests.py` turns each `golden.yaml` case
 into three native assertions over that output:
 
 | Metric | Assertion | Blocking | Formula over the top k |
@@ -140,8 +150,8 @@ or two gold sections per case it is recall divided by k.
 | --- | --- |
 | `random-k5` | 5 leaf sections drawn at random, seeded by the query: the floor |
 | `bm25-k5` | Okapi BM25 (k1 = 1.5, b = 0.75) over heading path + text, accents folded, French stopwords |
-| `dense-k1` … `dense-k5` | The search service behind the agent's `search_documents` tool, flat, `similarity_threshold` 0 |
-| `dense-k5-hierarchical` | The same service with parent promotion, the agent's default |
+| `dense-k1` … `dense-k5` | `POST /rag/search`, text passages as the agent's tool, flat, `similarity_threshold` 0 |
+| `dense-k5-hierarchical` | The same endpoint with parent promotion, the agent's default |
 | `hybrid-rrf-k5` | Reciprocal rank fusion (k = 60) of dense and BM25 top 20 |
 
 **MRR@5 from the curve.** The dense columns are flat and exact, so top 3 is the
@@ -188,9 +198,10 @@ The goal is to judge the RAG's behaviour, not its algorithm. What each part reli
 
 | Part | Depends on | Survives a change of |
 | --- | --- | --- |
-| Generation and abstention suites | The agent's answer and its `search_documents` trace | Embeddings, chunking, ranking, index |
+| Black box and context assertions | `POST /run`: the answer and the `search_documents` calls in its events | Embeddings, chunking, ranking, index, internal code |
+| Trace and trajectory assertions | The names of ADK's spans and of `rag.search` | The same, but not an ADK release that renames its spans: a unit test compares the names |
 | `fact_at_k`, `exact_fact` | The retrieved or answered text only | Chunking, headings, retriever |
-| Dense columns | The search service contract (`SearchParameters`, `SearchHit`) | Embedding model, distance, index, storage |
+| Dense columns | The `POST /rag/search` contract (query, top_k) | Embedding model, distance, index, storage, internal code |
 | `hit_at_k`, `recall_at_k` | Section labels built from Markdown headings | Retriever and embeddings, not a heading change |
 | BM25, hybrid and random columns | The chunker, to cut the same sections | Embeddings, database |
 
@@ -217,7 +228,7 @@ filters and reports read.
 Strata (answerable): `simple` 10, `numeric_conditional` 9, `list` 8, `lexical_gap`
 7, `paraphrase` 6, `fictional` 5, `comparison` 4, `multi_section` 2, `aggregation`
 1. Abstention: `out_of_corpus` 10, `false_premise` 6, `should_not_retrieve` 3. Filter one with
-`just _promptfoo eval -c ... --filter-metadata category=list`.
+`just eval-generation --filter-metadata category=list`.
 
 Gold labels are heading paths, `[Document title > Section > Subsection]`, because
 chunk UUIDs change at every reindex. They are bracketed so a title never matches as
@@ -322,7 +333,7 @@ The judge and the RAG under test use separate keys:
 
 | Caller | Key | Must reach |
 | --- | --- | --- |
-| RAG under test (agent, embeddings) | `LITELLM_API_KEY` | `LITELLM_MODEL`, `RAG_EMBEDDING_MODEL` |
+| RAG under test (agent, embeddings) | `LITELLM_API_KEY` | `gemma-4-12b`, `embeddinggemma-2` |
 | Judge | `PROMPTFOO_GRADER_API_KEY` | the two judge aliases |
 
 With a budget-capped team key for the judge, Gemini spend is counted and capped;
@@ -365,37 +376,66 @@ questions, and multi-turn evaluation (the agent runs in `single_turn` mode today
 Prerequisites: `just install`, Node >= 22.22.0, Docker for PostgreSQL, and the
 application set up as in [docs/SETUP.md](../docs/SETUP.md): Gemma 4 and
 EmbeddingGemma 2 behind the LiteLLM proxy. The proxy must also serve the two judge
-aliases above. Export `LITELLM_API_KEY` and `PROMPTFOO_GRADER_API_KEY` in the shell.
+aliases above. Export `LITELLM_API_KEY` (for the API) and `PROMPTFOO_GRADER_API_KEY`
+(for the judge) in the shell.
 
-The suites pin the search settings, so a stale `.env` cannot change what is
-measured: `RAG_TOP_K=5` and `RAG_SIMILARITY_THRESHOLD=0`, overridden with
-`RAG_EVAL_TOP_K` and `RAG_EVAL_SIMILARITY_THRESHOLD`. Chunking follows the
-application's settings (300 tokens, overlap 50); gold labels are heading paths, so
-they do not depend on it.
+The suites test the application through its HTTP endpoints, as a client would:
+`POST /run` for the agent (one ADK session per case) and `POST /rag/search` for the
+dense retrieval columns. A failed run reports its HTTP status and the error code the
+ADK session recorded, such as `ContextWindowExceededError`.
 
-The suites read `rag_eval` in the Docker database, or the database of `RAG_EVAL_DB_URL`.
-`just eval-index` never erases the latter: migrate it with `just migrate-external` and
-leave it empty first.
+Each suite starts its own API from the current checkout, on the `rag_eval` database,
+and stops it when it ends, fails or is interrupted. So it always measures the code,
+the prompt and the `.env` of the moment. The API listens on `127.0.0.1:8001`
+(`RAG_EVAL_API_PORT` chooses another port); the suite refuses to start when the port
+is taken. Its log is `eval/.promptfoo/api-<suite>.log`. ADK sessions stay in memory.
 
-Each case runs in its own event loop inside one Python process kept by Promptfoo.
-`eval/lifecycle.py` closes the embeddings client and the database pool after every
-call: the shared LiteLLM HTTP client otherwise fails the second case with "Event
-loop is closed".
+This API pins its models and its search settings, so a stale `.env` cannot change what is
+measured:
+
+| Setting | Value | Override |
+| --- | --- | --- |
+| `LITELLM_MODEL` | `openai/gemma-4-12b` | `RAG_EVAL_MODEL` |
+| `RAG_EMBEDDING_MODEL` | `embeddinggemma-2` | `RAG_EVAL_EMBEDDING_MODEL`, also for `just eval-index` |
+| `RAG_TOP_K` | `5` | `RAG_EVAL_TOP_K` |
+| `RAG_SIMILARITY_THRESHOLD` | `0` | `RAG_EVAL_SIMILARITY_THRESHOLD` |
+
+Chunking follows the application's settings (300 tokens, overlap 50); gold labels are
+heading paths, so they do not depend on it.
+
+Before any question, the suite checks that `GET /rag/documents` lists exactly the
+files of `manifest.py` in their current version. Run `just eval-index` when it does
+not. That command recreates only the local `rag_eval`: empty a database given with
+`RAG_EVAL_DB_URL` yourself before indexing a new corpus version.
 
 ```sh
 just eval-check        # Validate every config, no model call (PR-safe)
 just test test/unit/evaluation   # Provider and dataset tests, no model call (PR-safe)
-just eval-index        # Recreate rag_eval and index the corpus (RAG embedding model)
+just eval-index        # Recreate rag_eval and index the corpus (EmbeddingGemma 2)
 just eval-generation   # 52 agent runs, each judged on every dimension (billable)
 just eval-abstention   # 19 agent runs (billable)
 just eval-retrieval    # 52 queries x 9 retrievers; dense and hybrid call the embedding model
-just eval-retrieval --filter-providers 'random-k5|bm25-k5'   # No model call
+just eval-retrieval --filter-providers 'random-k5|bm25-k5'   # No model call (the API still starts)
 just eval              # The three suites in sequence; keeps a nonzero status on failure
 just eval-view         # Results and traces on port 15500
+just eval-api          # Only to debug: the suites' API, for RAG_EVAL_API_URL
 ```
 
 Extra arguments go to `promptfoo eval` unchanged (`--repeat 3`,
 `--filter-metadata category=fictional`, `--filter-providers ...`).
+
+To debug a suite, or to evaluate a server that already runs, set `RAG_EVAL_API_URL`:
+
+```sh
+just eval-api          # In another terminal: the same API, port 8001
+RAG_EVAL_API_URL=http://127.0.0.1:8001 just eval-generation
+```
+
+The suite then starts nothing and evaluates that server as it is. Restart it after
+any change of code, prompt or `.env`: it keeps what it loaded at start-up, and the
+suite cannot see the difference. The corpus is still checked. The overrides of the table
+above and `RAG_EVAL_DB_URL` act only when the API starts: give them to `just eval-api`,
+because the suite refuses them here.
 
 Suites run with `--no-cache`: the Python provider's cache key hashes only the
 provider file, so an agent change would not invalidate it, and a cached answer emits
@@ -404,16 +444,43 @@ Promptfoo database stay local and are ignored by Git and Docker.
 
 ## Tracing
 
-`provider.py` follows Promptfoo's [Google ADK guide](https://www.promptfoo.dev/docs/guides/evaluate-google-adk/):
-it attaches the W3C `traceparent`, opens a `promptfoo_google_adk_provider` span and
-exports native ADK spans over OTLP HTTP to Promptfoo's receiver on port 4318. An
-in-memory exporter keeps the current invocation's spans so the context assertions
-grade the passages the agent actually retrieved.
+Promptfoo opens a trace per case and passes its W3C `traceparent` to the provider. The
+provider opens a `rag_http_provider` span under it and sends the header with each
+request. ADK reads the header, so everything the API does for the case joins its trace:
 
-ADK 2.17 emits tool content under `gen_ai.tool.call.arguments` and
-`gen_ai.tool.call.result` only when content capture includes spans. The provider
-sets it per run through `RunConfig(telemetry=TelemetryConfig(capture_message_content=SPAN_ONLY))`,
-so the evaluation no longer depends on `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
-in `.env`, and the API keeps its default of no content in spans. The legacy
-`gcp.vertex.agent.*` attributes (`ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1`) are still
-read. Traces contain questions, tool payloads and passages; keep them local.
+```
+rag_http_provider                        # eval/provider.py
+└── invoke_workflow <agent>              # ADK
+    └── invoke_agent <agent>
+        ├── generate_content <model>     # The model decides to search
+        ├── execute_tool search_documents
+        │   └── rag.search               # InterrogationService
+        │       ├── embeddings <model>   # The question, embedded
+        │       ├── rag.vector_search    # pgvector
+        │       └── rag.merge_parents    # When the search is hierarchical
+        └── generate_content <model>     # The model answers
+```
+
+In the retrieval suite, `rag.search` is directly under the case: no agent runs. No
+assertion reads these traces, they only show where a slow search spends its time.
+
+The API and the provider export over OTLP HTTP to Promptfoo's receiver, on port 4318.
+`just eval-api`, which the suites use, sets what the API needs:
+
+| Variable | Value | Why |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `http://127.0.0.1:4318/v1/traces` | ADK exports its spans only when it is set |
+| `OTEL_SERVICE_NAME` | `rag-api` | Tells the API's spans from the provider's (`rag-eval`) |
+| `OTEL_BSP_SCHEDULE_DELAY` | `100` (ms) | Promptfoo reads the trace just after the answer, and stops once two reads 250 ms apart see as many spans; the default is 5 s |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | `SPAN_ONLY` | Puts prompts, answers, tool arguments and results in the spans |
+
+If `harness` fails with "Found 0 spans matching pattern", the API sent nothing: a server
+given with `RAG_EVAL_API_URL` was not started by `just eval-api`, or `HTTP_PROXY` is set
+without `127.0.0.1` in `NO_PROXY`.
+
+These variables act on the evaluation only, and win over those of the shell: an API that
+sends its traces to Phoenix ([Setup](../docs/SETUP.md#see-what-happened-for-a-question))
+does not change where a suite sends its own. The spans of the application never hold the
+question by default, and ADK writes no content without the last variable: leave it out
+wherever the questions are not test data. The traces of an evaluation hold questions and
+tool arguments; keep them local.

@@ -48,6 +48,7 @@ The defaults suit the names above and the Docker database. Change only what diff
 | `DOMAIN_ROUTER_MODEL` | `julia-1` | Another model must [choose the domain](RAG.md#let-a-model-choose-the-domain) of each question; leave it empty for none |
 | `DOMAIN_ROUTER_NOT_COVERED_KEYWORDS` | `cuisine, sport, météo, histoire, santé, argent, jardinage, animaux` | A domain is about one of these subjects: remove it from the list; leave the setting empty to always choose a domain |
 | `DOMAIN_ROUTER_THRESHOLD` | `0.95` | You have measured another probability from which this choice can be trusted; below it, the question is `OOD` |
+| `ALLOWED_HOSTS` | Empty | The API runs without `ADK_API_TOKEN` and is reached under another name than `localhost`: see [Docker](#docker-and-access-to-the-api) |
 | `DEV_UI` | `false`; `just api` sets `true` | You want the chat of `/dev-ui` elsewhere: see [Docker](#docker-and-access-to-the-api) |
 
 Export `LITELLM_API_KEY`, `ADMIN_API_TOKEN` and real database passwords in the shell that starts the
@@ -83,12 +84,23 @@ just migrate
 **Another PostgreSQL**, where the `vector` extension (pgvector) 0.7 or later is available:
 
 ```bash
-export RAG_DB_URL="$(<command that prints postgresql+asyncpg://user:password@host:port/database?ssl=require>)"
-export LIQUIBASE_COMMAND_URL='jdbc:postgresql://<host>:<port>/<database>?sslmode=require'
+export PGSSLROOTCERT=/absolute/path/to/ca.pem
+export RAG_DB_URL="$(<command that prints postgresql+asyncpg://user:password@host:port/database?ssl=verify-full>)"
+export LIQUIBASE_COMMAND_URL='jdbc:postgresql://<host>:<port>/<database>?sslmode=verify-full&sslrootcert=/liquibase/postgres-ca.pem'
 export LIQUIBASE_COMMAND_USERNAME=<user>
 export LIQUIBASE_COMMAND_PASSWORD="$(<command that prints the password from your secret store>)"
 just migrate-external
 ```
+
+`PGSSLROOTCERT` is the CA certificate that your provider lets you download; for a server
+with a public certificate, it is the bundle of your system, such as `/etc/ssl/cert.pem`.
+The API reads it, and the migration finds it in its container at the path of the URL above.
+On macOS, keep it in your home folder (`cp /etc/ssl/cert.pem ~/postgres-ca.pem`): Docker
+does not read `/etc` there, and Colima reads nothing outside your home folder.
+
+With `verify-full`, the connection checks the certificate and the name of the server. With
+`require`, it is encrypted but any server can answer it, and receive the password and the
+documents: the API then logs a warning when it starts.
 
 If the server allows few connections, set `RAG_DB_POOL_SIZE=3` and
 `RAG_DB_MAX_OVERFLOW=2`. The migration runs in a container: for a PostgreSQL on this
@@ -134,14 +146,60 @@ upload to `/rag/index` would keep both versions:
 curl -X PUT -F 'file=@corrected.md;type=text/markdown' "$API/rag/documents/<id>"
 ```
 
+## See what happened for a question
+
+The Trace tab of `/dev-ui` shows every model call made for a question and the steps of
+the search, with their duration:
+
+| Span | Call or step |
+| --- | --- |
+| `classify <model>` | Choice of the [domain](RAG.md#let-a-model-choose-the-domain), with the label and its probability |
+| `generate_content <model>` | Each call of the agent to its model |
+| `execute_tool <tool>` | Each tool |
+| `rag.search` | The whole search: its settings, the number of passages and the best similarity, never the question |
+| `embeddings <model>` | The question, embedded for the search: how many texts, never the texts |
+| `rag.vector_search` | The query to pgvector |
+| `rag.merge_parents` | Passages replaced by their section, when the search is hierarchical |
+
+By default, the spans hold no prompt. Set
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` before you start the API to
+add what each model read and answered, and what each tool received and returned.
+
+`/dev-ui` forgets the traces when the API stops. To keep, search and replay them, start
+[Phoenix](https://arize.com/docs/phoenix) in another terminal, then the API:
+
+```bash
+just traces       # http://127.0.0.1:6006
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6006/v1/traces
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+just api
+```
+
+The traces then hold the questions and the passages: keep Phoenix on your machine. They
+stay in the `phoenix_data` volume. The Docker image of the API cannot send traces: the
+exporter is a development dependency.
+
 ## Docker and access to the API
 
 `just build` builds the image, and `just run` starts it on `127.0.0.1:8000` with the
 `LITELLM_`, `RAG_` and `DOMAIN_ROUTER_` settings of your shell.
 
+Without a token, the API only answers to requests sent to `localhost`, `127.0.0.1` or
+`[::1]`, whatever the port. Any other name gets a 403 `HOST_NOT_ALLOWED`, except on
+`/health` and `/version`. A web page that you visit could otherwise point its own name at
+your machine, and read your documents through your browser. If you reach the API under
+another name, such as `host.docker.internal` from a container, add it:
+
+```bash
+export ALLOWED_HOSTS=host.docker.internal,rag.example.com
+```
+
+This check stops web pages, not people: it does not replace a token.
+
 The API has no user accounts. Whoever reaches it can read the conversations, search and
 delete the documents, and use your proxy key through the agent. Before you open it to a
-network, export a token, or put a proxy that authenticates in front:
+network, export a token, or put a proxy that authenticates in front, with the names it
+sends in `ALLOWED_HOSTS`:
 
 ```bash
 export ADK_API_TOKEN="$(<command that prints the token from your secret store>)"
@@ -155,7 +213,8 @@ chat cannot send the token.
 ### The admin token
 
 The routes under `/rag/admin`, which create, describe and delete the domains, need a token
-of their own. The agent can also create a domain, without this token, but never delete one.
+of their own. The agent can also create a domain without this token, once the user
+[approves it](RAG.md#approve-what-the-agent-writes), but never delete one.
 The routes stay closed until you export a token and restart the API:
 
 ```bash

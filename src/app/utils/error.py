@@ -29,6 +29,7 @@ class ErrorCode(Enum):
 
     # Access errors (2xxx)
     ADMIN_REQUIRED = 2001
+    HOST_NOT_ALLOWED = 2002
 
     # External dependency errors (3xxx)
     EMBEDDING_ERROR = 3002
@@ -262,3 +263,14 @@ class AdminRequiredError(AppError):
     error_code = ErrorCode.ADMIN_REQUIRED
     status_code = 403
     default_message = "This route needs the admin token in the X-Admin-Token header"
+
+
+class HostNotAllowedError(AppError):
+    """The request is addressed to a host name that is not one of this API."""
+
+    error_code = ErrorCode.HOST_NOT_ALLOWED
+    status_code = 403
+    default_message = (
+        "The API does not answer to this host name; add it to ALLOWED_HOSTS if it is "
+        "one of its names"
+    )

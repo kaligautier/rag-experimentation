@@ -23,6 +23,9 @@ htmlcov/
 .reports/
 .promptfoo/
 
+# Local ADK sessions and artifacts
+**/.adk/
+
 # IDE
 .vscode/
 .idea/

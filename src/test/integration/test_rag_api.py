@@ -699,7 +699,7 @@ async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
     assert stats["active"] == 0
     previous_checkouts = stats["checkouts"]
 
-    async def failed_search(self, parameters, query_embedding):
+    async def failed_search(self, query_embedding, **filters):
         await self.session.execute(text("SELECT 1 / 0"))
 
     with monkeypatch.context() as patch:

@@ -31,6 +31,7 @@ from app.utils.error import (
     EmbeddingTimeoutError,
     EmbeddingUnavailableError,
 )
+from app.utils.tracing import model_call_span
 
 logger = logging.getLogger(__name__)
 
@@ -267,11 +268,14 @@ class LiteLLMEmbeddingsClient(EmbeddingsServicePort):
     async def _embed(
         self, inputs: Sequence[EmbeddingInput], dimensions: int
     ) -> list[list[float]]:
-        """Embed the inputs in one request and log its outcome and duration."""
+        """Embed the inputs in one request, trace it and log its outcome."""
         model = self._config.EMBEDDING_MODEL
         started = time.perf_counter()
         try:
-            vectors = await self._request(model, list(inputs), dimensions)
+            with model_call_span("embeddings", model) as span:
+                span.set_attribute("gen_ai.embeddings.dimension.count", dimensions)
+                span.set_attribute("embeddings.input_count", len(inputs))
+                vectors = await self._request(model, list(inputs), dimensions)
         except AppError as error:
             logger.warning(
                 "LiteLLM embedding failed: model=%s inputs=%d elapsed_ms=%.0f "

@@ -27,7 +27,8 @@ else
     if [[ -z "${ADK_API_TOKEN:-}" ]]; then
         echo "WARNING: ADK_API_TOKEN is not set: anyone who reaches port ${PORT} can" \
             "read the sessions and delete documents. Set it, or put an" \
-            "authenticating proxy in front." >&2
+            "authenticating proxy in front, with the names it sends in" \
+            "ALLOWED_HOSTS: the API refuses the others." >&2
     fi
 
     # A single process needs no manager in front of it, such as gunicorn.

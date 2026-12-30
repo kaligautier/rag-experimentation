@@ -1,7 +1,6 @@
 """ADK tools for arithmetic and the current time."""
 
 import logging
-import sys
 from contextlib import suppress
 
 from google.adk.tools import ToolContext
@@ -33,30 +32,37 @@ def calculate(
     Returns:
         dict: The result, or an error with status "error"
     """
-    # ADK passes an ``Operation`` member, or the raw string when the model sent
-    # an operation that does not exist. Logs and error details carry the value.
-    name = operation.value if isinstance(operation, Operation) else operation
-    logger.info(f"Calculate tool called: {name}({a}, {b})")
+    # ADK passes an ``Operation`` member, or the raw string when the model sent an
+    # operation that does not exist. Errors are returned, not raised: the agent can
+    # correct its call. They repeat only what was checked, because they are logged and
+    # a model can send a text of the question instead of an operation or a number.
+    try:
+        operation = Operation(operation)
+    except ValueError:
+        known = ", ".join(known.value for known in Operation)
+        error = InvalidInputError(f"Unknown operation; use one of: {known}")
+        return tool_error_result(error, ToolAction.CALCULATE, logger)
+    logger.info(f"Calculate tool called: {operation.value}")
 
     try:
-        return calculator_client.calculate(
-            Operation(operation), _number("a", a), _number("b", b)
-        )
+        return calculator_client.calculate(operation, _read_number(a), _read_number(b))
+    except InvalidInputError as error:
+        return tool_error_result(error, ToolAction.CALCULATE, logger)
     except ValueError as e:
-        # Returned, not raised: the agent can correct its call or explain the error.
-        error = InvalidInputError(str(e), details={"operation": name, "a": a, "b": b})
+        details = {"operation": operation.value, "a": a, "b": b}
+        error = InvalidInputError(str(e), details=details)
         return tool_error_result(error, ToolAction.CALCULATE, logger)
 
 
-def _number(name: str, value: object) -> float:
-    """Read "10" as 10: ADK passes what the model sent without checking its type."""
+def _read_number(value: float) -> float:
+    """Read "10" as 10: ADK passes what the model sent without checking its type.
+
+    Any other value stays as it is: the service refuses it.
+    """
     if isinstance(value, str):
         with suppress(ValueError):
-            value = float(value)
-    # A NaN fails this comparison too.
-    if isinstance(value, int | float) and abs(value) <= sys.float_info.max:
-        return value
-    raise ValueError(f"{name} is not a finite number: {value!r}")
+            return float(value)
+    return value
 
 
 def get_current_time(

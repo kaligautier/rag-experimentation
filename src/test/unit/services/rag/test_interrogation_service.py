@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from opentelemetry.trace import StatusCode
 
 from app.config.settings import RagSettings, settings
 from app.ports.rag import EmbeddingsServicePort
@@ -126,3 +127,77 @@ async def should_refuse_an_unknown_domain_before_embedding_the_question():
 def should_reject_invalid_search_dimensions(dimensions):
     with pytest.raises(ValueError, match="embedding_dimensions"):
         SearchParameters(query="query", embedding_dimensions=dimensions)
+
+
+async def should_describe_the_search_in_its_spans(spans):
+    uow = fake_unit_of_work()
+    uow.rag.search.return_value = [
+        SearchHit(
+            document_id=uuid4(),
+            chunk_id=uuid4(),
+            chunk_content="You can return items within 30 days.",
+            similarity_score=0.9,
+            document_title="Return policy",
+            chunk_index=2,
+        )
+    ]
+    embeddings = AsyncMock(spec=EmbeddingsServicePort)
+    embeddings.embed_query.return_value = [0.0] * 768
+    service = InterrogationService(uow, embeddings, settings.rag)
+
+    await service.search(
+        SearchParameters(
+            query="Return policy?",
+            top_k=3,
+            similarity_threshold=0.5,
+            domain="shop",
+            hierarchical=False,
+        )
+    )
+
+    attributes = {
+        span.name: dict(span.attributes) for span in spans.get_finished_spans()
+    }
+    assert attributes == {
+        "rag.vector_search": {"rag.result_count": 1},
+        "rag.search": {
+            "rag.top_k": 3,
+            "rag.similarity_threshold": 0.5,
+            "rag.hierarchical": False,
+            "rag.domain": "shop",
+            "rag.result_count": 1,
+            "rag.best_similarity": 0.9,
+        },
+    }
+
+
+async def should_trace_the_options_that_come_from_the_settings(spans):
+    uow = fake_unit_of_work()
+    uow.rag.search.return_value = []
+    embeddings = AsyncMock(spec=EmbeddingsServicePort)
+    embeddings.embed_query.return_value = [0.0] * 768
+    config = RagSettings(TOP_K=2, SIMILARITY_THRESHOLD=0.9)
+
+    await InterrogationService(uow, embeddings, config).search(
+        SearchParameters(query="Return policy?")
+    )
+
+    [span] = [s for s in spans.get_finished_spans() if s.name == "rag.search"]
+    assert span.attributes["rag.top_k"] == 2
+    assert span.attributes["rag.similarity_threshold"] == 0.9
+
+
+async def should_mark_a_failed_search_without_quoting_the_question(spans):
+    query = "Return policy?"
+    embeddings = AsyncMock(spec=EmbeddingsServicePort)
+    embeddings.embed_query.side_effect = RuntimeError(f"cannot embed {query}")
+    service = InterrogationService(fake_unit_of_work(), embeddings, settings.rag)
+
+    with pytest.raises(RuntimeError):
+        await service.search(SearchParameters(query=query))
+
+    [span] = spans.get_finished_spans()
+    assert span.name == "rag.search"
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.attributes["error.type"] == "RuntimeError"
+    assert query not in span.to_json()

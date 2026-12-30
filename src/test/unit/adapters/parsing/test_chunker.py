@@ -1,10 +1,16 @@
 """Markdown sections retain their body and inherit ancestor heading context."""
 
 import threading
+import tracemalloc
 
 import pytest
 
-from app.adapters.parsing.chunker import HierarchicalChunker, get_chunker
+from app.adapters.parsing.blocks import MAX_REPEATED_LENGTH
+from app.adapters.parsing.chunker import (
+    MAX_HEADINGS_LENGTH,
+    HierarchicalChunker,
+    get_chunker,
+)
 from app.services.rag.models import ChunkMetadata
 from app.utils.error import DocumentLimitError
 
@@ -357,6 +363,131 @@ async def should_refuse_more_chunks_than_the_limit(text):
         await chunker.split(text, max_chunks=2)
 
     assert caught.value.details == {"limit_chunks": 2}
+
+
+async def should_refuse_titles_too_long_to_repeat_in_each_chunk():
+    longest = "t" * (MAX_HEADINGS_LENGTH - len("## Usage"))
+    accepted, refused = (
+        f"# {title}\n\n## Usage\n\nCall it." for title in (longest, longest + "t")
+    )
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
+
+    [_, leaf] = await chunker.split(accepted)
+    with pytest.raises(DocumentLimitError, match="exceed 2000 characters") as caught:
+        await chunker.split(refused)
+
+    assert leaf.metadata.header_path == f"/{longest}/"
+    assert caught.value.status_code == 413
+    assert caught.value.details == {
+        "limit_characters": MAX_HEADINGS_LENGTH,
+        "heading_characters": MAX_HEADINGS_LENGTH + 1,
+    }
+
+
+# One token can stand for more than a hundred spaces.
+_PADDING = " " * (MAX_REPEATED_LENGTH + 1)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        pytest.param(f"#{_PADDING}A\n{'a ' * 1000}", "heading", id="before a title"),
+        pytest.param(f"# A{_PADDING}\n{'a ' * 1000}", "heading", id="after a title"),
+        pytest.param(
+            f"| A{_PADDING}|\n|-|\n{'| b |' * 5}\n" + "| b |\n" * 500,
+            "Table header",
+            id="table header",
+        ),
+        pytest.param(
+            f"```py{_PADDING}\n" + "a = 1\n" * 500 + "```", "code fence", id="fence"
+        ),
+    ],
+)
+async def should_count_the_spaces_that_each_part_repeats(text, message):
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
+
+    with pytest.raises(DocumentLimitError, match=message) as caught:
+        await chunker.split(text)
+
+    assert caught.value.status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("text", "chunk_size"),
+    [
+        ("# Data\n\n" + "homme," * 10_100, 300),
+        ("# \no,homme,homme,homme,m\n~~~h\ne\n  #n", 12),
+        # Cut letter by letter, which a table then joins again, and where only blanks
+        # are left, not at all.
+        ("# Word\n\n" + "a" * 5_000, 300),
+        ("| A |\n|---|\n| " + "a" * 5_000 + " |", 300),
+        ("# Blank\n\na" + "\t\n" * 5_000 + "a", 300),
+    ],
+)
+async def should_accept_as_many_chunks_as_the_limit(text, chunk_size):
+    """These pieces hold more tokens once joined: they are cut again, smaller.
+
+    The first cut must not be what counts, because it can give more parts.
+    """
+    chunker = HierarchicalChunker(chunk_size=chunk_size, chunk_overlap=0)
+    count = len(await chunker.split(text))
+
+    chunks = await chunker.split(text, max_chunks=count)
+
+    assert len(chunks) == count
+    with pytest.raises(DocumentLimitError, match="maximum chunk count"):
+        await chunker.split(text, max_chunks=count - 1)
+
+
+async def should_refuse_a_long_code_block_before_reading_its_lines():
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
+    count_tokens, calls = chunker.tokenizer, []
+
+    def record_call(text):
+        calls.append(len(text))
+        return count_tokens(text)
+
+    chunker.tokenizer = record_call
+    # Without a blank line, all of it is one unit.
+    with pytest.raises(DocumentLimitError, match="maximum chunk count"):
+        await chunker.split("```\n" + "a\n" * 20_000 + "```", max_chunks=5)
+
+    assert len(calls) < 10
+
+
+# Few tokens, many characters: a header that each part can repeat.
+_LONG = "-" * (MAX_REPEATED_LENGTH - 1000)
+_WORDS = "a " * 175
+
+
+@pytest.mark.parametrize(
+    ("text", "max_chunks"),
+    [
+        pytest.param("# Title\n" + "## A\nb\n" * 100_000, 5, id="sections"),
+        pytest.param("#\n" * 200_000 + "Text.", 5, id="empty headings"),
+        pytest.param(f"# {'a ' * 246}\n" + "a " * 100_000, 5, id="overlap"),
+        # What is repeated leaves room for four lines in each part. The limit is high
+        # enough for the whole block, whose parts are then counted one by one.
+        pytest.param(
+            f"| {_WORDS}|\n|{_LONG}|\n" + "|\n" * 20_000, 100, id="table header"
+        ),
+        pytest.param(
+            f"```{_LONG} {_WORDS}\n" + "a\n" * 20_000 + "```", 100, id="code fence"
+        ),
+    ],
+)
+async def should_not_grow_in_memory_beyond_the_chunk_limit(text, max_chunks):
+    """The limit must stop the work itself, not only refuse its result."""
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
+    tracemalloc.start()
+    try:
+        with pytest.raises(DocumentLimitError, match="maximum chunk count"):
+            await chunker.split(f"{text}\n\n{'word ' * 60_000}", max_chunks)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 20 * 1024 * 1024
 
 
 async def should_leave_the_event_loop_free_while_splitting():

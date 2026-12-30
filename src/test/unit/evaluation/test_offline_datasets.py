@@ -1,21 +1,20 @@
 """Validate offline RAG datasets, section labels and retrieval, with no model call."""
 
+import json
 import re
-from contextlib import asynccontextmanager
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import UUID
 
+import httpx
 import pytest
 import yaml
 
 from app.adapters.parsing.chunker import HierarchicalChunker
-from app.models.rag import AgentPassage
+from app.models.rag import AgentPassage, SearchResponse
 from app.services.rag.models import (
     ChunkMetadata,
-    MediaType,
     SearchHit,
     SearchParameters,
 )
@@ -367,24 +366,27 @@ def should_reject_invalid_retrieval_config(modules, config):
     assert result["error"].startswith("Retrieval failed (ValueError")
 
 
-@pytest.fixture
-def search(modules, monkeypatch):
-    """Stand for the search service, and for the clients closed after it."""
-    service = AsyncMock()
+def _search_api(monkeypatch, retrievers, handler):
+    """Route the retriever's HTTP client to ``handler``; return the requests."""
+    requests = []
 
-    @asynccontextmanager
-    async def open_service():
-        yield service
+    def record(request):
+        requests.append(request)
+        return handler(request)
 
-    monkeypatch.setattr(modules.retrievers, "open_interrogation_service", open_service)
-    release = AsyncMock()
-    monkeypatch.setattr(modules.retrievers, "release_loop_resources", release)
-    yield service.search
-    release.assert_awaited_once()
+    client = httpx.AsyncClient
+
+    def mocked(**kwargs):
+        return client(transport=httpx.MockTransport(record), **kwargs)
+
+    monkeypatch.setattr(retrievers.httpx, "AsyncClient", mocked)
+    return requests
 
 
-def should_print_rank_labels_and_passages_from_the_search_service(modules, search):
-    search.return_value = [
+def should_print_rank_labels_and_passages_from_the_search_endpoint(
+    modules, monkeypatch
+):
+    hits = [
         SearchHit(
             document_id=UUID(int=1),
             chunk_id=UUID(int=index),
@@ -415,6 +417,14 @@ def should_print_rank_labels_and_passages_from_the_search_service(modules, searc
             ]
         )
     ]
+    monkeypatch.setenv("RAG_EVAL_API_URL", "http://api.test/")
+
+    def answer(request):
+        parameters = SearchParameters.model_validate_json(request.content)
+        body = SearchResponse.of(parameters, hits).model_dump(mode="json")
+        return httpx.Response(200, json=body)
+
+    requests = _search_api(monkeypatch, modules.retrievers, answer)
     result = modules.retrieve.call_api(
         "Question", {"config": {"top_k": 2, "hierarchical": True}}, {}
     )
@@ -422,18 +432,55 @@ def should_print_rank_labels_and_passages_from_the_search_service(modules, searc
         "---\n[GR20 > Caractéristiques > Altitude]\n### Altitude\n- 2 706 m\n\n"
         "---\n[GR20 > Statistiques]\n## Statistiques\n| a | b |"
     )
-    search.assert_awaited_once_with(
-        SearchParameters(
-            query="Question",
-            top_k=2,
-            similarity_threshold=0.0,
-            media_type=MediaType.TEXT,
-            hierarchical=True,
-        )
+    assert [str(request.url) for request in requests] == ["http://api.test/rag/search"]
+    # The agent's tool searches text passages only: the same search is measured.
+    assert json.loads(requests[0].content) == {
+        "query": "Question",
+        "top_k": 2,
+        "similarity_threshold": 0.0,
+        "hierarchical": True,
+        "media_type": "text",
+    }
+
+
+@pytest.mark.parametrize("mode", ["dense", "hybrid"])
+def should_send_the_trace_of_the_case_to_the_search(modules, monkeypatch, mode):
+    requests = _search_api(
+        monkeypatch, modules.retrievers, lambda request: httpx.Response(503, json={})
     )
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    options = {"config": {"mode": mode}}
+
+    modules.retrieve.call_api("Question", options, {"traceparent": traceparent})
+    modules.retrieve.call_api("Question", options, {})
+
+    traced, untraced = requests
+    assert traced.headers["traceparent"] == traceparent
+    assert "traceparent" not in untraced.headers
 
 
-def should_report_a_failed_search_as_a_provider_error(modules, search):
-    search.side_effect = RuntimeError("synthetic failure")
+def should_report_a_failed_search_as_a_provider_error(modules, monkeypatch):
+    _search_api(
+        monkeypatch,
+        modules.retrievers,
+        lambda request: httpx.Response(503, json={"error_code": 3003}),
+    )
     result = modules.retrieve.call_api("Question", {}, {})
-    assert result["error"].startswith("Retrieval failed (RuntimeError")
+    assert result == {"error": "API returned HTTP 503"}
+
+
+def should_search_the_local_api_without_a_proxy(modules, monkeypatch):
+    url = "http://127.0.0.1:8001"
+    monkeypatch.setenv("RAG_EVAL_API_URL", url)
+    _search_api(
+        monkeypatch, modules.retrievers, lambda request: httpx.Response(503, json={})
+    )
+    client, mounts = modules.retrievers.httpx.AsyncClient, []
+
+    def recorded(**kwargs):
+        mounts.append(kwargs.get("mounts"))
+        return client(**kwargs)
+
+    monkeypatch.setattr(modules.retrievers.httpx, "AsyncClient", recorded)
+    modules.retrieve.call_api("Question", {}, {})
+    assert mounts == [{url: None}]

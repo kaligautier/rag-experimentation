@@ -16,7 +16,7 @@ from app.adapters.persistence.database import init_db
 from app.adapters.persistence.unit_of_work import open_unit_of_work
 from app.dependencies import open_indexation_service
 from eval.lifecycle import release_loop_resources
-from eval.offline.manifest import CORPUS_FILES, CORPUS_VERSION
+from eval.offline.manifest import CORPUS_FILES, corpus_uri
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ async def index_corpus() -> None:
                 result = await service.index_document(
                     content=path.read_bytes(),
                     title=path.name,
-                    uri=f"eval-corpus/{CORPUS_VERSION}/{path.name}",
+                    uri=corpus_uri(path),
                     mime_type="text/markdown",
                     filename=path.name,
                 )

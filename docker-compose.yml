@@ -32,6 +32,21 @@ services:
       - --changelog-file=db.changelog-master.yaml
       - update
 
+  # Optional: shows the traces of the API. `just traces` starts it, `docker compose up` does not.
+  phoenix:
+    image: arizephoenix/phoenix:version-23.3.0
+    profiles: [traces]
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      PHOENIX_TELEMETRY_ENABLED: "false"
+    ports:
+      # This machine only: the traces hold the questions and the passages.
+      - "127.0.0.1:6006:6006"
+    volumes:
+      - phoenix_data:/mnt/data
+
 volumes:
   postgres_data:
+    driver: local
+  phoenix_data:
     driver: local
