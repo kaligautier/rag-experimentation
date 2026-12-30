@@ -7,6 +7,13 @@ from enum import Enum
 from itertools import groupby
 from operator import itemgetter
 
+from app.utils.error import DocumentLimitError
+
+# What each part of a table or of a code block repeats. In characters, because one token
+# can stand for more than a hundred spaces or dashes. The header of a table and its row
+# of dashes count together: an aligned table can be about 4,000 characters wide.
+MAX_REPEATED_LENGTH = 8000
+
 # CommonMark stops at six "#", with or without a title. Deeper headings are accepted
 # when they have one; the limit bounds the depth of the tree.
 HEADING = re.compile(r"(#{1,6}(?=\s|$)|#{7,12}(?=\s+\S))\s*(.*)")
@@ -106,8 +113,11 @@ class Block:
     def text(self) -> str:
         return "\n".join(self.lines)
 
-    def cut(self, limit: int, count_tokens: Callable[[str], int]) -> list[str]:
+    def cut(self, limit: int, count_tokens: Callable[[str], int]) -> Iterator[str]:
         """Cut a long block into smaller blocks that can each be read alone.
+
+        They come one by one: each repeats a header or a fence, which can be long, so
+        the caller stops when there are too many.
 
         A table is cut between two rows and repeats its header. Code is cut between
         two functions, else at a blank line, else between two lines, and each part has
@@ -117,17 +127,22 @@ class Block:
         match self.kind:
             case BlockKind.TABLE:
                 header, rows = self.lines[:2], self.lines[2:]
-                return _cut_lines(rows, header, header, [], [_any], limit, count_tokens)
+                yield from _cut_lines(
+                    rows, header, header, [], [_any], limit, count_tokens
+                )
             case BlockKind.CODE:
-                return self._cut_code(limit, count_tokens)
+                yield from self._cut_code(limit, count_tokens)
             case _:
-                return [self.text]
+                yield self.text
 
-    def _cut_code(self, limit: int, count_tokens: Callable[[str], int]) -> list[str]:
+    def _cut_code(
+        self, limit: int, count_tokens: Callable[[str], int]
+    ) -> Iterator[str]:
         opening, *body = self.lines
         fence = _Fence.opened_by(opening)
         if fence is None:
-            return [self.text]
+            yield self.text
+            return
         if body and fence.is_closed_by(body[-1]):
             body.pop()
 
@@ -140,7 +155,7 @@ class Block:
                 and not fence.code_of(line)[0].isspace()
             )
 
-        return _cut_lines(
+        yield from _cut_lines(
             body,
             [opening],
             [f"{fence.margin}{fence.marks}{fence.info}"],
@@ -151,17 +166,15 @@ class Block:
         )
 
 
-def read_blocks(text: str) -> list[Block]:
+def read_blocks(text: str) -> Iterator[Block]:
     """Read the paragraphs, tables and code blocks of a text, in order."""
-    blocks: list[Block] = []
     numbered = number_code_blocks(text.split("\n"))
     for number, group in groupby(numbered, key=itemgetter(1)):
         lines = [line for line, _ in group]
         if number is None:
-            blocks.extend(_read_tables_and_paragraphs(lines))
+            yield from _read_tables_and_paragraphs(lines)
         else:
-            blocks.append(Block(BlockKind.CODE, lines))
-    return blocks
+            yield Block(BlockKind.CODE, lines)
 
 
 def _read_tables_and_paragraphs(lines: list[str]) -> Iterator[Block]:
@@ -210,30 +223,41 @@ def _cut_lines(
     boundaries: list[_Boundary],
     limit: int,
     count_tokens: Callable[[str], int],
-) -> list[str]:
+) -> Iterator[str]:
     """Cut the body and put each part between a head and a tail."""
     # Each line is counted once, with its line break: counting every candidate part
     # would take minutes for a file of short lines.
     frame = sum(count_tokens(line) + 1 for line in [*next_head, *tail])
-    parts = []
+    is_cut = False
     if frame < limit:
-        sized = [(line, count_tokens(line) + 1) for line in body]
-        filled = _fill(sized, limit - frame, boundaries)
-        parts = [_without_blank_edges([line for line, _ in part]) for part in filled]
-        parts = [part for part in parts if part]
-    if not parts:
-        return ["\n".join([*first_head, *body, *tail])]
-    return [
-        "\n".join([*(next_head if index else first_head), *lines, *tail])
-        for index, lines in enumerate(parts)
-    ]
+        _require_short_frame([*next_head, *tail])
+        sized = ((line, count_tokens(line) + 1) for line in body)
+        for part in _fill(sized, limit - frame, boundaries):
+            if lines := _without_blank_edges([line for line, _ in part]):
+                head = next_head if is_cut else first_head
+                is_cut = True
+                yield "\n".join([*head, *lines, *tail])
+    if not is_cut:
+        yield "\n".join([*first_head, *body, *tail])
+
+
+def _require_short_frame(lines: list[str]) -> None:
+    length = sum(map(len, lines))
+    if length > MAX_REPEATED_LENGTH:
+        raise DocumentLimitError(
+            f"Table header or code fence exceeds {MAX_REPEATED_LENGTH} characters",
+            details={
+                "limit_characters": MAX_REPEATED_LENGTH,
+                "repeated_characters": length,
+            },
+        )
 
 
 _SizedLine = tuple[str, int]
 
 
 def _fill(
-    lines: list[_SizedLine], limit: int, boundaries: list[_Boundary]
+    lines: Iterable[_SizedLine], limit: int, boundaries: list[_Boundary]
 ) -> Iterator[list[_SizedLine]]:
     """Put as many whole units as possible in each part.
 
@@ -260,7 +284,7 @@ def _fill(
 
 
 def _units(
-    lines: list[_SizedLine], starts_unit: _Boundary
+    lines: Iterable[_SizedLine], starts_unit: _Boundary
 ) -> Iterator[list[_SizedLine]]:
     unit: list[_SizedLine] = []
     for line in lines:
