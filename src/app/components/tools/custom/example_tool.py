@@ -32,16 +32,25 @@ def calculate(
     Returns:
         dict: The result, or an error with status "error"
     """
-    # ADK passes an ``Operation`` member, or the raw string when the model sent
-    # an operation that does not exist. Logs and error details carry the value.
-    name = operation.value if isinstance(operation, Operation) else operation
-    logger.info(f"Calculate tool called: {name}({a}, {b})")
+    # ADK passes an ``Operation`` member, or the raw string when the model sent an
+    # operation that does not exist. Errors are returned, not raised: the agent can
+    # correct its call. They repeat only what was checked, because they are logged and
+    # a model can send a text of the question instead of an operation or a number.
+    try:
+        operation = Operation(operation)
+    except ValueError:
+        known = ", ".join(known.value for known in Operation)
+        error = InvalidInputError(f"Unknown operation; use one of: {known}")
+        return tool_error_result(error, ToolAction.CALCULATE, logger)
+    logger.info(f"Calculate tool called: {operation.value}")
 
     try:
-        return calculator_client.calculate(Operation(operation), a, b)
+        return calculator_client.calculate(operation, a, b)
+    except InvalidInputError as error:
+        return tool_error_result(error, ToolAction.CALCULATE, logger)
     except ValueError as e:
-        # Returned, not raised: the agent can correct its call or explain the error.
-        error = InvalidInputError(str(e), details={"operation": name, "a": a, "b": b})
+        details = {"operation": operation.value, "a": a, "b": b}
+        error = InvalidInputError(str(e), details=details)
         return tool_error_result(error, ToolAction.CALCULATE, logger)
 
 

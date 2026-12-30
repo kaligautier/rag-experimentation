@@ -3,6 +3,7 @@
 import pytest
 
 from app.services.calculator_service import CalculatorClient, Operation
+from app.utils.error import InvalidInputError
 
 
 class TestCalculatorClientAdd:
@@ -164,6 +165,40 @@ class TestCalculatorClientCalculate:
         assert "b" in result
         assert "result" in result
         assert len(result) == 4
+
+    @pytest.mark.parametrize("operation", list(Operation))
+    @pytest.mark.parametrize("value", ["2", ["x"], None, True, {}])
+    def should_refuse_what_is_not_a_number(self, operation, value):
+        """A model can ignore the declared type, and "x" * 10**10 fills the memory."""
+        client = CalculatorClient()
+
+        with pytest.raises(InvalidInputError, match="'a' must be a number"):
+            client.calculate(operation, value, 2)
+        with pytest.raises(InvalidInputError, match="'b' must be a number"):
+            client.calculate(operation, 2, value)
+
+    @pytest.mark.parametrize(
+        "value", [float("nan"), float("inf"), float("-inf"), 10**400]
+    )
+    def should_refuse_a_number_that_is_not_finite(self, value):
+        client = CalculatorClient()
+
+        with pytest.raises(InvalidInputError, match="'b' is not a finite number"):
+            client.calculate(Operation.DIVIDE, 2, value)
+
+    def should_refuse_a_result_that_is_too_large(self):
+        """JSON has no infinity: the answer could not be sent to the model."""
+        client = CalculatorClient()
+
+        with pytest.raises(ValueError, match="The result is too large"):
+            client.calculate(Operation.MULTIPLY, 1e308, 10.0)
+
+    def should_keep_large_integers_exact(self):
+        client = CalculatorClient()
+
+        result = client.calculate(Operation.ADD, 2**60, 1)
+
+        assert result["result"] == 2**60 + 1
 
 
 class TestOperation:

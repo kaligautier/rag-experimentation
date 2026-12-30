@@ -110,7 +110,7 @@ class TestCalculateTool:
             for record in caplog.records
             if record.name == "app.components.tools.custom.example_tool"
             and record.levelno == logging.INFO
-        ] == ["Calculate tool called: add(1, 2)", "Calculate tool called: divide(1, 0)"]
+        ] == ["Calculate tool called: add", "Calculate tool called: divide"]
 
     async def should_reject_an_operation_that_does_not_exist(self, mock_tool_context):
         from app.components.tools.custom.example_tool import calculate_tool
@@ -122,7 +122,45 @@ class TestCalculateTool:
         )
 
         assert result["status"] == "error"
-        assert result["details"] == {"operation": "modulo", "a": 1, "b": 2}
+        assert result["error_code"] == "INVALID_INPUT"
+        assert result["error"] == (
+            "Unknown operation; use one of: add, subtract, multiply, divide"
+        )
+
+    @pytest.mark.parametrize(
+        ("operation", "a", "message"),
+        [
+            ("multiply", "confidential", "'a' must be a number, not str"),
+            ("multiply", ["confidential"], "'a' must be a number, not list"),
+            ("concat", "confidential", "Unknown operation"),
+            ("confidential", 1, "Unknown operation"),
+        ],
+    )
+    async def should_refuse_to_repeat_a_text_and_keep_it_out_of_our_logs(
+        self, mock_tool_context, caplog, operation, a, message
+    ):
+        import logging
+
+        from app.components.tools.custom.example_tool import calculate_tool
+
+        # ADK does not check the type. A small factor: if the check disappears, the
+        # test must fail without filling the memory.
+        with caplog.at_level(logging.DEBUG, logger="app"):
+            result = await calculate_tool.run_async(
+                args={"operation": operation, "a": a, "b": 3},
+                tool_context=mock_tool_context,
+            )
+
+        assert result["status"] == "error"
+        assert result["error_code"] == "INVALID_INPUT"
+        assert result["error"].startswith(message)
+        assert "confidential" not in str(result)
+        # ADK itself logs an unknown operation: F-a210d375e9 in docs/security-audit.
+        assert "confidential" not in "".join(
+            record.getMessage()
+            for record in caplog.records
+            if record.name.startswith("app.")
+        )
 
 
 class TestGetCurrentTimeTool:

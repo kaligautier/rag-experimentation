@@ -71,14 +71,14 @@ class TestRootAgent:
     def should_have_rag_tools(self):
         """The assistant manages documents, and lists and creates domains."""
         from app.components.agents.root.agent import assistant_agent
-        from app.components.tools.custom.create_domain import create_domain
-        from app.components.tools.custom.index_document import index_document
+        from app.components.tools.custom.create_domain import create_domain_tool
+        from app.components.tools.custom.index_document import index_document_tool
         from app.components.tools.custom.list_documents import list_documents
         from app.components.tools.custom.list_domains import list_domains
         from app.components.tools.custom.search_documents import search_documents
 
-        assert create_domain in assistant_agent.tools
-        assert index_document in assistant_agent.tools
+        assert create_domain_tool in assistant_agent.tools
+        assert index_document_tool in assistant_agent.tools
         assert list_documents in assistant_agent.tools
         assert list_domains in assistant_agent.tools
         assert search_documents in assistant_agent.tools

@@ -71,6 +71,7 @@ The admin routes need the [admin token](docs/SETUP.md#the-admin-token). OpenAPI 
 | [Evaluation](EVAL.md) | Answer and retrieval quality |
 | [Contributing](CONTRIBUTING.md) | Workflow and conventions |
 | [Dependency audit](docs/dependency-security.md) | Policy and reviewed exceptions |
+| [Security audit](docs/security-audit/README.md) | Findings of 30 December 2026: what is fixed, what is open |
 
 ## Tests
 

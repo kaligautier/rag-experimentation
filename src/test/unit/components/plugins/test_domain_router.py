@@ -21,6 +21,7 @@ from app.services.rag.models import DomainRecord
 from test.unit.fakes import fake_unit_of_work
 
 QUESTION = "How many stages?"
+SEARCH = {"query": "Which stages?"}
 GR20 = DomainRecord(name="gr20", keywords="randonnée, Corse", document_count=1)
 PYTHON = DomainRecord(name="python-ia", document_count=74)
 EMPTY = DomainRecord(name="empty", keywords="nothing yet")
@@ -55,34 +56,53 @@ def classifier(monkeypatch):
 
 @pytest.fixture
 def ask(monkeypatch, uow, classifier):
-    """Ask questions in one conversation; for each, the agent calls one tool."""
+    """Ask questions in one conversation; for each, the agent calls one tool, or more.
+
+    The user approves what the agent wants to write, unless ``confirmed`` is false.
+    """
     runner = InMemoryRunner(
         root_agent, app_name="root", plugins=[DomainRouterPlugin(classifier=classifier)]
     )
     session = {"app_name": "root", "user_id": "me", "session_id": "first"}
 
-    async def ask(tool="search_documents", args=None, state=None, calls=1):
+    async def ask(
+        tool="search_documents", args=None, state=None, calls=1, then=(), confirmed=True
+    ):
         requests = []
+        steps = [(tool, SEARCH if args is None else args)] * calls + list(then)
 
         async def call_then_answer(self, llm_request, stream=False):
             requests.append(llm_request)
-            call = types.Part.from_function_call(
-                name=tool, args={"query": "Which stages?"} if args is None else args
-            )
-            part = call if len(requests) <= calls else types.Part(text="Done.")
+            part = types.Part(text="Done.")
+            if len(requests) <= len(steps):
+                name, args = steps[len(requests) - 1]
+                part = types.Part.from_function_call(name=name, args=args)
             yield LlmResponse(content=types.Content(role="model", parts=[part]))
 
         monkeypatch.setattr(LiteLlm, "generate_content_async", call_then_answer)
         if await runner.session_service.get_session(**session) is None:
             await runner.session_service.create_session(**session)
-        async for _ in runner.run_async(
-            user_id="me",
-            session_id="first",
-            new_message=types.UserContent(QUESTION),
-            state_delta=state,
-        ):
-            pass
-        assert len(requests) == calls + 1
+        message = types.UserContent(QUESTION)
+        while message:
+            approval = None
+            async for event in runner.run_async(
+                user_id="me",
+                session_id="first",
+                new_message=message,
+                state_delta=state,
+            ):
+                for call in event.get_function_calls():
+                    if call.name == "adk_request_confirmation":
+                        answer = types.FunctionResponse(
+                            id=call.id,
+                            name=call.name,
+                            response={"confirmed": confirmed},
+                        )
+                        approval = types.UserContent(
+                            types.Part(function_response=answer)
+                        )
+            message = approval
+        assert len(requests) == len(steps) + 1
         return (await runner.session_service.get_session(**session)).state
 
     return ask
@@ -164,6 +184,27 @@ async def should_search_everything_when_the_agent_searches_again(uow, ask):
     await ask(calls=2)
 
     assert every_search(uow) == ["gr20", None]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def should_not_choose_again_when_the_user_answers_a_confirmation(
+    uow, ask, classifier, confirmed
+):
+    """The answer runs the agent again, on a question that is not a new one."""
+    then = [("create_domain", {"name": "eval"}), ("search_documents", SEARCH)]
+
+    state = await ask(then=then, confirmed=confirmed)
+
+    assert every_search(uow) == ["gr20", None]
+    classifier.classify.assert_awaited_once()
+    # Still shown for this question.
+    assert state[DECISION_KEY]["domain"] == "gr20"
+
+
+async def should_choose_for_a_first_search_that_follows_a_confirmation(uow, ask):
+    await ask("create_domain", {"name": "eval"}, then=[("search_documents", SEARCH)])
+
+    assert every_search(uow) == ["gr20"]
 
 
 async def should_keep_a_domain_set_by_hand_for_every_search(uow, ask):

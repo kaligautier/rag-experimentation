@@ -49,6 +49,7 @@ other recipes, `just eval-index` drops and recreates the `rag_eval` database, an
 ```
 src/app/
 ├── main.py, application.py   # FastAPI app: ADK routes, RAG routes, error handlers
+├── middleware/               # Check of the Host header, before every route
 ├── routes/                   # HTTP
 ├── components/               # ADK: agents/, tools/custom/, callbacks/, classifiers/, plugins/
 ├── services/                 # Business logic; services/rag/ is indexing and search
@@ -71,6 +72,8 @@ src/test/{unit,integration}/
 - Routes and tools stay thin and never commit.
 - A route for the admin only goes in `routes/admin.py`: its router asks for
   `ADMIN_API_TOKEN` in the `X-Admin-Token` header.
+- Without `ADK_API_TOKEN`, `HostCheckMiddleware` only answers to the names of this machine
+  and to `ALLOWED_HOSTS`: a test of the whole application needs such a `Host`.
 - Settings are in `config/settings.py`. Environment variables win over `.env`, which wins
   over the defaults. RAG settings have the `RAG_` prefix and are read from `settings.rag`.
 - Imports are absolute: `from app...`.
@@ -131,6 +134,8 @@ src/test/{unit,integration}/
 - Agents take their model from `create_agent_model()`.
 - ADK builds a tool's description from its signature and docstring: changing them, the
   agent's name or its description changes the prompt. ADK injects `tool_context` itself.
+- A tool that writes is a `FunctionTool` with `require_confirmation=True`: the user approves
+  each call, because the passages that the agent reads can hold instructions.
 - `calculate` and `get_current_time` are not leftovers: the abstention evaluation uses them.
 
 ## Tests
