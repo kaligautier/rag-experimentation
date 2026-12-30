@@ -76,6 +76,11 @@ def my_tool(data: str, tool_context: ToolContext | None = None) -> dict:
   `ToolMessage` holds the templates, filled with `.format(...)`.
 - A tool is `async def` when it awaits something. `FunctionTool` is optional: ADK wraps a
   plain function.
+- A tool that writes asks the user first: register it as
+  `FunctionTool(func=my_tool, require_confirmation=True)`. The instruction alone does not
+  protect it, because the agent also reads passages.
+- ADK does not refuse a wrong type: the model can send a text for a `float`, or a value that
+  is not in an `Enum`. Check the value before you use it, and do not repeat it in an error.
 
 Then add it to `tools` of `assistant_agent`, in `components/agents/root/agent.py`, and name
 it in `instructions/templates/agent_instruction.j2`.
