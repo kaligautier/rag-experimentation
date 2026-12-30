@@ -361,11 +361,14 @@ async def should_refuse_more_chunks_than_the_limit(text):
 
 async def should_refuse_titles_too_long_to_repeat_in_each_chunk():
     longest = "t" * (MAX_HEADINGS_LENGTH - len("## Usage"))
-    document = "# {title}\n\n## Usage\n\nCall it."
+    accepted, refused = (
+        f"# {title}\n\n## Usage\n\nCall it." for title in (longest, longest + "t")
+    )
+    chunker = HierarchicalChunker()
 
-    [_, leaf] = await HierarchicalChunker().split(document.format(title=longest))
+    [_, leaf] = await chunker.split(accepted)
     with pytest.raises(DocumentLimitError, match="exceed 2000 characters") as caught:
-        await HierarchicalChunker().split(document.format(title=longest + "t"))
+        await chunker.split(refused)
 
     assert leaf.metadata.header_path == f"/{longest}/"
     assert caught.value.status_code == 413
@@ -395,8 +398,10 @@ _PADDING = " " * (MAX_REPEATED_LENGTH + 1)
     ],
 )
 async def should_count_the_spaces_that_each_part_repeats(text, message):
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
+
     with pytest.raises(DocumentLimitError, match=message) as caught:
-        await HierarchicalChunker(chunk_size=300, chunk_overlap=50).split(text)
+        await chunker.split(text)
 
     assert caught.value.status_code == 413
 

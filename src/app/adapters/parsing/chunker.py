@@ -101,6 +101,54 @@ def _read_section(
     return _Section(content, metadata, has_body=bool(body.strip()))
 
 
+class _SectionTree:
+    """Nest each section under the closest heading of a higher level.
+
+    A section joins the tree when it ends: a heading without any text below never
+    does, and one section too many is refused before the next one is read.
+    """
+
+    def __init__(self, max_chunks: int | None) -> None:
+        self.roots: list[_Section] = []
+        # The section being read and those above it, from the highest level.
+        self._open: list[_Section] = []
+        self._count = 0
+        self._max_chunks = max_chunks
+
+    def add(self, heading: re.Match[str] | None, content: str) -> None:
+        """Start a section, which ends those of the same level or below."""
+        self.close_from(len(heading[1]) if heading else 0)
+        section = _read_section(heading, content, self._open)
+        if heading:
+            self._open.append(section)
+        else:
+            self._close(section)
+
+    def close_from(self, level: int) -> None:
+        """End the open sections of this level and below."""
+        while self._open and self._open[-1].level >= level:
+            self._close(self._open.pop())
+
+    def _close(self, section: _Section) -> None:
+        if not (section.has_body or section.children):
+            return
+        # Each section is at least one chunk: refuse before counting any token.
+        self._count += 1
+        _require_chunk_count(self._count, self._max_chunks)
+        siblings = self._open[-1].children if self._open else self.roots
+        siblings.append(section)
+
+
+def _read_sections(text: str, max_chunks: int | None) -> list[_Section]:
+    """Build the tree of the sections of a document; return the highest ones."""
+    tree = _SectionTree(max_chunks)
+    for heading, content in _cut_at_headings(text):
+        if content:
+            tree.add(heading, content)
+    tree.close_from(0)
+    return tree.roots
+
+
 class HierarchicalChunker(TextChunkerPort):
     """Build a heading tree; cut only oversized leaves, between blocks if possible."""
 
@@ -134,42 +182,9 @@ class HierarchicalChunker(TextChunkerPort):
 
     def _split(self, text: str, max_chunks: int | None) -> list[ParsedChunk]:
         chunks: list[ParsedChunk] = []
-        for root in self._read_sections(text, max_chunks):
+        for root in _read_sections(text, max_chunks):
             self._emit(root, None, 0, chunks, max_chunks)
         return chunks
-
-    def _read_sections(self, text: str, max_chunks: int | None) -> list[_Section]:
-        """Nest each section under the closest heading of a higher level.
-
-        A section joins the tree when it ends: a heading without any text below never
-        does, and one section too many is refused before the next one is read.
-        """
-        roots: list[_Section] = []
-        ancestors: list[_Section] = []
-        count = 0
-
-        def close(section: _Section) -> None:
-            nonlocal count
-            if section.has_body or section.children:
-                # Each section is at least one chunk: refuse before counting any token.
-                count += 1
-                _require_chunk_count(count, max_chunks)
-                (ancestors[-1].children if ancestors else roots).append(section)
-
-        for heading, content in _cut_at_headings(text):
-            if not content:
-                continue
-            level = len(heading[1]) if heading else 0
-            while ancestors and ancestors[-1].level >= level:
-                close(ancestors.pop())
-            section = _read_section(heading, content, ancestors)
-            if heading:
-                ancestors.append(section)
-            else:
-                close(section)
-        while ancestors:
-            close(ancestors.pop())
-        return roots
 
     def _emit(
         self,
