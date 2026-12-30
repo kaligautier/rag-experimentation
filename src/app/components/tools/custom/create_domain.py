@@ -3,6 +3,7 @@
 import logging
 
 from google.adk.tools import ToolContext
+from google.adk.tools.function_tool import FunctionTool
 
 from app.components.tools.custom._errors import tool_error_result
 from app.components.tools.custom._session import domain_name, session_domain
@@ -40,3 +41,7 @@ async def create_domain(name: str, tool_context: ToolContext | None = None) -> d
         "name": domain.name,
         "message": message.format(domain=domain.name, current=current),
     }
+
+
+# The user approves each call: a passage that the agent reads could ask for one.
+create_domain_tool = FunctionTool(func=create_domain, require_confirmation=True)

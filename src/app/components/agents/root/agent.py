@@ -13,12 +13,12 @@ from app.adapters.llm.agent_model import create_agent_model
 from app.components.callbacks.after_agent import log_agent_end
 from app.components.callbacks.before_agent import log_agent_start
 from app.components.callbacks.tool_callbacks import log_after_tool, log_before_tool
-from app.components.tools.custom.create_domain import create_domain
+from app.components.tools.custom.create_domain import create_domain_tool
 from app.components.tools.custom.example_tool import (
     calculate_tool,
     get_current_time_tool,
 )
-from app.components.tools.custom.index_document import index_document
+from app.components.tools.custom.index_document import index_document_tool
 from app.components.tools.custom.list_documents import list_documents
 from app.components.tools.custom.list_domains import list_domains
 from app.components.tools.custom.search_documents import search_documents
@@ -38,8 +38,8 @@ assistant_agent = LlmAgent(
         # search: see eval/offline/datasets/unanswerable.yaml.
         calculate_tool,
         get_current_time_tool,
-        create_domain,
-        index_document,
+        create_domain_tool,
+        index_document_tool,
         list_documents,
         list_domains,
         search_documents,
