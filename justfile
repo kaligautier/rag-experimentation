@@ -44,6 +44,11 @@ migrate-external network="bridge":
 api port="8000": _check-uv
     cd {{ source_directory() }}/src && DEV_UI="${DEV_UI:-true}" uv run uvicorn app.main:app --reload --host 127.0.0.1 --port {{ port }}
 
+# Phoenix, to search and replay the traces of the API, at http://127.0.0.1:6006 until Ctrl+C. The API sends them when OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set: see docs/SETUP.md
+[group('run')]
+traces:
+    cd {{ source_directory() }} && docker compose up phoenix
+
 # Format code with ruff
 [group('quality')]
 format: _check-uv
@@ -91,12 +96,16 @@ run:
         -v rag_storage:/app/storage -e RAG_STORAGE_PATH=/app/storage \
         adk-agent-template:latest local
 
-# Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus.
-# Run `just eval-index` first. Every suite calls the RAG models and the judge behind LiteLLM.
+# Every suite calls the RAG models and the judge behind LiteLLM, through the HTTP
+# endpoints of an API that it starts on this checkout, port RAG_EVAL_API_PORT (8001),
+# and stops at the end: run `just eval-index` once before.
+# Offline RAG evaluation: generation, abstention, then retrieval, on the rag_eval corpus
 [group('eval')]
 eval:
     #!/usr/bin/env bash
     set -uo pipefail
+    # Without it, Ctrl-C ends one suite and the loop starts the next one.
+    trap 'exit 130' INT
     status=0
     for suite in generation abstention retrieval; do
         just _eval-suite "$suite" || status=$?
@@ -121,7 +130,7 @@ eval-abstention *args:
 eval-retrieval *args:
     @just _eval-suite retrieval "$@"
 
-# Recreate the rag_eval database, migrate it and index the evaluation corpus with the configured embedding model. A database of your own (RAG_EVAL_DB_URL) is never erased: it must be migrated and empty
+# Recreate the rag_eval database, migrate it and index the evaluation corpus with EmbeddingGemma 2 (or RAG_EVAL_EMBEDDING_MODEL). A database of your own (RAG_EVAL_DB_URL) is never erased: it must be migrated and empty
 [group('eval')]
 eval-index: _check-uv
     #!/usr/bin/env bash
@@ -137,7 +146,43 @@ eval-index: _check-uv
     fi
     export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
     export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    # The same model as eval-api: a search is refused on vectors of another one.
+    export RAG_EMBEDDING_MODEL="${RAG_EVAL_EMBEDDING_MODEL:-embeddinggemma-2}"
     PYTHONPATH="$PWD/src:$PWD" uv run --frozen python -m eval.offline.index_corpus
+
+# Serve the API on the rag_eval database, as each suite does for itself. To debug a suite, run it in another terminal and give the suite RAG_EVAL_API_URL=http://127.0.0.1:8001
+[group('eval')]
+eval-api port="8001": _check-uv
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{ source_directory() }}
+    # The evaluation database, never the development one.
+    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
+    export RAG_STORAGE_PATH="$PWD/eval/.promptfoo/storage"
+    # Pinned local models, so a .env that names a paid one cannot be evaluated by mistake;
+    # override with RAG_EVAL_MODEL / RAG_EVAL_EMBEDDING_MODEL (then run eval-index again).
+    export LITELLM_MODEL="${RAG_EVAL_MODEL:-openai/gemma-4-12b}"
+    export RAG_EMBEDDING_MODEL="${RAG_EVAL_EMBEDDING_MODEL:-embeddinggemma-2}"
+    # Pinned search settings, so a stale .env (e.g. an old 0.6 threshold) cannot filter
+    # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
+    export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
+    export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
+    # Sessions stay in memory: a campaign leaves nothing in the .adk/ of `just api`.
+    export ADK_DISABLE_LOCAL_STORAGE=1
+    # The suites send no token, and this server listens on this machine only. Empty, not
+    # unset: the application would read it again from .env.
+    export ADK_API_TOKEN=
+    # The spans of the agent and of the search go to Promptfoo's receiver, which files
+    # them under the case named by the request's traceparent.
+    export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://127.0.0.1:4318/v1/traces"
+    export OTEL_SERVICE_NAME=rag-api
+    # Promptfoo reads the trace just after the answer and stops waiting once two reads,
+    # 250 ms apart, see as many spans. The default delay between exports is 5 s.
+    export OTEL_BSP_SCHEDULE_DELAY=100
+    # Tool arguments, prompts and answers go in the spans: the corpus and the questions
+    # are test data. Without this variable, ADK leaves them out.
+    export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY
+    cd src && uv run --frozen uvicorn app.main:app --host 127.0.0.1 --port {{ port }}
 
 # ADK evaluation of the answers, judged on Vertex AI (billable): rag_correctness or rag_correctness_gr20
 [group('eval')]
@@ -172,16 +217,10 @@ _promptfoo +args: _check-uv
     export PROMPTFOO_DISABLE_VAR_EXPANSION=true
     export PROMPTFOO_PYTHON="$PWD/.venv/bin/python"
     export PYTHONPATH="$PWD/src:$PWD"
-    # Suites read the dedicated evaluation database, never the development one.
-    export RAG_DB_URL="${RAG_EVAL_DB_URL:-postgresql+asyncpg://rag_user:secret@127.0.0.1:15433/rag_eval}"
-    # Pinned search settings, so a stale .env (e.g. an old 0.6 threshold) cannot filter
-    # the agent's results; override with RAG_EVAL_TOP_K / RAG_EVAL_SIMILARITY_THRESHOLD.
-    export RAG_TOP_K="${RAG_EVAL_TOP_K:-5}"
-    export RAG_SIMILARITY_THRESHOLD="${RAG_EVAL_SIMILARITY_THRESHOLD:-0}"
     # The judge goes through the LiteLLM proxy of LITELLM_API_BASE under these aliases,
-    # with its own key (PROMPTFOO_GRADER_API_KEY, e.g. a budget-capped team key); the RAG
-    # under test keeps LITELLM_API_KEY and its models from the settings. Without a judge
-    # key, the judge falls back to LITELLM_API_KEY.
+    # with its own key (PROMPTFOO_GRADER_API_KEY, e.g. a budget-capped team key); the API
+    # under test keeps LITELLM_API_KEY. Without a judge key, the judge falls back to
+    # LITELLM_API_KEY.
     export PROMPTFOO_GRADER_API_KEY="${PROMPTFOO_GRADER_API_KEY:-${LITELLM_API_KEY:-}}"
     export PROMPTFOO_GRADER_MODEL="${PROMPTFOO_GRADER_MODEL:-gemini-judge}"
     export PROMPTFOO_EMBEDDING_MODEL="${PROMPTFOO_EMBEDDING_MODEL:-gemini-embedding}"
@@ -189,11 +228,60 @@ _promptfoo +args: _check-uv
     uv run --project "$PWD" --frozen npx --yes promptfoo@0.128.0 "$@"
 
 [positional-arguments]
-_eval-suite suite *args:
+_eval-suite suite *args: _check-uv
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ source_directory() }}
     case "{{ suite }}" in generation|abstention|retrieval) ;; *) exit 2 ;; esac
+    if [ -n "${RAG_EVAL_API_URL:-}" ]; then
+        for name in RAG_EVAL_MODEL RAG_EVAL_EMBEDDING_MODEL RAG_EVAL_TOP_K RAG_EVAL_SIMILARITY_THRESHOLD RAG_EVAL_DB_URL; do
+            if [ -n "${!name:-}" ]; then
+                echo "$name acts only on an API that the suite starts: give it to the server at $RAG_EVAL_API_URL instead, and run the suite with $name= if .env sets it" >&2
+                exit 1
+            fi
+        done
+    else
+        port="${RAG_EVAL_API_PORT:-8001}"
+        export RAG_EVAL_API_URL="http://127.0.0.1:$port"
+        if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            echo "Port $port is taken: stop its server, choose another port with RAG_EVAL_API_PORT, or set RAG_EVAL_API_URL=$RAG_EVAL_API_URL to evaluate that server on purpose" >&2
+            exit 1
+        fi
+        mkdir -p eval/.promptfoo
+        log="eval/.promptfoo/api-{{ suite }}.log"
+        stop_api() {
+            status=$?
+            trap '' INT TERM HUP
+            kill -TERM -- "-$server" 2>/dev/null || true
+            # A run cut short can hold the server open: 10 s, then kill it.
+            for _ in {1..100}; do
+                kill -0 -- "-$server" 2>/dev/null || exit "$status"
+                sleep 0.1
+            done
+            kill -KILL -- "-$server" 2>/dev/null || true
+            exit "$status"
+        }
+        # `set -m` gives the server its own process group: Ctrl-C does not reach it
+        # before promptfoo has stopped, and stop_api ends just, uv and uvicorn at once.
+        # The title of /docs is APP_NAME: no other server can be mistaken for this one.
+        # /health is answered by ADK, without any name.
+        app="rag-eval-$$"
+        set -m
+        APP_NAME="$app" just eval-api "$port" </dev/null >"$log" 2>&1 &
+        server=$!
+        set +m
+        trap stop_api EXIT
+        deadline=$((SECONDS + 60))
+        until [[ "$(curl -fs --max-time 2 --noproxy 127.0.0.1 "$RAG_EVAL_API_URL/docs")" == *"<title>$app - "* ]]; do
+            if ! kill -0 "$server" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
+                cat "$log" >&2
+                echo "The evaluation API did not start: its log is above and in $log. If rag_eval is missing or out of date, run just eval-index" >&2
+                exit 1
+            fi
+            sleep 0.5
+        done
+    fi
+    PYTHONPATH="$PWD" uv run --frozen python -m eval.offline.check_corpus
     # Delete only this campaign's generated report, so stale results cannot mask failure.
     rm -f "eval/.promptfoo/results/{{ suite }}.json"
     just _promptfoo eval -c eval/offline/{{ suite }}/promptfooconfig.yaml --no-cache --max-concurrency 1 -o "eval/.promptfoo/results/{{ suite }}.json" "${@:2}"

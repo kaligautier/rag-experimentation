@@ -196,7 +196,8 @@ curl -X PATCH -H "X-Admin-Token: $ADMIN_API_TOKEN" -H 'Content-Type: application
 - The choice never decides where a document is stored, nor which ones are listed.
 - To check a choice, open the State tab of `/dev-ui`: `domain_router` holds the domain of
   the question, `OOD` or `hors-sujet`, the model's answer and its probability. The logs
-  have them too, never the question.
+  have them too, never the question. The Trace tab shows the call to the model: see
+  [Setup](SETUP.md#see-what-happened-for-a-question).
 - The evaluation suites run the agent without this choice.
 
 **Known limits.** On 48 short questions in French about hiking or Python, with keywords,

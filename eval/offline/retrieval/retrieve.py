@@ -1,8 +1,7 @@
 """Promptfoo provider that runs retrieval alone and prints what it retrieved.
 
-Modes (see ``retrievers.py``): ``dense`` calls the search service of the
-agent's tool and embeds the query with the configured embedding model, so this suite
-is not a PR check;
+Modes (see ``retrievers.py``): ``dense`` calls the running API's
+``POST /rag/search``, so this suite is not a PR check;
 ``random``, ``bm25`` and ``hybrid`` are reference columns.
 
 The output is one block per hit, best first: a ``---`` line, one line per bracketed
@@ -14,6 +13,8 @@ a chunker-independent "key fact retrieved in the top k".
 
 import asyncio
 from typing import Any
+
+import httpx
 
 from eval.offline.retrieval.retrievers import (
     Section,
@@ -37,15 +38,17 @@ def _config(options: dict[str, Any]) -> tuple[str, int, bool]:
     return mode, top_k, config.get("hierarchical", False) is True
 
 
-async def _retrieve(prompt: str, options: dict[str, Any]) -> list[Section]:
+async def _retrieve(
+    prompt: str, options: dict[str, Any], traceparent: str | None
+) -> list[Section]:
     mode, top_k, hierarchical = _config(options)
     if mode == "random":
         return await random_sections(prompt, top_k)
     if mode == "bm25":
         return await bm25_sections(prompt, top_k)
     if mode == "hybrid":
-        return await hybrid_sections(prompt, top_k)
-    return await dense_sections(prompt, top_k, hierarchical)
+        return await hybrid_sections(prompt, top_k, traceparent)
+    return await dense_sections(prompt, top_k, hierarchical, traceparent)
 
 
 def render(sections: list[Section]) -> str:
@@ -57,7 +60,9 @@ def render(sections: list[Section]) -> str:
 def call_api(prompt, options, context):
     """Return the ranked sections; the reference never reaches retrieval."""
     try:
-        sections = asyncio.run(_retrieve(prompt, options))
+        sections = asyncio.run(_retrieve(prompt, options, context.get("traceparent")))
+    except httpx.HTTPStatusError as error:
+        return {"error": f"API returned HTTP {error.response.status_code}"}
     except Exception as error:
         return {"error": f"Retrieval failed ({type(error).__name__}: {error})"}
     if not sections:

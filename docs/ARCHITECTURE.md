@@ -18,7 +18,7 @@ dependencies.py                  gives the services their adapters
         ▼
 services/ ──> ports/ <── adapters/     logic; what it needs; what provides it
 
-config/, utils/                  settings, errors, logging: used by every layer
+config/, utils/                  settings, errors, logging, spans: used by every layer
 ```
 
 ## Key Decisions

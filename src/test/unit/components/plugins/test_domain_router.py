@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
+from google.adk.labs.classifiers import BaseClassifier
 from google.adk.models import LlmResponse
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.runners import InMemoryRunner
@@ -252,6 +253,20 @@ async def should_not_wait_for_a_slow_model(uow, ask, classifier, monkeypatch):
 
     assert searched(uow) is None
     assert state == {DECISION_KEY: {"domain": None, "error": "TimeoutError"}}
+
+
+async def should_trace_a_model_that_is_too_slow(uow, monkeypatch, spans):
+    class SlowModel(BaseClassifier):
+        async def classify(self, *, input, questions):
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(domain_router, "TIMEOUT_SECONDS", 0.01)
+    router = DomainRouterPlugin(classifier=DomainClassifier(SlowModel(model="slow")))
+
+    assert await router._decide(QUESTION) == {"domain": None, "error": "TimeoutError"}
+
+    [span] = spans.get_finished_spans()
+    assert span.attributes["error.type"] == "CancelledError"
 
 
 async def should_leave_a_domain_set_by_hand(uow, ask, classifier):
