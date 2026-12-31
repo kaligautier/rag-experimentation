@@ -1,7 +1,7 @@
 """ADK tools for arithmetic and the current time."""
 
 import logging
-from typing import Optional
+from contextlib import suppress
 
 from google.adk.tools import ToolContext
 from google.adk.tools.function_tool import FunctionTool
@@ -45,7 +45,7 @@ def calculate(
     logger.info(f"Calculate tool called: {operation.value}")
 
     try:
-        return calculator_client.calculate(operation, a, b)
+        return calculator_client.calculate(operation, _read_number(a), _read_number(b))
     except InvalidInputError as error:
         return tool_error_result(error, ToolAction.CALCULATE, logger)
     except ValueError as e:
@@ -54,8 +54,19 @@ def calculate(
         return tool_error_result(error, ToolAction.CALCULATE, logger)
 
 
+def _read_number(value: float) -> float:
+    """Read "10" as 10: ADK passes what the model sent without checking its type.
+
+    Any other value stays as it is: the service refuses it.
+    """
+    if isinstance(value, str):
+        with suppress(ValueError):
+            return float(value)
+    return value
+
+
 def get_current_time(
-    timezone: Optional[str] = None,
+    timezone: str | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
     """

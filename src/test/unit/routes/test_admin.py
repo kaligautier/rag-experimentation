@@ -85,10 +85,14 @@ async def should_let_the_admin_create_and_delete_a_domain(client, service, monke
         await client.post("/rag/admin/domains", json={"name": name})
         for name in ("python ia", "OOD", "hors-sujet")
     ]
+    misspelt = await client.post(
+        "/rag/admin/domains", json={"name": "gr20", "keyword": "Corse"}
+    )
     deleted = await client.delete("/rag/admin/domains/GR20")
 
     assert (created.status_code, created.json()["domain"]["name"]) == (201, "gr20")
     assert [response.status_code for response in refused] == [422, 422, 422]
+    assert misspelt.status_code == 422
     assert deleted.status_code == 200
     service.create_domain.assert_awaited_once_with("gr20", None)
     service.delete_domain.assert_awaited_once_with("gr20")
@@ -117,6 +121,7 @@ async def should_let_the_admin_describe_a_domain(
         # Nothing to change, which must not pass for a request to remove the keywords.
         {},
         {"keyword": "Corse"},
+        {"keywords": "Corse", "name": "corse"},
         {"keywords": " "},
         {"keywords": "randonnée\x00"},
         {"keywords": "x" * 101},

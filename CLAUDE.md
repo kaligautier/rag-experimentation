@@ -28,7 +28,7 @@ just install      # Install dependencies
 just api          # Run the API with reload, on 127.0.0.1:8000
 just format       # Format with ruff
 just lint         # Lint with ruff
-just typecheck    # Type-check src/app with ty
+just typecheck    # Type-check src/app and eval with ty
 just test         # Tests with coverage; paths are relative to src/: just test test/unit -q
 just pre-commit   # format, lint, typecheck, test
 just build        # Build the Docker image
@@ -76,6 +76,8 @@ src/test/{unit,integration}/
   and to `ALLOWED_HOSTS`: a test of the whole application needs such a `Host`.
 - Settings are in `config/settings.py`. Environment variables win over `.env`, which wins
   over the defaults. RAG settings have the `RAG_` prefix and are read from `settings.rag`.
+  They are read once, at start-up. A service or an adapter takes what it needs in its
+  constructor: the function that builds it (`get_*`) reads `settings`.
 - Imports are absolute: `from app...`.
 
 ## RAG invariants
@@ -119,8 +121,8 @@ src/test/{unit,integration}/
 ## Errors
 
 - Raise a typed `AppError` subclass from `utils/error.py`, with structured `details`, for
-  anything a client can see. A new one is a `_CodedError` subclass with its `ErrorCode`,
-  HTTP status and message.
+  anything a client can see. A new one is a subclass with its own `error_code`,
+  `status_code` and `default_message`.
 - Routes have no `try/except`: the handlers of `application.py` render
   `{error_code, message, details}`, and a generic 500 for anything unexpected.
 - Tools return `tool_error_result(...)` (`components/tools/custom/_errors.py`) instead of
@@ -147,6 +149,8 @@ src/test/{unit,integration}/
 - Async tests need no marker. No test calls a model.
 - RAG services are tested with doubles given to their constructor (`test/unit/fakes.py`),
   not by patching modules.
+- To change a setting, use `monkeypatch.setattr(settings.rag, "TOP_K", 2)`: an environment
+  variable set by a test comes too late.
 - Integration tests need PostgreSQL and work in schemas of their own. `just test` skips them
   without `RAG_TEST_DB_URL`; `just test-integration` then falls back to `RAG_DB_URL`, so check
   where it points. The README gives the full command.

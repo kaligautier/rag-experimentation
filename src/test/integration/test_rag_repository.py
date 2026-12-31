@@ -14,7 +14,6 @@ from app.services.rag.models import (
     DocumentStatus,
     DomainRecord,
     MediaType,
-    SearchParameters,
 )
 from app.utils.error import (
     DocumentNotFoundError,
@@ -91,10 +90,7 @@ async def hierarchical_document(repository):
 async def should_rank_indexed_chunks_by_cosine_without_discarding_negative_scores(
     repository, searchable_chunks
 ):
-    hits = await repository.search(
-        SearchParameters(query="return policy", top_k=10, similarity_threshold=0.0),
-        vector(2.0, 0.0),
-    )
+    hits = await repository.search(vector(2.0, 0.0), top_k=10, similarity_threshold=0.0)
 
     expected_names = [
         "aligned",
@@ -122,10 +118,7 @@ async def should_search_a_prefix_of_full_mrl_vectors(repository, searchable_chun
     dimensions = 256
 
     hits = await repository.search(
-        SearchParameters(
-            query="return policy", top_k=2, embedding_dimensions=dimensions
-        ),
-        vector(2.0, 0.0)[:dimensions],
+        vector(2.0, 0.0)[:dimensions], top_k=2, similarity_threshold=0.0
     )
 
     assert [hit.chunk_id for hit in hits] == [
@@ -137,9 +130,7 @@ async def should_search_a_prefix_of_full_mrl_vectors(repository, searchable_chun
 async def should_limit_search_to_the_top_k_cosine_matches(
     repository, searchable_chunks
 ):
-    hits = await repository.search(
-        SearchParameters(query="return policy", top_k=2), vector(2.0, 0.0)
-    )
+    hits = await repository.search(vector(2.0, 0.0), top_k=2, similarity_threshold=0.0)
 
     assert [hit.chunk_id for hit in hits] == [
         searchable_chunks["aligned"].id,
@@ -155,10 +146,7 @@ async def should_apply_positive_similarity_threshold_inclusively(
     repository, searchable_chunks, threshold, expected_names
 ):
     hits = await repository.search(
-        SearchParameters(
-            query="return policy", top_k=10, similarity_threshold=threshold
-        ),
-        vector(2.0, 0.0),
+        vector(2.0, 0.0), top_k=10, similarity_threshold=threshold
     )
 
     assert [hit.chunk_id for hit in hits] == [
@@ -198,7 +186,7 @@ async def should_search_every_media_type_or_only_the_requested_one(
     repository.session.expunge_all()
 
     hits = await repository.search(
-        SearchParameters(query="receipt", media_type=media_type), vector(2.0, 0.0)
+        vector(2.0, 0.0), top_k=5, similarity_threshold=0.0, media_type=media_type
     )
 
     assert [hit.media_type for hit in hits] == expected
@@ -235,10 +223,10 @@ async def should_fill_top_k_from_the_requested_domain_only(repository):
 
     async def search(domain):
         return await repository.search(
-            SearchParameters(query="returns", top_k=2, domain=domain), vector(2.0, 0.0)
+            vector(2.0, 0.0), top_k=2, similarity_threshold=0.0, domain=domain
         )
 
-    python = await search("Python-IA")
+    python = await search("python-ia")
     assert [hit.chunk_content for hit in python] == ["Passage 3", "Passage 4"]
     assert {hit.domain for hit in python} == {"python-ia"}
     assert [hit.domain for hit in await search(None)] == [None, "gr20"]
@@ -326,9 +314,7 @@ async def should_delete_a_domain_only_once_it_is_empty(repository):
 
 
 async def should_return_no_hits_when_no_documents_are_indexed(repository):
-    hits = await repository.search(
-        SearchParameters(query="return policy"), vector(2.0, 0.0)
-    )
+    hits = await repository.search(vector(2.0, 0.0), top_k=5, similarity_threshold=0.0)
 
     assert hits == []
 
@@ -338,9 +324,7 @@ async def should_search_leaves_only_and_return_their_hierarchy(
 ):
     _, _, leaves = hierarchical_document
 
-    hits = await repository.search(
-        SearchParameters(query="returns", top_k=10), vector(2.0, 0.0)
-    )
+    hits = await repository.search(vector(2.0, 0.0), top_k=10, similarity_threshold=0.0)
 
     assert [hit.chunk_id for hit in hits] == [leaf.id for leaf in leaves]
     assert [hit.hierarchy for hit in hits] == [leaf.hierarchy for leaf in leaves]
@@ -376,7 +360,7 @@ async def should_replace_every_chunk_of_a_document(repository, hierarchical_docu
 
     stored = await repository.get_document(document.id)
     assert stored.chunks == [without_embedding(replacement)]
-    hits = await repository.search(SearchParameters(query="refunds"), vector(2.0, 0.0))
+    hits = await repository.search(vector(2.0, 0.0), top_k=5, similarity_threshold=0.0)
     assert [hit.chunk_id for hit in hits] == [replacement.id]
 
 

@@ -63,7 +63,7 @@ sort-imports: _check-uv
 lint: _check-uv
     cd {{ source_directory() }} && uv run ruff check src/ eval/
 
-# Type-check the application with ty
+# Type-check the application and the evaluation with ty
 [group('quality')]
 typecheck: _check-uv
     cd {{ source_directory() }} && uv run ty check
@@ -85,7 +85,7 @@ pre-commit: format lint typecheck test
 # Build Docker image
 [group('docker')]
 build:
-    cd {{ source_directory() }} && docker build --no-cache -t adk-agent-template:latest .
+    cd {{ source_directory() }} && docker build --no-cache -t rag-experimentation:latest .
 
 # Run the Docker container, for this machine only, with ADK_API_TOKEN, ADMIN_API_TOKEN, ALLOWED_HOSTS, DEV_UI, PGSSLMODE, the CA certificate of PGSSLROOTCERT and every LITELLM_, RAG_ and DOMAIN_ROUTER_ setting, except the storage folder: the original files go to the rag_storage volume. From the container, this machine is host.docker.internal, not 127.0.0.1
 [group('docker')]
@@ -94,7 +94,7 @@ run:
         $(env | sed -nE '/^RAG_STORAGE_PATH=/d; s/^((LITELLM|RAG|DOMAIN_ROUTER)_[A-Z_]+|ADK_API_TOKEN|ADMIN_API_TOKEN|ALLOWED_HOSTS|DEV_UI|PGSSLMODE)=.*/-e \1/p') \
         ${PGSSLROOTCERT:+--mount "type=bind,source=$PGSSLROOTCERT,target=/app/postgres-ca.pem,readonly" -e PGSSLROOTCERT=/app/postgres-ca.pem} \
         -v rag_storage:/app/storage -e RAG_STORAGE_PATH=/app/storage \
-        adk-agent-template:latest local
+        rag-experimentation:latest local
 
 # Every suite calls the RAG models and the judge behind LiteLLM, through the HTTP
 # endpoints of an API that it starts on this checkout, port RAG_EVAL_API_PORT (8001),

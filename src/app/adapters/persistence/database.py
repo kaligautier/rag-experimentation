@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.config.settings import settings
+from app.config.settings import RagSettings, settings
 from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ async def require_embedding_schema(connection: AsyncConnection | AsyncSession) -
             "with `just migrate`, or `just migrate-external` for another database.",
             details={"tables": ["rag_domains", "rag_documents", "rag_chunks"]},
         )
-    expected_type = f"vector({settings.rag.EMBEDDING_DIMENSIONS})"
+    expected_type = f"vector({RagSettings.EMBEDDING_DIMENSIONS})"
     if vector_type != expected_type:
         raise EmbeddingSchemaMismatchError(
             f"RAG schema uses {vector_type}, expected {expected_type}. "

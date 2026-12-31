@@ -1,12 +1,13 @@
 """Document search/interrogation service for RAG."""
 
 import logging
+from collections.abc import Sequence
 
 from app.config.settings import RagSettings
 from app.ports.rag import EmbeddingsServicePort, RagUnitOfWork
 from app.services.rag.hierarchical_retrieval import merge_parent_contexts
 from app.services.rag.models import SearchHit, SearchParameters
-from app.utils.error import EmbeddingSchemaMismatchError
+from app.utils.error import ConfigurationError, EmbeddingSchemaMismatchError
 from app.utils.tracing import AttributeValue, traced
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,13 @@ class InterrogationService:
         Raises:
             DomainNotFoundError: The domain to search does not exist.
         """
-        with traced("rag.search", _search_attributes(parameters)) as search_span:
+        top_k, threshold = parameters.top_k, parameters.similarity_threshold
+        if top_k is None:
+            top_k = self._config.TOP_K
+        if threshold is None:
+            threshold = self._config.SIMILARITY_THRESHOLD
+        attributes = _search_attributes(parameters, top_k, threshold)
+        with traced("rag.search", attributes) as search_span:
             await self._uow.require_embedding_schema()
             if parameters.domain is not None:
                 await self._uow.rag.require_domain(parameters.domain)
@@ -43,15 +50,22 @@ class InterrogationService:
             query_embedding = await self._embeddings.embed_query(
                 parameters.query, dimensions=parameters.compared_dimensions
             )
+            _require_dimensions(query_embedding, parameters.compared_dimensions)
 
             logger.info(
                 "Searching with top_k=%s, threshold=%s, embedding_dimensions=%s",
-                parameters.top_k,
-                parameters.similarity_threshold,
+                top_k,
+                threshold,
                 parameters.compared_dimensions,
             )
             with traced("rag.vector_search") as span:
-                hits = await self._uow.rag.search(parameters, query_embedding)
+                hits = await self._uow.rag.search(
+                    query_embedding,
+                    top_k=top_k,
+                    similarity_threshold=threshold,
+                    media_type=parameters.media_type,
+                    domain=parameters.domain,
+                )
                 span.set_attribute("rag.result_count", len(hits))
             if parameters.hierarchical:
                 with traced("rag.merge_parents"):
@@ -84,11 +98,22 @@ class InterrogationService:
             )
 
 
-def _search_attributes(parameters: SearchParameters) -> dict[str, AttributeValue]:
+def _require_dimensions(query_embedding: Sequence[float], expected: int) -> None:
+    """Refuse a shorter vector than asked, which would be compared without an error."""
+    if len(query_embedding) != expected:
+        raise ConfigurationError(
+            "Query embedding dimension does not match requested search dimension",
+            details={"embedding": len(query_embedding), "requested": expected},
+        )
+
+
+def _search_attributes(
+    parameters: SearchParameters, top_k: int, threshold: float
+) -> dict[str, AttributeValue]:
     """What was asked of the search, without the question."""
     attributes: dict[str, AttributeValue] = {
-        "rag.top_k": parameters.top_k,
-        "rag.similarity_threshold": parameters.similarity_threshold,
+        "rag.top_k": top_k,
+        "rag.similarity_threshold": threshold,
         "rag.hierarchical": parameters.hierarchical,
     }
     if parameters.domain is not None:

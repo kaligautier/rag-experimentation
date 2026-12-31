@@ -8,17 +8,21 @@ chunker stores the ancestors in ``metadata.header_path`` and the heading text in
 Labels are bracketed so a section never matches as a prefix of a longer title,
 and must not contain commas because Promptfoo splits templated ``contains-any``
 values on commas.
+
+The stored path joins the titles with "/", so nothing tells "CI/CD" from "CI" above
+"CD". Every slash is read as a separator, in a gold label too: ``[Guide > CI > CD]``.
 """
 
-import re
 from collections.abc import Iterable, Mapping
+from itertools import islice
+
+from app.adapters.parsing.blocks import HEADING, number_code_blocks
 
 SEPARATOR = " > "
-_HEADING = re.compile(r"^(#+)\s+(.+?)\s*$")
 
 
-def _ancestors(header_path: str) -> list[str]:
-    return [part for part in header_path.split("/") if part]
+def _titles(path: str) -> list[str]:
+    return [title for part in path.split("/") if (title := part.strip())]
 
 
 def section_label(parts: Iterable[str]) -> str:
@@ -28,12 +32,8 @@ def section_label(parts: Iterable[str]) -> str:
 
 def chunk_section_parts(metadata: Mapping[str, object]) -> list[str]:
     """Return the heading path of one chunk, from its stored metadata."""
-    header_path = metadata.get("header_path")
-    parts = _ancestors(header_path if isinstance(header_path, str) else "/")
-    title = metadata.get("section_title")
-    if isinstance(title, str) and title.strip():
-        parts.append(title.strip())
-    return parts
+    path = metadata.get("header_path"), metadata.get("section_title")
+    return _titles("/".join(titles for titles in path if isinstance(titles, str)))
 
 
 def covered_section_labels(content: str, metadata: Mapping[str, object]) -> list[str]:
@@ -42,17 +42,22 @@ def covered_section_labels(content: str, metadata: Mapping[str, object]) -> list
     A hierarchical search can promote leaves into their parent section; the
     parent's content then covers its children, which are listed too.
     """
-    return _covered_labels(
-        content, chunk_section_parts(metadata), metadata.get("header_level")
-    )
+    has_heading = isinstance(metadata.get("header_level"), int)
+    return _covered_labels(content, chunk_section_parts(metadata), has_heading)
 
 
 def passage_section_labels(content: str, section: str | None) -> list[str]:
     """The same labels, from a passage of the agent's ``search_documents`` tool.
 
-    ``section`` is the stored heading path followed by the section's own title.
+    ``section`` is the stored heading path followed by the section's own title. The
+    passage does not say if it has a heading, but it then starts with it. A first line
+    that is not the section's title is something else: a split code block can start
+    with "# comment".
     """
-    return _covered_labels(content, *_passage_section(content, section))
+    path = section or ""
+    heading = HEADING.match(content.partition("\n")[0])
+    has_heading = heading is not None and path.endswith(heading[2].strip())
+    return _covered_labels(content, _titles(path), has_heading)
 
 
 def passage_for_judge(content: str, section: str | None) -> str:
@@ -61,46 +66,31 @@ def passage_for_judge(content: str, section: str | None) -> str:
     The agent sees each hit's section; without it a judge reads "17 refuges"
     without knowing which trail the section is about.
     """
-    parts, _ = _passage_section(content, section)
+    parts = _titles(section or "")
     return f"{section_label(parts)}\n{content}" if parts else content
 
 
-def _passage_section(content: str, section: str | None) -> tuple[list[str], int | None]:
-    """Heading path and heading level of a passage, like those of its stored chunk.
+def _covered_labels(content: str, own: list[str], has_heading: bool) -> list[str]:
+    """The section's label, then one per heading below its own, code blocks excepted.
 
-    The passage carries no heading level, but a chunk that has a heading starts with
-    it. A first line that is not the section's title is not that heading: a split code
-    block can start with "# comment". The heading also gives the section's own title,
-    which stays whole when it holds a slash.
+    Only a section that has a heading holds others: the chunker puts nothing below the
+    text that comes before the first one.
     """
-    path = section or ""
-    heading = _HEADING.match(content.partition("\n")[0])
-    title = heading.group(2).strip() if heading else ""
-    if not heading or not path.endswith(title):
-        return _ancestors(path), None
-    parts = _ancestors(path.removesuffix(title))
-    return [*parts, title] if title else parts, len(heading.group(1))
-
-
-def _covered_labels(content: str, own: list[str], own_level: object) -> list[str]:
     labels = [section_label(own)] if own else []
-    stack: list[tuple[int, str]] = []
-    base = own
-    first_heading_seen = False
-    for line in content.splitlines():
-        match = _HEADING.match(line)
-        if not match:
+    if not has_heading:
+        return labels
+    stack: list[tuple[int, list[str]]] = []
+    below = islice(number_code_blocks(content.split("\n")), 1, None)
+    for line, code_block in below:
+        heading = HEADING.match(line) if code_block is None else None
+        if heading is None:
             continue
-        level, title = len(match.group(1)), match.group(2)
-        if not first_heading_seen and isinstance(own_level, int) and level == own_level:
-            # The first heading is the chunk's own section, already labelled.
-            first_heading_seen = True
-            continue
-        first_heading_seen = True
+        level = len(heading[1])
         while stack and stack[-1][0] >= level:
             stack.pop()
-        stack.append((level, title))
-        label = section_label([*base, *(part for _, part in stack)])
-        if label not in labels:
+        stack.append((level, _titles(heading[2])))
+        parts = [*own, *(title for _, titles in stack for title in titles)]
+        label = section_label(parts)
+        if parts and label not in labels:
             labels.append(label)
     return labels

@@ -13,10 +13,11 @@ from app.adapters.parsing.extractors import get_extractor
 from app.adapters.persistence.unit_of_work import open_unit_of_work
 from app.adapters.storage.object_storage import get_storage
 from app.config.settings import settings
-from app.ports.rag import RagRepositoryPort
+from app.ports.rag import RagRepositoryPort, RagUnitOfWork
 from app.services.rag.domain_service import DomainService
 from app.services.rag.indexation_service import IndexationService
 from app.services.rag.interrogation_service import InterrogationService
+from app.services.rag.reindexation_service import ReindexationService
 
 
 async def get_rag_repository() -> AsyncGenerator[RagRepositoryPort]:
@@ -25,15 +26,31 @@ async def get_rag_repository() -> AsyncGenerator[RagRepositoryPort]:
         yield uow.rag
 
 
+def _create_indexation_service(uow: RagUnitOfWork) -> IndexationService:
+    return IndexationService(
+        uow=uow,
+        embeddings=get_embeddings_client(),
+        storage=get_storage(),
+        select_extractor=get_extractor,
+        chunker=get_chunker(),
+        config=settings.rag,
+    )
+
+
 async def get_indexation_service() -> AsyncGenerator[IndexationService]:
     """Index and delete documents, one transaction per call."""
     async with open_unit_of_work() as uow:
-        yield IndexationService(
+        yield _create_indexation_service(uow)
+
+
+async def get_reindexation_service() -> AsyncGenerator[ReindexationService]:
+    """Rebuild the stored documents, one transaction per document."""
+    async with open_unit_of_work() as uow:
+        yield ReindexationService(
+            indexation=_create_indexation_service(uow),
             uow=uow,
             embeddings=get_embeddings_client(),
             storage=get_storage(),
-            select_extractor=get_extractor,
-            chunker=get_chunker(),
             config=settings.rag,
         )
 

@@ -6,7 +6,11 @@ import tracemalloc
 import pytest
 
 from app.adapters.parsing.blocks import MAX_REPEATED_LENGTH
-from app.adapters.parsing.chunker import MAX_HEADINGS_LENGTH, HierarchicalChunker
+from app.adapters.parsing.chunker import (
+    MAX_HEADINGS_LENGTH,
+    HierarchicalChunker,
+    get_chunker,
+)
 from app.services.rag.models import ChunkMetadata
 from app.utils.error import DocumentLimitError
 
@@ -26,7 +30,7 @@ async def should_split_markdown_gr20_into_two_complete_sections():
 - Réserve d'eau et nourriture."""
     markdown = f"# GR20\n\n## Conseils Pratiques\n\n{period}\n\n{equipment}"
 
-    chunks = await HierarchicalChunker().split(markdown)
+    chunks = await get_chunker().split(markdown)
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert len(chunks) == 2
@@ -58,7 +62,7 @@ async def should_split_markdown_without_leaking_ancestor_context_between_branche
         f"## Itinéraire\n\n{route}\n\n# GR10\n\n{alternative}"
     )
 
-    chunks = await HierarchicalChunker().split(markdown)
+    chunks = await get_chunker().split(markdown)
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [equipment, route, alternative]
@@ -75,7 +79,7 @@ async def should_split_markdown_without_leaking_ancestor_context_between_branche
 async def should_split_markdown_with_a_heading_level_jump():
     section = "### Ravitaillement\n\nPrévoir de l'eau pour chaque étape."
 
-    chunks = await HierarchicalChunker().split(f"# GR20\n\n{section}")
+    chunks = await get_chunker().split(f"# GR20\n\n{section}")
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert len(chunks) == 1
@@ -90,7 +94,7 @@ async def should_split_markdown_preserving_parent_intro_before_child_sections():
     introduction = "# GR20\n\nLe GR20 traverse la Corse du nord au sud."
     advice = "## Conseils\n\nUne préparation physique est recommandée."
 
-    chunks = await HierarchicalChunker().split(f"{introduction}\n\n{advice}")
+    chunks = await get_chunker().split(f"{introduction}\n\n{advice}")
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [introduction, advice]
@@ -120,7 +124,7 @@ Le paragraphe après le code appartient à cette section."""
     summary = "## Résumé\n\nConserver toute la structure Markdown."
     markdown = f"# Guide\n\n{commands}\n\n{summary}"
 
-    chunks = await HierarchicalChunker().split(markdown)
+    chunks = await get_chunker().split(markdown)
 
     chunks = [chunk for chunk in chunks if chunk.is_leaf]
     assert [chunk.content for chunk in chunks] == [commands, summary]
@@ -145,7 +149,7 @@ Le paragraphe après le code appartient à cette section."""
     ],
 )
 async def should_split_markdown_without_emitting_empty_or_heading_only_chunks(markdown):
-    chunks = await HierarchicalChunker().split(markdown)
+    chunks = await get_chunker().split(markdown)
 
     assert chunks == []
 
@@ -191,7 +195,7 @@ async def should_report_token_limit_when_the_budget_cannot_hold_one_token():
 async def should_only_take_headings_outside_code_blocks(block):
     markdown = f"# Guide\n\n{block}\n\n## Usage\n\nCall it."
 
-    chunks = await HierarchicalChunker().split(markdown)
+    chunks = await get_chunker().split(markdown)
 
     leaves = [chunk for chunk in chunks if chunk.is_leaf]
     assert [leaf.content for leaf in leaves] == [
@@ -202,7 +206,7 @@ async def should_only_take_headings_outside_code_blocks(block):
 
 
 async def should_treat_an_empty_heading_as_a_heading():
-    chunks = await HierarchicalChunker().split(
+    chunks = await get_chunker().split(
         "# Guide\n\n## Install\nRun setup.\n\n## \n\n## Usage\nCall the tool."
     )
 
@@ -210,11 +214,11 @@ async def should_treat_an_empty_heading_as_a_heading():
     assert [leaf.metadata.section_title for leaf in leaves] == ["Install", "Usage"]
     assert root.hierarchy.child_ids == [leaf.id for leaf in leaves]
     assert root.content.endswith("Call the tool.")
-    assert await HierarchicalChunker().split("## \n") == []
+    assert await get_chunker().split("## \n") == []
 
 
 async def should_keep_the_text_below_an_empty_heading():
-    [guide, untitled, note] = await HierarchicalChunker().split(
+    [guide, untitled, note] = await get_chunker().split(
         "# Guide\n\n##\n\n### Note\n\nText."
     )
 
@@ -226,7 +230,7 @@ async def should_keep_the_text_below_an_empty_heading():
 async def should_not_take_a_line_of_hashes_for_a_heading():
     text = "Intro.\n\n##########\n\nStill the same text."
 
-    [chunk] = await HierarchicalChunker().split(text)
+    [chunk] = await get_chunker().split(text)
 
     assert chunk.content == text
 
@@ -241,7 +245,7 @@ async def should_not_take_a_line_of_hashes_for_a_heading():
     ],
 )
 async def should_split_comma_separated_values_within_the_token_limit(body):
-    root, *leaves = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(
+    _, *leaves = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(
         f"# Data\n\n{body}"
     )
 
@@ -353,8 +357,10 @@ async def should_cut_a_table_row_longer_than_a_chunk_as_text():
     "text", ["# A\n\nOne.\n\n# B\n\nTwo.\n\n# C\n\nThree.", "word " * 2000]
 )
 async def should_refuse_more_chunks_than_the_limit(text):
+    chunker = get_chunker()
+
     with pytest.raises(DocumentLimitError, match="maximum chunk count") as caught:
-        await HierarchicalChunker().split(text, max_chunks=2)
+        await chunker.split(text, max_chunks=2)
 
     assert caught.value.details == {"limit_chunks": 2}
 
@@ -364,7 +370,7 @@ async def should_refuse_titles_too_long_to_repeat_in_each_chunk():
     accepted, refused = (
         f"# {title}\n\n## Usage\n\nCall it." for title in (longest, longest + "t")
     )
-    chunker = HierarchicalChunker()
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
 
     [_, leaf] = await chunker.split(accepted)
     with pytest.raises(DocumentLimitError, match="exceed 2000 characters") as caught:
@@ -485,7 +491,7 @@ async def should_not_grow_in_memory_beyond_the_chunk_limit(text, max_chunks):
 
 
 async def should_leave_the_event_loop_free_while_splitting():
-    chunker = HierarchicalChunker()
+    chunker = HierarchicalChunker(chunk_size=300, chunk_overlap=50)
     count_tokens, threads = chunker.tokenizer, set()
 
     def record_thread(text):
@@ -503,7 +509,7 @@ async def should_leave_the_event_loop_free_while_splitting():
 async def should_split_markdown_nesting_headings_deeper_than_six_levels():
     deep = "####### Détail\n\nCorps du détail."
 
-    chunks = await HierarchicalChunker().split(f"# GR20\n\n{deep}")
+    chunks = await get_chunker().split(f"# GR20\n\n{deep}")
 
     root, leaf = chunks
     assert leaf.content == deep

@@ -6,28 +6,32 @@ from uuid import uuid4
 import pytest
 from opentelemetry.trace import StatusCode
 
-from app.config.settings import settings
+from app.config.settings import RagSettings, settings
 from app.ports.rag import EmbeddingsServicePort
 from app.services.rag.interrogation_service import InterrogationService
 from app.services.rag.models import Document, MediaType, SearchHit, SearchParameters
-from app.utils.error import DomainNotFoundError, EmbeddingSchemaMismatchError
+from app.utils.error import (
+    ConfigurationError,
+    DomainNotFoundError,
+    EmbeddingSchemaMismatchError,
+)
 from test.unit.fakes import fake_unit_of_work
 
 
 @pytest.mark.parametrize(
-    ("options", "expected_dimensions"),
+    ("options", "dimensions"),
     [
         ({}, 768),
         ({"top_k": 3, "similarity_threshold": 0.75}, 768),
-        ({"embedding_dimensions": 256}, 256),
-        ({"media_type": MediaType.IMAGE}, 768),
+        # Zero is a choice too: the threshold of the settings does not replace it.
+        ({"similarity_threshold": 0.0}, 768),
+        ({"media_type": MediaType.IMAGE, "domain": "gr20"}, 768),
+        ({}, 256),
     ],
 )
-async def should_forward_query_embedding_and_search_options(
-    options, expected_dimensions
-):
+async def should_forward_query_embedding_and_search_options(options, dimensions):
     query = "What is the return policy?"
-    embedding = [2.0, 1.0] + [0.0] * 382
+    embedding = [2.0, 1.0] + [0.0] * (dimensions - 2)
     hit = SearchHit(
         document_id=uuid4(),
         chunk_id=uuid4(),
@@ -37,7 +41,11 @@ async def should_forward_query_embedding_and_search_options(
         chunk_index=2,
     )
 
-    parameters = SearchParameters(query=query, **options)
+    parameters = SearchParameters(
+        query=query,
+        embedding_dimensions=None if dimensions == 768 else dimensions,
+        **options,
+    )
     uow = fake_unit_of_work()
     uow.rag.search.return_value = [hit]
 
@@ -48,28 +56,36 @@ async def should_forward_query_embedding_and_search_options(
 
     embeddings = AsyncMock(spec=EmbeddingsServicePort)
     embeddings.embed_query.side_effect = embed_query
-    service = InterrogationService(uow, embeddings, settings.rag)
+    config = RagSettings(TOP_K=2, SIMILARITY_THRESHOLD=0.9)
+    service = InterrogationService(uow, embeddings, config)
 
     results = await service.search(parameters)
 
     assert results == [hit]
     uow.require_embedding_schema.assert_awaited_once()
     uow.rag.find_documents_of_other_models.assert_awaited_once_with(
-        settings.rag.EMBEDDING_MODEL
+        config.EMBEDDING_MODEL
     )
-    embeddings.embed_query.assert_awaited_once_with(
-        query, dimensions=expected_dimensions
-    )
-    uow.rag.search.assert_awaited_once_with(parameters, embedding)
+    embeddings.embed_query.assert_awaited_once_with(query, dimensions=dimensions)
+    defaults = {
+        "top_k": 2,
+        "similarity_threshold": 0.9,
+        "media_type": None,
+        "domain": None,
+    }
+    uow.rag.search.assert_awaited_once_with(embedding, **(defaults | options))
 
 
-def should_take_the_default_search_parameters_from_the_settings(monkeypatch):
-    monkeypatch.setenv("RAG_TOP_K", "2")
-    monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "0.9")
+async def should_not_compare_a_vector_of_another_size_than_asked():
+    embeddings, uow = AsyncMock(spec=EmbeddingsServicePort), fake_unit_of_work()
+    embeddings.embed_query.return_value = [1.0] * 128
+    service = InterrogationService(uow, embeddings, settings.rag)
 
-    parameters = SearchParameters(query="query")
+    with pytest.raises(ConfigurationError) as error:
+        await service.search(SearchParameters(query="What is the return policy?"))
 
-    assert (parameters.top_k, parameters.similarity_threshold) == (2, 0.9)
+    assert error.value.details == {"embedding": 128, "requested": 768}
+    uow.rag.search.assert_not_awaited()
 
 
 async def should_refuse_to_search_the_vectors_of_another_model():
@@ -126,6 +142,7 @@ async def should_describe_the_search_in_its_spans(spans):
         )
     ]
     embeddings = AsyncMock(spec=EmbeddingsServicePort)
+    embeddings.embed_query.return_value = [0.0] * 768
     service = InterrogationService(uow, embeddings, settings.rag)
 
     await service.search(
@@ -152,6 +169,22 @@ async def should_describe_the_search_in_its_spans(spans):
             "rag.best_similarity": 0.9,
         },
     }
+
+
+async def should_trace_the_options_that_come_from_the_settings(spans):
+    uow = fake_unit_of_work()
+    uow.rag.search.return_value = []
+    embeddings = AsyncMock(spec=EmbeddingsServicePort)
+    embeddings.embed_query.return_value = [0.0] * 768
+    config = RagSettings(TOP_K=2, SIMILARITY_THRESHOLD=0.9)
+
+    await InterrogationService(uow, embeddings, config).search(
+        SearchParameters(query="Return policy?")
+    )
+
+    [span] = [s for s in spans.get_finished_spans() if s.name == "rag.search"]
+    assert span.attributes["rag.top_k"] == 2
+    assert span.attributes["rag.similarity_threshold"] == 0.9
 
 
 async def should_mark_a_failed_search_without_quoting_the_question(spans):

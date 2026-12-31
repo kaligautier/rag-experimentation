@@ -1,7 +1,7 @@
 """Callbacks that run before and after every tool call of the agent."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from google.adk.tools import BaseTool, ToolContext
 
@@ -9,8 +9,8 @@ logger = logging.getLogger(__name__)
 
 
 def log_before_tool(
-    tool: BaseTool, args: Dict[str, Any], tool_context: ToolContext
-) -> Optional[Dict]:
+    tool: BaseTool, args: dict[str, Any], tool_context: ToolContext
+) -> dict | None:
     """
     Log before tool execution.
 
@@ -21,7 +21,7 @@ def log_before_tool(
 
     Returns:
         None: Proceed with tool execution
-        Dict: Skip execution and return this dict as result
+        dict: Skip execution and return this dict as result
     """
     # Names only: the values hold the user's questions and documents.
     logger.info("Tool '%s' called with arguments: %s", tool.name, ", ".join(args))
@@ -29,8 +29,8 @@ def log_before_tool(
 
 
 def log_after_tool(
-    tool: BaseTool, args: Dict[str, Any], tool_context: ToolContext, tool_response: Dict
-) -> Optional[Dict]:
+    tool: BaseTool, args: dict[str, Any], tool_context: ToolContext, tool_response: dict
+) -> dict | None:
     """
     Log after tool execution.
 
@@ -42,7 +42,7 @@ def log_after_tool(
 
     Returns:
         None: Use original response
-        Dict: Replace the tool response with this dict
+        dict: Replace the tool response with this dict
     """
-    logger.info(f"Tool '{tool.name}' completed")
+    logger.info("Tool '%s' completed", tool.name)
     return None  # Use original response

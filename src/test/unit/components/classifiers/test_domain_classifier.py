@@ -10,6 +10,7 @@ from google.adk.labs.classifiers import (
     RefusalAnswer,
 )
 from opentelemetry.trace import StatusCode
+from pydantic import Field
 
 from app.components.classifiers import domain_classifier
 from app.components.classifiers.domain_classifier import DomainChoice, DomainClassifier
@@ -21,7 +22,7 @@ DOMAINS = {"gr20": "randonnée, Corse", "python-ia": "programmation, Python"}
 class FakeModel(BaseClassifier):
     model: str = "fake"
     answer: ChoiceAnswer | RefusalAnswer
-    asked: list = []
+    asked: list = Field(default_factory=list)
 
     async def classify(self, *, input, questions):
         self.asked.append((input, questions))

@@ -18,7 +18,7 @@ The 16 confirmed medium findings have six causes. Each fix has tests that fail w
 | Oversized tables, code and sections, cut in full before the chunk limit was checked | F-92cb14f23c, F-fb4d7e49e2 | The parts are estimated before the cut and counted during it, and what each one repeats holds 8,000 characters at most |
 | No check of the `Host` header (DNS rebinding) | F-f3d5ec49fc, F-a9479f5fe0, X-ab1b9b45fe | Without `ADK_API_TOKEN`, the API only answers to `localhost` and [`ALLOWED_HOSTS`](../SETUP.md#docker-and-access-to-the-api) |
 | The agent could write without the user | F-f85ade24a4, F-a6346d149a, F-d67c5fac97, X-fc9b178a85 | [The user approves](../RAG.md#approve-what-the-agent-writes) each call to `index_document` and `create_domain` |
-| `calculate` accepted a text or a list | F-8fc8251a0a, F-11ee31cc15 | It refuses anything but finite numbers |
+| `calculate` accepted a text or a list | F-8fc8251a0a, F-11ee31cc15 | It computes with finite numbers only: a text such as `"10"` is read as one, any other value is refused |
 | The guide asked for `ssl=require`, which does not verify the database server | F-2f315fd138, X-c3d262f953 | [The guide](../SETUP.md#3-prepare-the-database) asks for `verify-full`, and the API logs a warning at start-up when a remote server is not verified |
 
 ## Still open

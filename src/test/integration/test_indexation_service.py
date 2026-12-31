@@ -11,6 +11,7 @@ from app.adapters.persistence.entities import RagChunkEntity, RagDocumentEntity
 from app.adapters.persistence.rag_repository import RagRepository
 from app.adapters.persistence.unit_of_work import SqlAlchemyRagUnitOfWork
 from app.adapters.storage.object_storage import LocalFileStorageAdapter
+from app.config.settings import settings
 from app.services.rag.document_source import source_key
 from app.services.rag.domain_service import DomainService
 from app.services.rag.models import (
@@ -18,6 +19,7 @@ from app.services.rag.models import (
     Document,
     DocumentStatus,
     DomainRecord,
+    IndexationOutcome,
     ReindexStatus,
 )
 from app.utils.error import (
@@ -31,7 +33,11 @@ from app.utils.error import (
     SourceAlteredError,
     SourceMissingError,
 )
-from test.integration.support import indexation_service, vector
+from test.integration.support import (
+    indexation_service,
+    reindexation_service,
+    vector,
+)
 
 CONTENT = b"# Source\n\nKeep this original document."
 
@@ -84,7 +90,7 @@ async def should_reindex_in_place_and_preserve_source_identity(
     )
     persisted = await stored_document(repository, original.document.id)
 
-    assert updated.created is False
+    assert updated.outcome is IndexationOutcome.REBUILT
     assert persisted.uri == before.uri
     assert persisted.mime_type == before.mime_type
     assert updated.document.uri == before.uri
@@ -113,7 +119,7 @@ async def should_reuse_duplicate_upload_without_new_source_or_embeddings(
     )
 
     assert duplicate.document.id == original.document.id
-    assert duplicate.created is False
+    assert duplicate.outcome is IndexationOutcome.REUSED
     embeddings.embed_documents.assert_not_awaited()
     assert {
         path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
@@ -173,7 +179,7 @@ async def should_remove_new_source_when_index_commit_fails_or_is_cancelled(
 async def should_preserve_source_and_chunks_when_forced_index_commit_fails(
     repository, source_service, monkeypatch, tmp_path
 ):
-    service, storage, _ = source_service
+    service, _, _ = source_service
     original = await upload(service)
     before = await stored_document(repository, original.document.id)
     files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
@@ -265,7 +271,7 @@ async def should_refuse_delete_when_source_backup_exceeds_the_limit(
     service, storage, embeddings = source_service
     original = await upload(service)
     key = original.document.storage_key
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "4")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 4)
     uow = SqlAlchemyRagUnitOfWork(repository.session)
     service = indexation_service(uow, embeddings, storage)
 
@@ -405,7 +411,10 @@ async def should_store_one_document_for_two_simultaneous_first_uploads(
 
     results = await upload_twice_at_once(repository, storage, force=False)
 
-    assert sorted(result.created for result in results) == [False, True]
+    assert {result.outcome for result in results} == {
+        IndexationOutcome.CREATED,
+        IndexationOutcome.REUSED,
+    }
     [document_id] = {result.document.id for result in results}
     document = await stored_document(repository, document_id)
     assert len(document.chunks) == document.chunk_count
@@ -510,7 +519,10 @@ async def should_replace_the_content_and_the_source_under_the_same_id(
     result = await replace(service, before.id)
 
     persisted = await stored_document(repository, before.id)
-    assert (result.created, result.document.id) == (False, before.id)
+    assert (result.outcome, result.document.id) == (
+        IndexationOutcome.REBUILT,
+        before.id,
+    )
     assert (persisted.title, persisted.uri) == ("Original", "corrected.md")
     assert persisted.content_hash != before.content_hash
     assert [chunk.content for chunk in persisted.chunks] == [CORRECTED.decode()]
@@ -617,11 +629,11 @@ async def should_rebuild_from_the_original_after_a_change_of_chunk_size(
     service, storage, embeddings = source_service
     before = (await upload(service)).document
     files = source_files(tmp_path)
-    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+    monkeypatch.setattr(settings.rag, "CHUNK_SIZE", 200)
     service = indexation_service(service._uow, embeddings, storage)
 
-    first = await service.reindex_stale_documents()
-    second = await service.reindex_stale_documents()
+    first = await reindexation_service(service).reindex_stale_documents()
+    second = await reindexation_service(service).reindex_stale_documents()
 
     assert [o.status for o in first + second] == [
         ReindexStatus.REINDEXED,
@@ -645,8 +657,9 @@ async def should_keep_the_index_without_the_right_original(
     else:
         await storage.put(original.storage_key, stored)
 
+    reindexation = reindexation_service(service)
     with pytest.raises(SourceMissingError if stored is None else SourceAlteredError):
-        await service.reindex_document(original.id)
+        await reindexation.reindex_document(original.id)
     await repository.session.rollback()
 
     assert await stored_document(repository, original.id) == before
@@ -671,7 +684,7 @@ async def should_put_the_original_back_when_replaced_by_the_same_content(
 
     result = await replace(service, original.id, CONTENT, title="Renamed")
 
-    assert result.created is False
+    assert result.outcome is IndexationOutcome.REUSED
     assert await storage.get(original.storage_key) == CONTENT
     assert (await stored_document(repository, original.id)).title == "Renamed"
 
@@ -709,7 +722,7 @@ async def should_report_each_document_when_reindexing_all(repository, source_ser
             await storage.delete(document.storage_key)
             (storage.base_path / document.storage_key).mkdir()
 
-    outcomes = await service.reindex_stale_documents()
+    outcomes = await reindexation_service(service).reindex_stale_documents()
 
     assert {documents[o.document_id]: (o.status, o.error_code) for o in outcomes} == {
         "current": (ReindexStatus.UP_TO_DATE, None),
@@ -750,7 +763,10 @@ async def should_store_the_chunks_once_after_two_concurrent_rebuilds(
 
     async with asyncio.timeout(30):
         await asyncio.gather(
-            *(service.reindex_document(original.id) for service in two_services)
+            *(
+                reindexation_service(service).reindex_document(original.id)
+                for service in two_services
+            )
         )
 
     persisted = await stored_document(repository, original.id)
@@ -777,7 +793,9 @@ async def should_not_overwrite_a_replacement_with_a_concurrent_rebuild(
 
     async with asyncio.timeout(30):
         rebuild, _ = await asyncio.gather(
-            rebuilding.reindex_document(original.id), correct(), return_exceptions=True
+            reindexation_service(rebuilding).reindex_document(original.id),
+            correct(),
+            return_exceptions=True,
         )
 
     assert isinstance(rebuild, DocumentChangedError)
@@ -801,9 +819,10 @@ async def should_not_bring_back_a_document_deleted_during_its_rebuild(
         return [vector(1, 0) for _ in texts]
 
     embeddings.embed_documents.side_effect = delete_meanwhile
+    reindexation = reindexation_service(service)
 
     with pytest.raises(DocumentNotFoundError):
-        await service.reindex_document(original.id)
+        await reindexation.reindex_document(original.id)
 
     assert source_files(tmp_path) == {}
 

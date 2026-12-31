@@ -54,13 +54,9 @@ async def search_documents(
 
 
 def _search_parameters(**arguments: object) -> SearchParameters:
-    """Leave the default of each argument the model did not set.
-
-    A wrong one is named in the error, so that the model can correct its call.
-    """
-    given = {name: value for name, value in arguments.items() if value is not None}
+    """Name a wrong argument in the error, so that the model can correct its call."""
     try:
-        return SearchParameters.model_validate(given)
+        return SearchParameters.model_validate(arguments)
     except ValidationError as error:
         raise InvalidInputError(
             "; ".join(

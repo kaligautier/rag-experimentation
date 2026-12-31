@@ -47,7 +47,7 @@ time_client = TimeClient()
 ```python
 # components/tools/custom/example_tool.py, shortened
 def get_current_time(
-    timezone: Optional[str] = None,
+    timezone: str | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
     """Get the current date and time."""
@@ -55,7 +55,7 @@ def get_current_time(
         return time_client.get_current_time_info(timezone)
     except InvalidInputError as error:
         # Returned, not raised: the agent can correct the name or explain the error.
-        return tool_error_result(error, "Current time", logger)
+        return tool_error_result(error, ToolAction.GET_CURRENT_TIME, logger)
 
 get_current_time_tool = FunctionTool(func=get_current_time)
 ```
@@ -69,8 +69,9 @@ their services need adapters: see [Architecture](ARCHITECTURE.md).
 `Operation` member, or the raw string when the model sent another value, so the tool converts
 it with `Operation(operation)` and returns an `INVALID_INPUT` error for an unknown one.
 
-ADK does not check the other types: the service refuses an `a` or a `b` that is not a finite
-number, because `"x" * 10**10` would fill the memory.
+ADK does not check the other types: the tool reads a text such as `"10"` as a number, and the
+service refuses an `a` or a `b` that is not a finite number, because `"x" * 10**10` would fill
+the memory.
 
 ## Testing Strategy
 

@@ -12,6 +12,7 @@ from app.services.rag.models import (
     Document,
     Domain,
     DomainKeywords,
+    IndexationOutcome,
     IndexationResult,
     MediaType,
     ReindexOutcome,
@@ -158,7 +159,7 @@ class IndexResponse(_Success):
     @classmethod
     def of(cls, result: IndexationResult) -> Self:
         return cls(
-            created=result.created,
+            created=result.outcome is IndexationOutcome.CREATED,
             document_id=result.document.id,
             title=result.document.title,
             domain=result.document.domain,
@@ -209,7 +210,13 @@ _KEYWORDS = (
 )
 
 
-class DomainRequest(BaseModel):
+class _Request(BaseModel):
+    """Refuses a misspelt field, which would be ignored without a word."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DomainRequest(_Request):
     name: Domain = Field(
         description="Letters, digits and hyphens, such as python-ia; ood and "
         "hors-sujet are reserved"
@@ -217,7 +224,7 @@ class DomainRequest(BaseModel):
     keywords: DomainKeywords | None = Field(default=None, description=_KEYWORDS)
 
 
-class DomainDescription(BaseModel):
+class DomainDescription(_Request):
     # Required: a request that misspells the field must not erase the keywords.
     keywords: DomainKeywords | None = Field(
         description=f"{_KEYWORDS}. Send null to remove them"

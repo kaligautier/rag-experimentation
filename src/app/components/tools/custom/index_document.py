@@ -8,6 +8,7 @@ from google.adk.tools.function_tool import FunctionTool
 from app.components.tools.custom._errors import tool_error_result
 from app.components.tools.custom._session import session_domain
 from app.dependencies import open_indexation_service
+from app.services.rag.models import IndexationOutcome
 from app.utils.tool_message import ToolAction, ToolMessage
 
 logger = logging.getLogger(__name__)
@@ -46,9 +47,9 @@ async def index_document(
     except Exception as e:
         return tool_error_result(e, ToolAction.INDEX_DOCUMENT, logger)
     stored = result.document.domain
-    if result.created:
+    if result.outcome is IndexationOutcome.CREATED:
         message = ToolMessage.INDEXED_IN_DOMAIN if stored else ToolMessage.INDEXED
-    elif result.embedding_time_ms:
+    elif result.outcome is IndexationOutcome.REBUILT:
         message = ToolMessage.REINDEXED_IN_DOMAIN if stored else ToolMessage.REINDEXED
     elif domain:
         message = ToolMessage.ALREADY_INDEXED_IN_DOMAIN

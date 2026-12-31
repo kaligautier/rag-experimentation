@@ -13,9 +13,10 @@ The API must run on the evaluation database: each suite starts its own, unless
 
 import logging
 import os
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -114,7 +115,7 @@ def _ensure_tracer_provider(otlp_endpoint: str) -> TracerProvider:
 
 
 @contextmanager
-def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Iterator[None]:
+def _provider_span(context: dict[str, Any], otlp_endpoint: str) -> Generator[None]:
     """One span per case, child of the trace Promptfoo opened for it."""
     provider = _ensure_tracer_provider(otlp_endpoint)
     parent_context = extract({"traceparent": context.get("traceparent", "")})

@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette import formparsers
 
 from app.application import register_error_handlers
+from app.config.settings import settings
 from app.dependencies import get_indexation_service
 from app.routes import rag
 
@@ -44,7 +45,7 @@ async def upload_client():
 async def should_stop_oversized_bodies_before_parsing_multipart(
     upload_client, monkeypatch, declared_length, method, path
 ):
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 16)
     consumed = 0
     temporary_files = []
     original_temporary_file = formparsers.SpooledTemporaryFile
@@ -123,7 +124,7 @@ async def should_answer_an_upload_that_the_client_abandons():
 
 
 async def should_keep_non_upload_streaming_routes_unchanged(upload_client, monkeypatch):
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 16)
     body = b"x" * (128 * 1024)
     response = await upload_client.post("/run_sse", content=body)
     assert response.status_code == 200

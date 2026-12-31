@@ -201,6 +201,36 @@ def should_label_sections_from_heading_paths(modules):
     assert modules.sections.covered_section_labels("plain", {}) == []
 
 
+def should_not_take_a_comment_in_code_for_a_section(modules):
+    content = (
+        "## Install\n\n```sh\n# Copy the file\ncp a b\n```\n\n### Check\n\nRun it."
+    )
+
+    labels = modules.sections.covered_section_labels(
+        content,
+        {"header_path": "/Guide/", "section_title": "Install", "header_level": 2},
+    )
+
+    assert labels == ["[Guide > Install]", "[Guide > Install > Check]"]
+    assert modules.sections.passage_section_labels(content, "/Guide/Install") == labels
+
+
+async def should_give_a_title_with_a_slash_one_label_at_every_depth(modules):
+    text = "# Guide\n\n## CI/CD\n\nOne.\n\n### Tests\n\nTwo.\n\n### Release\n\nThree."
+    parent, *_ = await HierarchicalChunker(chunk_size=300, chunk_overlap=0).split(text)
+
+    labels = modules.sections.covered_section_labels(
+        parent.content, parent.metadata.model_dump()
+    )
+
+    assert labels == [
+        "[Guide]",
+        "[Guide > CI > CD]",
+        "[Guide > CI > CD > Tests]",
+        "[Guide > CI > CD > Release]",
+    ]
+
+
 # Titles that hold a separator, a repeated title, a heading in a code block, and a
 # text before the first heading.
 AWKWARD_MARKDOWN = """Préambule sans titre.
@@ -276,9 +306,9 @@ async def should_label_the_agent_passages_like_the_stored_chunks(modules, chunk_
     ("content", "section", "label"),
     [
         ("### Secrets\n\nText.", "/Guide/CI/CD/Secrets", "[Guide > CI > CD > Secrets]"),
-        # The heading of the passage tells where its own title starts.
-        ("## CI/CD\n\nText.", "/Guide/CI/CD", "[Guide > CI/CD]"),
-        ("## 23/12/2026\n\nText.", "/Notes/23/12/2026", "[Notes > 23/12/2026]"),
+        # The same label whether the title with a slash is above the passage or its own.
+        ("## CI/CD\n\nText.", "/Guide/CI/CD", "[Guide > CI > CD]"),
+        ("## 23 / 12\n\nText.", "/Notes/23 / 12", "[Notes > 23 > 12]"),
     ],
 )
 def should_label_the_agent_sections_as_heading_paths(modules, content, section, label):

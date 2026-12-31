@@ -159,7 +159,7 @@ async def should_repair_by_upload_a_search_blocked_by_a_model_change(
     rag_client, monkeypatch
 ):
     await upload_and_search(rag_client)
-    monkeypatch.setenv("RAG_EMBEDDING_MODEL", "next-model")
+    monkeypatch.setattr(settings.rag, "EMBEDDING_MODEL", "next-model")
 
     blocked = await rag_client.post("/rag/search", json={"query": "Body"})
     upload, search = await upload_and_search(rag_client)
@@ -221,7 +221,7 @@ async def should_search_stale_chunks_and_reindex_them_over_http(
     _, _, storage = rag_runtime
     [upload, _] = await upload_and_search(rag_client)
     document_id = upload.json()["document_id"]
-    monkeypatch.setenv("RAG_CHUNK_SIZE", "200")
+    monkeypatch.setattr(settings.rag, "CHUNK_SIZE", 200)
 
     search = await rag_client.post("/rag/search", json={"query": "Body"})
     reindexed = await rag_client.post("/rag/reindex")
@@ -274,7 +274,7 @@ async def should_index_an_image_and_a_voice_note_and_search_each_medium(
             stored.mime_type == {"image": "image/png", "audio": "audio/wav"}[media_type]
         )
     every = await rag_client.post("/rag/search", json={"query": "water"})
-    assert [hit["media_type"] for hit in every.json()["results"]][0] == "text"
+    assert every.json()["results"][0]["media_type"] == "text"
     assert every.json()["result_count"] == 3
     # The agent cannot see or hear a file: it only receives texts.
     agent = await search_tool("water")
@@ -602,6 +602,7 @@ async def should_reindex_existing_content_without_changing_document_id(
         ("POST", "/rag/search", {"query": "returns", "embedding_dimensions": 769}),
         ("POST", "/rag/search", {"query": "returns", "media_type": "smell"}),
         ("POST", "/rag/search", {"query": "returns", "domain": "python ia"}),
+        ("POST", "/rag/search", {"query": "returns", "topk": 3}),
         ("GET", "/rag/documents?domain=python_ia", None),
         ("GET", "/rag/documents?limit=-1", None),
         ("GET", "/rag/documents?offset=-1", None),
@@ -647,7 +648,7 @@ async def should_reject_unsafe_rest_and_adk_filenames_before_writes(
 async def should_reject_oversized_rest_and_adk_uploads_before_writes(
     repository, rag_runtime, rag_client, monkeypatch
 ):
-    monkeypatch.setenv("RAG_MAX_UPLOAD_BYTES", "16")
+    monkeypatch.setattr(settings.rag, "MAX_UPLOAD_BYTES", 16)
     _, _, storage = rag_runtime
     content = b"# Oversized\n\n" + b"x" * 32
 
@@ -672,7 +673,7 @@ async def should_reject_oversized_rest_and_adk_uploads_before_writes(
 async def should_apply_the_configured_top_k_to_the_api_and_the_tool(
     searchable_chunks, rag_client, monkeypatch
 ):
-    monkeypatch.setenv("RAG_TOP_K", "2")
+    monkeypatch.setattr(settings.rag, "TOP_K", 2)
 
     response = await rag_client.post("/rag/search", json={"query": "return policy"})
     result = await search_tool("return policy")
@@ -698,7 +699,7 @@ async def should_release_adk_tool_sessions_and_rollback_failed_indexation(
     assert stats["active"] == 0
     previous_checkouts = stats["checkouts"]
 
-    async def failed_search(self, parameters, query_embedding):
+    async def failed_search(self, query_embedding, **filters):
         await self.session.execute(text("SELECT 1 / 0"))
 
     with monkeypatch.context() as patch:

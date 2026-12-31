@@ -16,6 +16,7 @@ from google.genai import types
 
 from app.components.agents.root.agent import root_agent
 from app.components.tools.custom import create_domain, index_document
+from app.services.rag.models import IndexationOutcome
 
 CONFIRMATION = "adk_request_confirmation"
 WRITES = {
@@ -31,7 +32,9 @@ def writes(monkeypatch) -> dict[str, AsyncMock]:
     service = SimpleNamespace(
         create_domain=AsyncMock(return_value=SimpleNamespace(name="gr20")),
         index_document=AsyncMock(
-            return_value=SimpleNamespace(document=document, created=True, chunk_count=1)
+            return_value=SimpleNamespace(
+                document=document, outcome=IndexationOutcome.CREATED, chunk_count=1
+            )
         ),
     )
 

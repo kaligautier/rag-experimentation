@@ -2,6 +2,7 @@
 
 import logging
 import os
+from functools import cached_property
 from pathlib import Path
 from typing import ClassVar, Self
 
@@ -263,16 +264,9 @@ class Settings(BaseSettings):
         """Get the absolute path to the agents directory."""
         return str(Path(__file__).parent.parent / "components" / "agents")
 
-    # Instructions directory (computed from project structure)
-    @property
-    def INSTRUCTIONS_DIR(self) -> str:  # noqa: N802
-        """Get the absolute path to the instructions templates directory."""
-        return str(Path(__file__).parent.parent / "instructions" / "templates")
-
-    # RAG configuration
-    @property
-    def rag(self) -> RagSettings:  # noqa: N802
-        """Get RAG-specific configuration."""
+    @cached_property
+    def rag(self) -> RagSettings:
+        """The RAG_ settings, read once like the others."""
         return RagSettings()
 
     @field_validator("LOG_LEVEL")

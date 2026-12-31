@@ -152,18 +152,12 @@ def _read_sections(text: str, max_chunks: int | None) -> list[_Section]:
 class HierarchicalChunker(TextChunkerPort):
     """Build a heading tree; cut only oversized leaves, between blocks if possible."""
 
-    def __init__(
-        self,
-        chunk_size: int | None = None,
-        chunk_overlap: int | None = None,
-    ):
+    def __init__(self, chunk_size: int, chunk_overlap: int):
         """Configure leaf size and overlap in tokens, excluding ancestor metadata."""
-        self.chunk_size = settings.rag.CHUNK_SIZE if chunk_size is None else chunk_size
-        self.chunk_overlap = (
-            settings.rag.CHUNK_OVERLAP if chunk_overlap is None else chunk_overlap
-        )
-        if not 0 <= self.chunk_overlap < self.chunk_size:
+        if not 0 <= chunk_overlap < chunk_size:
             raise ValueError("Require 0 <= chunk_overlap < chunk_size")
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
         self.tokenizer = get_tokenizer()
 
     async def split(
@@ -386,4 +380,4 @@ def _require_chunk_count(count: int, limit: int | None) -> None:
 @cache
 def get_chunker() -> HierarchicalChunker:
     """The chunker configured from settings, shared by the whole process."""
-    return HierarchicalChunker()
+    return HierarchicalChunker(settings.rag.CHUNK_SIZE, settings.rag.CHUNK_OVERLAP)

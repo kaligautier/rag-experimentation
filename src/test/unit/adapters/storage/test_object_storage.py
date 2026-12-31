@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.adapters.storage.object_storage import LocalFileStorageAdapter, get_storage
+from app.config.settings import settings
 from app.utils.error import ConfigurationError, DocumentLimitError
 
 
@@ -121,7 +122,7 @@ async def should_preserve_the_destination_and_clean_up_on_publish_failure(
 
 
 def should_reject_unimplemented_storage_backends(monkeypatch):
-    monkeypatch.setenv("RAG_STORAGE_TYPE", "gcs")
+    monkeypatch.setattr(settings.rag, "STORAGE_TYPE", "gcs")
     get_storage.cache_clear()
 
     with pytest.raises(ConfigurationError) as caught:
@@ -130,7 +131,7 @@ def should_reject_unimplemented_storage_backends(monkeypatch):
 
 
 def should_share_one_adapter_on_the_configured_directory(monkeypatch, tmp_path):
-    monkeypatch.setenv("RAG_STORAGE_PATH", str(tmp_path / "sources"))
+    monkeypatch.setattr(settings.rag, "STORAGE_PATH", str(tmp_path / "sources"))
     get_storage.cache_clear()
 
     storage = get_storage()

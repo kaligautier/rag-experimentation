@@ -14,7 +14,7 @@ from pydantic import (
     field_validator,
 )
 
-from app.config.settings import RagSettings, settings
+from app.config.settings import RagSettings
 
 
 def naive_utcnow() -> datetime:
@@ -205,15 +205,18 @@ class SearchHit(BaseModel):
 class SearchParameters(BaseModel):
     """Parameters for a RAG search query."""
 
+    # A misspelt option must not be ignored: the search would answer without it.
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(min_length=1, description="Search query text")
-    top_k: int = Field(
-        default_factory=lambda: settings.rag.TOP_K,
+    top_k: int | None = Field(
+        default=None,
         ge=1,
         le=100,
         description="Number of results to return; RAG_TOP_K by default",
     )
-    similarity_threshold: float = Field(
-        default_factory=lambda: settings.rag.SIMILARITY_THRESHOLD,
+    similarity_threshold: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Minimum cosine similarity (0.0 = no filter); "
@@ -258,11 +261,21 @@ class SearchParameters(BaseModel):
         return query
 
 
+class IndexationOutcome(str, Enum):
+    """What indexing a content did to the documents."""
+
+    CREATED = "created"
+    # The chunks and vectors of a known document were made again.
+    REBUILT = "rebuilt"
+    # They were kept; only its title or its domain can have changed.
+    REUSED = "reused"
+
+
 class IndexationResult(BaseModel):
     """Result of document indexation operation."""
 
     document: Document = Field(description="Indexed document")
-    created: bool = Field(description="True if newly created, False if updated")
+    outcome: IndexationOutcome
     chunk_count: int = Field(description="Number of chunks created")
     embedding_time_ms: float = Field(
         default=0.0, description="Time spent on embeddings"

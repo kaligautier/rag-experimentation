@@ -12,7 +12,7 @@ from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
 
-from app.config.settings import settings
+from app.config.settings import RagSettings
 from app.services.rag.models import MediaType, naive_utcnow
 
 Base = declarative_base()
@@ -100,7 +100,7 @@ class RagChunkEntity(Base):
     )
     # Write-only: reads never need vectors, which transfer as ~40 KB of text each.
     embedding: Mapped[list[float] | None] = mapped_column(
-        Vector(settings.rag.EMBEDDING_DIMENSIONS),
+        Vector(RagSettings.EMBEDDING_DIMENSIONS),
         nullable=True,
         deferred=True,
         deferred_raiseload=True,

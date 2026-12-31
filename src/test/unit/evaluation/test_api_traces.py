@@ -78,7 +78,7 @@ async def open_unit_of_work():
 def embeddings_client():
     """The real client, whose proxy gives every text the same vector."""
     vector = {"index": 0, "embedding": [1.0] + [0.0] * 767}
-    client = LiteLLMEmbeddingsClient()
+    client = LiteLLMEmbeddingsClient("http://proxy.test/v1", None, settings.rag)
     client._client = httpx.AsyncClient(
         base_url="http://proxy.test/v1",
         transport=httpx.MockTransport(
@@ -198,7 +198,9 @@ def should_file_every_step_of_the_api_under_the_case(provider, whole_trace):
 
 
 def should_file_a_search_without_the_agent_under_the_case(api, whole_trace):
-    with TestClient(api, headers={"traceparent": TRACEPARENT}) as client:
+    headers = {"traceparent": TRACEPARENT}
+    # Without a token, the API only answers to the names of this machine.
+    with TestClient(api, base_url="http://localhost", headers=headers) as client:
         client.post("/rag/search", json={"query": QUESTION}).raise_for_status()
 
     (search,) = [s for s in whole_trace.get_finished_spans() if s.name == "rag.search"]

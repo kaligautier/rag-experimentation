@@ -3,6 +3,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
@@ -17,7 +18,7 @@ from app.adapters.persistence.entities import (
     RagDocumentEntity,
     RagDomainEntity,
 )
-from app.config.settings import settings
+from app.config.settings import RagSettings
 from app.ports.rag import RagRepositoryPort
 from app.services.rag.models import (
     Chunk,
@@ -26,11 +27,10 @@ from app.services.rag.models import (
     Document,
     DocumentStatus,
     DomainRecord,
+    MediaType,
     SearchHit,
-    SearchParameters,
 )
 from app.utils.error import (
-    ConfigurationError,
     DocumentNotFoundError,
     DomainNotEmptyError,
     DomainNotFoundError,
@@ -38,6 +38,17 @@ from app.utils.error import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A column has the name of the field that it stores; the chunks have their own table.
+_DOCUMENT_COLUMNS = frozenset(Document.model_fields) - {"chunks"}
+# The entity changes updated_at itself.
+_KEPT_BY_AN_UPDATE = frozenset({"id", "created_at", "updated_at"})
+
+
+def _document_values(document: Document) -> dict[str, Any]:
+    """The columns of a document, as the database stores them."""
+    values = {column: getattr(document, column) for column in _DOCUMENT_COLUMNS}
+    return {**values, "status": document.status.value}
 
 
 def _total_chunks() -> ColumnElement[int]:
@@ -76,25 +87,7 @@ class RagRepository(RagRepositoryPort):
         PostgreSQL waits for a transaction that is storing the same content: two
         simultaneous uploads give one document, not a violated constraint.
         """
-        statement = insert(RagDocumentEntity).values(
-            id=document.id,
-            title=document.title,
-            uri=document.uri,
-            mime_type=document.mime_type,
-            content_hash=document.content_hash,
-            domain=document.domain,
-            status=document.status.value,
-            chunk_count=document.chunk_count,
-            leaf_count=document.leaf_count,
-            embedding_model=document.embedding_model,
-            embedding_document_prefix=document.embedding_document_prefix,
-            chunk_size=document.chunk_size,
-            chunk_overlap=document.chunk_overlap,
-            chunker_version=document.chunker_version,
-            storage_key=document.storage_key,
-            created_at=document.created_at,
-            updated_at=document.updated_at,
-        )
+        statement = insert(RagDocumentEntity).values(**_document_values(document))
         created = await self.session.scalar(
             statement.on_conflict_do_nothing(
                 index_elements=[RagDocumentEntity.content_hash]
@@ -174,20 +167,9 @@ class RagRepository(RagRepositoryPort):
     async def update_document(self, document: Document) -> Document:
         """Update what indexing changes and return it with the stored timestamp."""
         entity = await self._load_document(document.id, lock=True)
-        entity.title = document.title
-        entity.uri = document.uri
-        entity.mime_type = document.mime_type
-        entity.content_hash = document.content_hash
-        entity.domain = document.domain
-        entity.status = document.status.value
-        entity.chunk_count = document.chunk_count
-        entity.leaf_count = document.leaf_count
-        entity.embedding_model = document.embedding_model
-        entity.embedding_document_prefix = document.embedding_document_prefix
-        entity.chunk_size = document.chunk_size
-        entity.chunk_overlap = document.chunk_overlap
-        entity.chunker_version = document.chunker_version
-        entity.storage_key = document.storage_key
+        for column, value in _document_values(document).items():
+            if column not in _KEPT_BY_AN_UPDATE:
+                setattr(entity, column, value)
 
         try:
             await self.session.flush()
@@ -350,17 +332,18 @@ class RagRepository(RagRepositoryPort):
         logger.info("Deleted domain: %s", name)
 
     async def search(
-        self, parameters: SearchParameters, query_embedding: Sequence[float]
+        self,
+        query_embedding: Sequence[float],
+        *,
+        top_k: int,
+        similarity_threshold: float,
+        media_type: MediaType | None = None,
+        domain: str | None = None,
     ) -> list[SearchHit]:
         """Rank indexed chunks by cosine similarity using pgvector's <=> operator."""
-        dimensions = parameters.embedding_dimensions or len(query_embedding)
-        if len(query_embedding) != dimensions:
-            raise ConfigurationError(
-                "Query embedding dimension does not match requested search dimension",
-                details={"embedding": len(query_embedding), "requested": dimensions},
-            )
+        dimensions = len(query_embedding)
         stored = RagChunkEntity.embedding
-        if dimensions != settings.rag.EMBEDDING_DIMENSIONS:
+        if dimensions != RagSettings.EMBEDDING_DIMENSIONS:
             # subvector() needs pgvector 0.7: call it only for a shorter comparison.
             stored = cast(func.subvector(stored, 1, dimensions), Vector(dimensions))
         distance = stored.cosine_distance(query_embedding)
@@ -373,17 +356,15 @@ class RagRepository(RagRepositoryPort):
                 RagChunkEntity.embedding.is_not(None),
             )
         )
-        if parameters.similarity_threshold > 0:
-            statement = statement.where(similarity >= parameters.similarity_threshold)
-        if parameters.media_type is not None:
-            statement = statement.where(
-                RagChunkEntity.media_type == parameters.media_type.value
-            )
-        if parameters.domain is not None:
-            statement = statement.where(RagDocumentEntity.domain == parameters.domain)
+        if similarity_threshold > 0:
+            statement = statement.where(similarity >= similarity_threshold)
+        if media_type is not None:
+            statement = statement.where(RagChunkEntity.media_type == media_type.value)
+        if domain is not None:
+            statement = statement.where(RagDocumentEntity.domain == domain)
         statement = statement.order_by(
             distance, RagChunkEntity.document_id, RagChunkEntity.chunk_index
-        ).limit(parameters.top_k)
+        ).limit(top_k)
         result = await self.session.execute(statement)
         return [
             SearchHit(
@@ -480,23 +461,7 @@ class RagRepository(RagRepositoryPort):
         for chunk in chunks:
             child_ids[chunk.parent_id].append(chunk.id)
         return Document(
-            id=entity.id,
-            title=entity.title,
-            uri=entity.uri,
-            mime_type=entity.mime_type,
-            content_hash=entity.content_hash,
-            domain=entity.domain,
-            status=entity.status,
-            chunk_count=entity.chunk_count,
-            leaf_count=entity.leaf_count,
-            embedding_model=entity.embedding_model,
-            embedding_document_prefix=entity.embedding_document_prefix,
-            chunk_size=entity.chunk_size,
-            chunk_overlap=entity.chunk_overlap,
-            chunker_version=entity.chunker_version,
-            storage_key=entity.storage_key,
-            created_at=entity.created_at,
-            updated_at=entity.updated_at,
+            **{column: getattr(entity, column) for column in _DOCUMENT_COLUMNS},
             chunks=[
                 self._chunk_to_model(chunk, child_ids[chunk.id]) for chunk in chunks
             ],
